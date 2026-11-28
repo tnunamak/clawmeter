@@ -74,6 +74,23 @@ class PackageExtensionTests(unittest.TestCase):
         self.package()
         self.assertEqual(self.output.read_bytes(), before)
 
+    def test_a_renamed_service_worker_and_popup_in_the_manifest_ship_in_the_zip(self):
+        self.extension.joinpath("manifest.json").write_text(json.dumps({
+            "version": "1.2.3", "icons": {"16": "icon.png"},
+            "background": {"service_worker": "worker-v2.js"}, "action": {"default_popup": "panel.html"}}))
+        self.extension.joinpath("worker-v2.js").write_bytes(b"new worker " * 32)
+        self.extension.joinpath("panel.html").write_bytes(b"new panel " * 32)
+        self.package()
+        with zipfile.ZipFile(self.output) as archive:
+            self.assertEqual(archive.read("worker-v2.js"), b"new worker " * 32)
+            self.assertEqual(archive.read("panel.html"), b"new panel " * 32)
+
+    def test_a_manifest_path_outside_the_extension_folder_is_refused(self):
+        self.extension.joinpath("manifest.json").write_text(json.dumps({
+            "version": "1.2.3", "icons": {"16": "icon.png"}, "background": {"service_worker": "../secret.js"}}))
+        with self.assertRaises(SystemExit):
+            self.package()
+
 
 class RealExtensionPackageTests(unittest.TestCase):
     def test_store_zip_holds_every_file_the_app_embeds(self):
