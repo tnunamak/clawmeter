@@ -536,8 +536,8 @@ func configSetCmd(args []string) int {
 	err := config.Update(func(cfg *config.Config) error {
 		switch key {
 		case "poll_interval":
-			var seconds int
-			if _, err := fmt.Sscanf(value, "%d", &seconds); err != nil {
+			seconds, err := strconv.Atoi(strings.TrimSpace(value))
+			if err != nil {
 				return fmt.Errorf("invalid value %q", value)
 			}
 			if seconds < config.MinimumPollIntervalSeconds {
