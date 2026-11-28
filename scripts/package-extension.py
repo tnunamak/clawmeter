@@ -18,7 +18,11 @@ manifest = json.loads((root / "manifest.json").read_text())
 manifest.pop("key", None)
 
 # Different manifest sizes may legitimately point to the same icon file.
-files = list(dict.fromkeys(["background.js", "console.js", "resets.js", "popup.html", "popup.js", *manifest["icons"].values()]))
+# background.js registers the OpenAI page scripts and swaps to the "-off" toolbar icons at run time, so the manifest alone does not name them.
+files = list(dict.fromkeys([
+    "background.js", "console.js", "openai.js", "openai-observer.js", "openai-relay.js", "resets.js", "popup.html", "popup.js",
+    "icons/icon-16-off.png", "icons/icon-32-off.png", *manifest["icons"].values(),
+]))
 missing = [name for name in files if not (root / name).is_file()]
 if missing:
     sys.exit(f"missing from extension/: {', '.join(missing)}")
