@@ -396,12 +396,22 @@ capture_screen() {
   local ppm="${OUT_DIR}/screen-${suffix}.ppm"
   local png="${OUT_DIR}/screen-${suffix}.png"
   if [[ -S "${VM_DIR}/${VM_NAME}-monitor.socket" ]]; then
-    printf 'screendump %s\n' "$ppm" | socat - "UNIX-CONNECT:${VM_DIR}/${VM_NAME}-monitor.socket" >/dev/null 2>&1 || true
-    if [[ -s "$ppm" ]] && have convert; then
-      convert "$ppm" "$png" >/dev/null 2>&1 || true
+    if ! { printf 'screendump %s\n' "$ppm" | timeout 10 socat - "UNIX-CONNECT:${VM_DIR}/${VM_NAME}-monitor.socket"; } >/dev/null 2>&1; then
+      warn "Screenshot monitor failed or timed out (${suffix})"
+      return 0
     fi
-    [[ -s "$png" ]] && log "Captured screen: ${png}" || [[ -s "$ppm" ]] && log "Captured screen: ${ppm}"
+    if [[ -s "$ppm" ]] && have convert; then
+      if ! timeout -k 2 5 convert "$ppm" "$png" >/dev/null 2>&1; then
+        rm -f -- "$png" || true
+      fi
+    fi
+    if [[ -s "$png" ]]; then
+      log "Captured screen: ${png}"
+    elif [[ -s "$ppm" ]]; then
+      log "Captured screen: ${ppm}"
+    fi
   fi
+  return 0
 }
 
 run_ssh_command() {
