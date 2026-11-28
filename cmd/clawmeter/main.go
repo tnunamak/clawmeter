@@ -82,6 +82,8 @@ func resolveVersion(stamped string, readBuildInfo func() (*debug.BuildInfo, bool
 // "(devel)", so a marker list alone would let a dirty tree claim to be a
 // release and try to self-update.
 func releaseVersionOrDev(v string) string {
+	// The Go tool adds this suffix to tags without a matching module major path.
+	v = strings.TrimSuffix(v, "+incompatible")
 	if !strings.HasPrefix(v, "v") {
 		return defaultVersion
 	}
