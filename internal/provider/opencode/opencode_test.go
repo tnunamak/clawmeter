@@ -32,6 +32,7 @@ func newTestProvider(t *testing.T, url string) *Provider {
 	}
 	p := New()
 	p.serviceFile = path
+	p.resetsFile = filepath.Join(t.TempDir(), "resets.json")
 	p.homeDir = func() (string, error) { return "/home/fake", nil }
 	return p
 }
@@ -123,6 +124,7 @@ func newKeyProvider(t *testing.T, key, usageURL string) *Provider {
 	p.serviceFile = filepath.Join(t.TempDir(), "nope", "service.json")
 	p.homeDir = func() (string, error) { return "/home/fake", nil }
 	p.apiKeyURL = usageURL
+	p.resetsFile = filepath.Join(t.TempDir(), "resets.json")
 	return p
 }
 

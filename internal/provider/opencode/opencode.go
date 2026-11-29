@@ -56,6 +56,7 @@ type Provider struct {
 	serviceFile string // "" means the default location
 	baseURL     string // "" means the url in the service file
 	apiKeyURL   string // "" means apiKeyUsageURL; tests point it at a local server
+	resetsFile  string // "" means the default file in the cache directory
 	homeDir     func() (string, error)
 	now         func() time.Time
 }
