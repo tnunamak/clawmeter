@@ -99,6 +99,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+[[ "$BOOT_WAIT" =~ ^[1-9][0-9]{0,8}$ ]] || die "boot-wait must be a positive integer"
+[[ "$PROBE_INTERVAL" =~ ^[1-9][0-9]{0,8}$ ]] || die "probe-interval must be a positive integer"
+
 REPO="$(repo_root)"
 cd "$REPO"
 
@@ -231,7 +234,8 @@ vm_memory_preflight() {
     return
   fi
   if [[ "$available_mib" -lt "$required_mib" ]]; then
-    die "refusing to boot VM: MemAvailable ${available_mib}MiB < ${required_mib}MiB required (${VM_RAM} VM + ${MIN_AVAILABLE_GIB}GiB headroom)"
+    warn "refusing to boot VM: MemAvailable ${available_mib}MiB < ${required_mib}MiB required (${VM_RAM} VM + ${MIN_AVAILABLE_GIB}GiB headroom)"
+    return 1
   fi
   if [[ "$swap_mib" -gt 2048 ]]; then
     warn "swap already has ${swap_mib}MiB in use; treating this as informational because MemAvailable is the VM safety gate"
@@ -564,9 +568,25 @@ start_tcg_fallback() {
   kill_vm_processes "$VM_BASE"
   cleanup_vm_runtime_files "$VM_DIR"
   local tcg_script="${OUT_DIR}/tcg-launch.sh"
+  # Only the generated, comma-delimited -machine accel=kvm form is supported.
+  # Refuse other KVM syntax rather than accidentally launching it unchanged.
+  local kvm_clause='(^|,)accel=kvm([,[:space:]]|$)'
+  local tcg_clause='(^|,)accel=tcg([,[:space:]]|$)'
+  local kvm_token="(^|[=,[:space:]\"'])(kvm|-enable-kvm)([,[:space:]\"']|$)"
+  if [[ "$(grep -oE "$kvm_clause" "$generated" | wc -l)" -ne 1 ||
+        "$(grep -oE "$kvm_token" "$generated" | wc -l)" -ne 1 ]]; then
+    warn "unsupported launch script"
+    return 1
+  fi
   perl -0pe \
-    's/accel=kvm/accel=tcg/g; s/-cpu host,[^\n]+\\\\\n/    -cpu max \\\n/s; s/-m 32G/-m 8G/g; s/-display egl-headless,[^\n]+\\\\\n/    -display none \\\n/s; s/ 2>\/dev\/null\s*$/ 2>windows-11\/tcg.err/s' \
+    's/(^|,)accel=kvm(?=[,\s]|$)/${1}accel=tcg/gm; s/-cpu host,[^\n]+\\\\\n/    -cpu max \\\n/s; s/-m 32G/-m 8G/g; s/-display egl-headless,[^\n]+\\\\\n/    -display none \\\n/s; s/ 2>\/dev\/null\s*$/ 2>windows-11\/tcg.err/s' \
     "$generated" >"$tcg_script" || { warn "could not write ${tcg_script}"; return 1; }
+  if [[ "$(grep -oE "$tcg_clause" "$tcg_script" | wc -l)" -ne 1 ]] ||
+      grep -Eq "$kvm_token" "$tcg_script"; then
+    rm -f -- "$tcg_script"
+    warn "unsupported launch script"
+    return 1
+  fi
   # Own session: cleanup_run can then stop timeout, bash and QEMU as one group.
   defer_signals
   (cd "$VM_BASE" && exec setsid timeout "$BOOT_WAIT" bash "$tcg_script") &
@@ -575,7 +595,7 @@ start_tcg_fallback() {
   local tcg_launcher="$TCG_PID"
   record "tcg_launcher_pid=${tcg_launcher}"
   local deadline=$((SECONDS + BOOT_WAIT))
-  local remaining delay
+  local remaining delay ssh_status
   while (( SECONDS < deadline )); do
     remaining=$((deadline - SECONDS))
     delay="$PROBE_INTERVAL"
@@ -592,6 +612,12 @@ start_tcg_fallback() {
       fi
       warn "TCG guest CLI smoke failed"
       return 3
+    else
+      ssh_status=$?
+      if [[ "$ssh_status" -eq 2 ]]; then
+        warn "TCG SSH answered, but ${SSH_USER} auth failed"
+        return 3
+      fi
     fi
   done
   capture_screen "tcg"
