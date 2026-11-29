@@ -429,6 +429,7 @@ func TestAPIKeyRouteUsesOpenCodeUsageURL(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir()) // no service.json, so only the key route can answer
 	t.Setenv(apiKeyEnv, fakeKey)
 	p := New()
+	p.resetsFile = filepath.Join(t.TempDir(), "resets.json")
 	var sent *http.Request
 	p.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		sent = r

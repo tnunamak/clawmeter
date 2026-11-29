@@ -17,7 +17,10 @@ import (
 // The store is a small JSON file beside the usage cache, not the usage history.
 // The history is a bounded, compacted stream of readings that is scanned whole
 // and whose write failures are ignored; this needs only a few instants, read on
-// every fetch. Fetches are already serialized machine-wide by the fetch marker,
+// every fetch. Fetches are serialized machine-wide by the fetch marker (cache.TakeFetchMarker,
+// taken around every fetch in internal/cli/usage_cache.go; when no marker can be taken, nothing
+// coordinates that fetch and a race can lose one instant, which the next rollover
+// records again),
 // and the file is replaced by rename, so a reader never sees a torn write.
 const (
 	resetsFileName = "opencode-monthly-resets.json"
@@ -56,7 +59,10 @@ func (p *Provider) monthlyLength(reset time.Time) (length time.Duration, assumed
 	if st.record(reset) && err == nil {
 		saveResets(path, st)
 	}
-	if gap, ok := st.measuredGap(); ok {
+	// The measured gap describes the window that ends at the latest stored
+	// instant. A reset that is not that instant (an earlier one: the billing date
+	// moved) is a window of unknown length, so it keeps the assumed month.
+	if gap, ok := st.measuredGap(); ok && st.endsAt(reset) {
 		return gap, false
 	}
 	return monthLength(reset), true
@@ -74,6 +80,12 @@ func (s *resetsState) record(reset time.Time) bool {
 		s.Instants = slices.Clone(s.Instants[len(s.Instants)-maxResets:])
 	}
 	return true
+}
+
+// endsAt reports whether reset is the latest stored instant, within jitter.
+func (s resetsState) endsAt(reset time.Time) bool {
+	n := len(s.Instants)
+	return n > 0 && reset.UTC().Sub(s.Instants[n-1]).Abs() < resetJitter
 }
 
 // measuredGap is the gap between the last two instants, if it is a believable
