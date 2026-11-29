@@ -162,3 +162,20 @@ func TestBackwardsResetIsNotStored(t *testing.T) {
 		t.Errorf("length %v assumed=%v; want measured 31 days", w.Length, w.AssumedLength)
 	}
 }
+
+// (7) a provider that now reports a reset EARLIER than the latest stored one has
+// moved the billing date: the stored gap is about another window, so the forecast
+// goes back to the assumed month until the reset is steady again.
+func TestAnEarlierResetKeepsTheAssumedMonth(t *testing.T) {
+	p := newTestProvider(t, "http://127.0.0.1:1")
+	fetchMonthly(t, p, measuredBase)
+	fetchMonthly(t, p, measuredBase.Add(30*day))
+	moved := measuredBase.Add(21 * day)
+	w, words := fetchMonthly(t, p, moved)
+	wantAssumed(t, w, words, moved)
+	// the original reset comes back: the measured gap applies again
+	w, _ = fetchMonthly(t, p, measuredBase.Add(30*day))
+	if w.AssumedLength || w.Length != 30*day {
+		t.Errorf("length %v assumed=%v; want the measured 30 days once the reset is back", w.Length, w.AssumedLength)
+	}
+}
