@@ -302,6 +302,7 @@ type UsageWindow struct {
 	Utilization   float64       `json:"utilization"`                     // 0-100 percentage
 	Length        time.Duration `json:"-"`                               // Total window duration; JSON uses seconds.
 	LengthUnknown bool          `json:"window_length_unknown,omitempty"` // Explicit unknown; disables legacy name inference.
+	AssumedLength bool          `json:"window_length_assumed,omitempty"` // Length is an assumption, not a published or measured one; forecasts say so.
 	ResetsAt      time.Time     `json:"resets_at"`                       // When this window resets
 	ResetPolicy   string        `json:"reset_policy,omitempty"`          // Provider policy when no timestamp is known
 	Limit         int           `json:"limit,omitempty"`                 // Optional: actual limit number (e.g., 50 requests)
