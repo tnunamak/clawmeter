@@ -150,3 +150,15 @@ func TestInstantsPersistAcrossProviders(t *testing.T) {
 		t.Errorf("reloaded: length %v assumed=%v words %q; want measured 30 days", w.Length, w.AssumedLength, words)
 	}
 }
+
+// A backwards reset is not stored, so the next forward reset still measures
+// against the real latest instant.
+func TestBackwardsResetIsNotStored(t *testing.T) {
+	p := newTestProvider(t, "http://127.0.0.1:1")
+	fetchMonthly(t, p, measuredBase)
+	fetchMonthly(t, p, measuredBase.Add(-30*day))
+	w, _ := fetchMonthly(t, p, measuredBase.Add(31*day))
+	if w.AssumedLength || w.Length != 31*day {
+		t.Errorf("length %v assumed=%v; want measured 31 days", w.Length, w.AssumedLength)
+	}
+}

@@ -15,7 +15,8 @@
 // Neither secret is logged, placed in an error, or sent to a redirect target.
 // Each budget has no published length, so it is reported without one and is
 // never projected. The monthly window is projected on an assumed one-month
-// length, marked as assumed (see monthLength).
+// length, marked as assumed (see monthLength), until two consecutive resets have
+// been seen; then the gap between them is the length (see resets.go).
 package opencode
 
 import (
@@ -398,7 +399,7 @@ func readBody(resp *http.Response) ([]byte, error) {
 // usageData turns the Go plan and the account's budgets into windows. The key
 // route has no budgets, so it passes none.
 func (p *Provider) usageData(plan *goPlan, budgets []budget) (*provider.UsageData, error) {
-	windows, err := goWindows(plan)
+	windows, err := goWindows(plan, p.monthlyLength)
 	if err != nil {
 		return nil, err
 	}
@@ -412,7 +413,7 @@ func (p *Provider) usageData(plan *goPlan, budgets []budget) (*provider.UsageDat
 
 // goWindows turns the Go plan's meters into windows. An account without Go has
 // no plan, so it has none.
-func goWindows(plan *goPlan) ([]provider.UsageWindow, error) {
+func goWindows(plan *goPlan, monthlyLength func(time.Time) (time.Duration, bool)) ([]provider.UsageWindow, error) {
 	if plan == nil {
 		return nil, nil
 	}
@@ -453,7 +454,8 @@ func goWindows(plan *goPlan) ([]provider.UsageWindow, error) {
 			ResetsAt:      reset,
 		}
 		if spec.name == "monthly" {
-			w.Length, w.LengthUnknown, w.AssumedLength = monthLength(reset), false, true
+			w.Length, w.AssumedLength = monthlyLength(reset)
+			w.LengthUnknown = false
 		}
 		windows = append(windows, w)
 	}
