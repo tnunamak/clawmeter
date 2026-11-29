@@ -260,8 +260,11 @@ admit_vm() {
   # Lock the canonical directory inode, not an unlinkable lock-file pathname.
   exec {VM_LOCK_FD}<"$VM_BASE"
   flock -n "$VM_LOCK_FD" || die "another smoke run owns this VM directory"
-  [[ ! -e "${VM_BASE}/${VM_NAME}-clawmeter-smoke.conf" ]] ||
-    die "old smoke config exists; inspect it on the disposable worker first"
+  local old_config="${VM_BASE}/${VM_NAME}-clawmeter-smoke.conf"
+  if [[ -e "$old_config" ]]; then
+    record "VM admission blocked by $old_config; confirm the earlier guest has stopped before removing the config."
+    die "old smoke config exists: $old_config; confirm the earlier guest has stopped before removing it"
+  fi
   if nc -z 127.0.0.1 "$SSH_PORT"; then
     die "SSH port $SSH_PORT is already occupied"
   fi
