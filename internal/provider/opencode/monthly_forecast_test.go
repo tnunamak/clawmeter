@@ -86,3 +86,28 @@ func TestMonthlyWindowIsForecastWithAnAssumedMonth(t *testing.T) {
 		t.Errorf("weekly words = %q, want the plain basis", w)
 	}
 }
+
+// The month before a reset on the 29th to 31st has no same day, so the window
+// length is the number of days in the calendar month before the reset's month.
+func TestMonthLengthAtMonthEnds(t *testing.T) {
+	day := 24 * time.Hour
+	for _, c := range []struct {
+		reset string
+		want  time.Duration
+	}{
+		{"2027-03-31T12:00:00Z", 28 * day},
+		{"2028-03-31T12:00:00Z", 29 * day}, // leap year
+		{"2027-01-31T12:00:00Z", 31 * day},
+		{"2027-05-31T12:00:00Z", 30 * day},
+		{"2027-03-01T00:00:00Z", 28 * day},
+		{"2027-01-15T12:00:00Z", 31 * day},
+	} {
+		reset, err := time.Parse(time.RFC3339, c.reset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := monthLength(reset); got != c.want {
+			t.Errorf("monthLength(%s) = %v, want %v", c.reset, got, c.want)
+		}
+	}
+}

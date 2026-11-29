@@ -975,6 +975,9 @@ type JSONForecast struct {
 type JSONProjection struct {
 	ProjectedPct float64 `json:"projected_pct"`
 	Indicator    string  `json:"indicator"`
+	// WindowLengthAssumed is true when the estimate rests on an assumed window
+	// length, as the usage window's own field of the same name says.
+	WindowLengthAssumed bool `json:"window_length_assumed,omitempty"`
 }
 
 // CacheInfo contains cache metadata.
@@ -1099,6 +1102,7 @@ func forecastFor(acct *view.Account) *JSONForecast {
 		case view.ForecastKnown:
 			projection.ProjectedPct = roundPct(window.Forecast.Pct)
 			projection.Indicator = format.Percent(window.Forecast.Pct)
+			projection.WindowLengthAssumed = window.Forecast.Assumed
 		case view.ForecastStale, view.ForecastPending:
 			// A pending projection is not current either. The legacy indicator has
 			// always called a reset-passed window stale, so consumers keep that value.
