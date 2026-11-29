@@ -13,6 +13,8 @@ const (
 	FiveHourWindow = 5 * time.Hour
 	SevenDayWindow = 7 * 24 * time.Hour
 	AverageBasis   = "average since reset"
+	// AssumedNote qualifies a forecast whose window length is assumed, not published or measured.
+	AssumedNote = "assumes a one-month window"
 
 	// paceWidth is the minimum column width before an extra run-out note.
 	paceWidth = 40
@@ -223,8 +225,20 @@ func (p Projection) RunOutNote() string {
 }
 
 // PaceLabel summarizes the projected usage at reset.
-func PaceLabel(projectedPct float64) string {
-	return fmt.Sprintf("est. %s at reset (%s)", format.Percent(projectedPct), AverageBasis)
+func PaceLabel(projectedPct float64) string { return PaceLabelFor(projectedPct, false) }
+
+// PaceLabelFor is PaceLabel for a window whose length may be assumed.
+func PaceLabelFor(projectedPct float64, assumed bool) string {
+	return fmt.Sprintf("est. %s at reset (%s)", format.Percent(projectedPct), Basis(assumed))
+}
+
+// Basis says how a forecast was made. It is the one place that adds the
+// assumed-length note, so every surface words it the same way.
+func Basis(assumed bool) string {
+	if assumed {
+		return AverageBasis + ", " + AssumedNote
+	}
+	return AverageBasis
 }
 
 // ColorIndicator returns an ANSI-colored indicator with pace info.
