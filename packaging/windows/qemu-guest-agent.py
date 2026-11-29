@@ -121,6 +121,9 @@ def guest_exec(socket_path: Path, args: list[str], timeout: int) -> int:
             if isinstance(error, TimeoutError) and time.monotonic() >= deadline:
                 raise TimeoutError(timed_out) from error
             raise RuntimeError(f"guest status unavailable; guest pid {pid} may still be running") from error
+        # Decoding the final status uses the same total budget as polling.
+        if time.monotonic() >= deadline:
+            raise TimeoutError(timed_out)
         if not isinstance(status, dict):
             raise RuntimeError(f"invalid guest status reply; guest pid {pid} may still be running")
         if status.get("exited"):
