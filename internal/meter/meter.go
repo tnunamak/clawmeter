@@ -138,6 +138,8 @@ type Row struct {
 	// ForecastState says why ("forecast soon", "no forecast", or "forecast stale").
 	Forecast      string
 	ForecastState string
+	// ForecastAssumed is true when the forecast rests on an assumed window length.
+	ForecastAssumed bool
 	// Over is true when the forecast passes the limit.
 	Over bool
 	Used string

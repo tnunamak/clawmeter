@@ -13,8 +13,9 @@
 //     machine that runs no service.
 //
 // Neither secret is logged, placed in an error, or sent to a redirect target.
-// The monthly window and each budget have no published length, so each is
-// reported without one and is never projected.
+// Each budget has no published length, so it is reported without one and is
+// never projected. The monthly window is projected on an assumed one-month
+// length, marked as assumed (see monthLength).
 package opencode
 
 import (
@@ -422,8 +423,8 @@ func goWindows(plan *goPlan) ([]provider.UsageWindow, error) {
 	}{
 		{plan.Rolling, "5h", "5 hours", 5 * time.Hour},
 		{plan.Weekly, "7d", "7 days", 168 * time.Hour},
-		// OpenCode gives the monthly window only as its reset instant. A length
-		// worked out from that instant would be a guess, so none is claimed.
+		// OpenCode gives the monthly window only as its reset instant. Its length
+		// is set below, and marked assumed.
 		{plan.Monthly, "monthly", "1M", 0},
 	} {
 		if spec.m == nil {
@@ -442,19 +443,37 @@ func goWindows(plan *goPlan) ([]provider.UsageWindow, error) {
 		case util > 100:
 			util = 100
 		}
-		windows = append(windows, provider.UsageWindow{
+		w := provider.UsageWindow{
 			Name:          spec.name,
 			DisplayName:   spec.label,
 			Utilization:   util,
 			Length:        spec.length,
 			LengthUnknown: spec.length == 0,
 			ResetsAt:      reset,
-		})
+		}
+		if spec.name == "monthly" {
+			w.Length, w.LengthUnknown, w.AssumedLength = monthLength(reset), false, true
+		}
+		windows = append(windows, w)
 	}
 	if len(windows) == 0 {
 		return nil, errors.New("opencode:usage response is missing Go plan usage windows")
 	}
 	return windows, nil
+}
+
+// monthLength is the length of the monthly window: the real calendar month
+// before its reset, 28 to 31 days.
+//
+// This is an ASSUMPTION, not a measurement, and OpenCode does not state it.
+// OpenCode Go's terms give no period length for the monthly allowance. They say
+// only "Your monthly allowance resets when a new paid period starts."
+// (https://opencode.ai/docs/go/), and the plan is priced "$10 a month"
+// (https://opencode.ai/go). A one-month window is the plain reading of those two
+// statements, so the forecast uses it and says it assumes it.
+func monthLength(reset time.Time) time.Duration {
+	reset = reset.UTC()
+	return reset.Sub(reset.AddDate(0, -1, 0))
 }
 
 // budgetWindows turns each budget with a positive limit into a window in cents.

@@ -139,6 +139,8 @@ type Forecast struct {
 	// Reason qualifies a withheld forecast without changing the state contract.
 	Reason string
 	Pct    float64
+	// Assumed means the window's length is an assumption, so Pct rests on it.
+	Assumed bool
 }
 
 // ExhaustionState says whether a window is used up, and how.
@@ -485,7 +487,7 @@ func buildWindow(in Inputs, key string, w provider.UsageWindow, usable, fresh bo
 				out.Forecast.Reason = "no_usage"
 			}
 		default:
-			out.Forecast = Forecast{State: ForecastKnown, Pct: proj.ProjectedPct}
+			out.Forecast = Forecast{State: ForecastKnown, Pct: proj.ProjectedPct, Assumed: w.AssumedLength}
 		}
 	}
 

@@ -564,11 +564,12 @@ func (m *MultiProviderOutput) PrintColor() {
 func (v outputView) colorTable() []string {
 	layout := newTableLayout()
 	hasRows := false
-	hasForecast := false
+	hasForecast, anyAssumed := false, false
 	for _, e := range v.entries {
 		layout.provider = max(layout.provider, cellWidth(v.display(e.key)))
 		for _, row := range shownRows(v.account(e.key)) {
 			hasForecast = hasForecast || row.Forecast != ""
+			anyAssumed = anyAssumed || row.ForecastAssumed
 			if row.Line == "" {
 				hasRows = true
 				layout.fit(rowCells(row))
@@ -587,7 +588,11 @@ func (v outputView) colorTable() []string {
 		}
 	}
 	if hasForecast {
-		out = append(out, dim+"Forecasts: "+forecast.AverageBasis+reset)
+		footer := "Forecasts: " + forecast.AverageBasis
+		if anyAssumed {
+			footer += " (a monthly forecast " + forecast.AssumedNote + ")"
+		}
+		out = append(out, dim+footer+reset)
 	}
 	return out
 }
@@ -642,7 +647,7 @@ func (v outputView) statusLine() string {
 		return line + readingNote
 	}
 	resetIn := format.FormatDuration(window.Reset.At.Sub(v.snap.At))
-	line := fmt.Sprintf("%s %s %s est. %s (%s) reset %s", prefix, display, window.Name, format.Percent(window.Forecast.Pct), forecast.AverageBasis, resetIn)
+	line := fmt.Sprintf("%s %s %s est. %s (%s) reset %s", prefix, display, window.Name, format.Percent(window.Forecast.Pct), forecast.Basis(window.Forecast.Assumed), resetIn)
 	switch window.Exhaustion.State {
 	case view.ExhaustionOut:
 		line += " out now"

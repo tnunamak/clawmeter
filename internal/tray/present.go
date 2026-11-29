@@ -179,7 +179,7 @@ func Tooltip(snap view.Snapshot, data map[string]*provider.UsageData) string {
 	// Numeric forecast context preserves the full meter's fixed-scale meaning,
 	// including projections above 100%. The menu retains the blocked interval.
 	if w.Forecast.State == view.ForecastKnown {
-		lines = append(lines, "Est. "+format.Percent(w.Forecast.Pct)+" at reset (avg. since reset)")
+		lines = append(lines, "Est. "+format.Percent(w.Forecast.Pct)+" at reset (avg. since reset"+assumedTail(w.Forecast.Assumed)+")")
 	} else if acct.Reading.State != view.ReadingStale {
 		if words := w.ForecastWords(); words != "" {
 			lines = append(lines, words)
@@ -188,6 +188,14 @@ func Tooltip(snap view.Snapshot, data map[string]*provider.UsageData) string {
 	// Inventory, announcements and actions remain in the clicked menu. Error
 	// fallbacks above still expose the inventory when no quota can be shown.
 	return strings.Join(lines, "\n")
+}
+
+// assumedTail is the tooltip's note that a forecast rests on an assumed length.
+func assumedTail(assumed bool) string {
+	if assumed {
+		return ", " + forecast.AssumedNote
+	}
+	return ""
 }
 
 // AppendUpdateLine adds the pending-update line to a tooltip. An empty version
@@ -393,7 +401,7 @@ func trayRowText(row meter.Row, widths trayWidths, now time.Time) string {
 	}
 	text := strings.Join(columns, trayGutter)
 	if row.Forecast != "" {
-		text += "; forecasts: " + forecast.AverageBasis
+		text += "; forecasts: " + forecast.Basis(row.ForecastAssumed)
 	}
 	return text
 }
