@@ -11,6 +11,8 @@ class VersionRollbackTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / 'manifest').mkdir()
+            (root / 'manifest' / "tnunamak.Clawmeter.yaml").write_text("version\n")
+            (root / 'manifest' / "tnunamak.Clawmeter.locale.en-US.yaml").write_text("locale\n")
             (root / 'manifest' / 'tnunamak.Clawmeter.installer.yaml').write_text(
                 'PackageIdentifier: tnunamak.Clawmeter\nPackageVersion: 1.2.9\n'
                 'Installers:\n- Architecture: x64\n  InstallerUrl: https://example.invalid/releases/clawmeter.msi\n'
@@ -18,12 +20,19 @@ class VersionRollbackTest(unittest.TestCase):
             gh = root / 'gh'
             gh.write_text('''#!/bin/bash
 printf '%s\n' "$*" >> "$GH_CALL_LOG"
+sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+path=manifests/t/tnunamak/Clawmeter/1.2.10/tnunamak.Clawmeter.installer.yaml
+if [[ "$*" == *'.body'* ]]; then echo '<!-- clawmeter-winget-submit:v1 -->'; exit 0; fi
+if [[ "$*" == *pulls/1/files* ]]; then echo "$path"; exit 0; fi
+if [[ "$*" == *"contents/$path"* ]]; then printf 'PackageIdentifier: tnunamak.Clawmeter\\nPackageVersion: 1.2.10\\nManifestType: installer\\n'; exit 0; fi
 if [[ "$*" == *contents/* ]]; then exit 0; fi
+if [[ "$*" == *'.head.sha'* && "$*" != *'select('* ]]; then echo "$sha"; exit 0; fi
 if [[ "$*" == *pulls* ]]; then
- printf '1\tNew version: tnunamak.Clawmeter version 1.2.10\thttps://example.invalid/1\tbranch-newer\n'; exit 0
+ printf '1\\tNew version: tnunamak.Clawmeter version 1.2.10\\thttps://example.invalid/1\\tbranch-newer\\t%s\\n' "$sha"; exit 0
 fi
 exit 99
 ''')
+
             gh.chmod(0o755)
             git = root / 'git'
             git.write_text('#!/bin/bash\necho unsafe-git-called >&2; exit 99\n')

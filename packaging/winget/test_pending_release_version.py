@@ -17,6 +17,8 @@ class PendingVersionTest(unittest.TestCase):
             root = Path(directory)
             manifests = root / "manifests"
             manifests.mkdir()
+            (manifests / f"{PACKAGE}.yaml").write_text("version\n")
+            (manifests / f"{PACKAGE}.locale.en-US.yaml").write_text("locale\n")
             (manifests / f"{PACKAGE}.installer.yaml").write_text(
                 f"PackageIdentifier: {PACKAGE}\nPackageVersion: 1.2.10\n"
                 "ManifestType: installer\nInstallers:\n"
@@ -30,7 +32,9 @@ args=sys.argv[1:]
 with open(os.environ["FIXTURE_LOG"],"a") as out: print("gh",*args,file=out)
 mode=os.environ["FIXTURE_MODE"]
 path="manifests/t/tnunamak/Clawmeter/1.2.9/tnunamak.Clawmeter.installer.yaml"
-if args[:2]==["repo","clone"]:
+if any(".body" in a for a in args):
+    print("<!-- clawmeter-winget-submit:v1 -->")
+elif args[:2]==["repo","clone"]:
     Path(args[3]).mkdir(parents=True,exist_ok=True)
 elif "/pulls/7/files" in " ".join(args):
     print(path)
@@ -42,6 +46,8 @@ elif "/contents/"+path in " ".join(args):
     print("ManifestType: installer")
 elif "/pulls/7" in " ".join(args):
     print("a"*40)
+elif "/pulls" in " ".join(args) and ".[0].number" in " ".join(args):
+    print("7")
 elif "/pulls" in " ".join(args):
     print("7\\tNew version: tnunamak.Clawmeter version 1.2.9 (ready for review)\\thttps://example.invalid/pr/7\\tfixture-branch\\t"+"a"*40)
 elif "/contents/manifests/t/tnunamak/Clawmeter" in " ".join(args):
