@@ -12,6 +12,8 @@ class ApiFailureTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.cwd = Path(self.temp.name)
         (self.cwd / "manifest").mkdir()
+        for name in ("", ".installer", ".locale.en-US"):
+            (self.cwd / "manifest" / f"tnunamak.Clawmeter{name}.yaml").write_text("fixture\n")
         gh = self.cwd / "gh"
         gh.write_text("""#!/bin/bash
 if [[ "$*" == *contents/* ]]; then
@@ -104,6 +106,8 @@ esac
     def test_submit_dry_run_uses_installer_from_manifest(self):
         self.env.update(SUBMIT_FIXTURE="1", WINGET_WORK_ROOT=str(self.cwd / "work"))
         installer = "https://example.invalid/releases/clawmeter-portable.zip"
+        (self.cwd / "manifest" / "tnunamak.Clawmeter.yaml").write_text("version\n")
+        (self.cwd / "manifest" / "tnunamak.Clawmeter.locale.en-US.yaml").write_text("locale\n")
         (self.cwd / "manifest" / "tnunamak.Clawmeter.installer.yaml").write_text(
             "Installers:\n  - Architecture: x64\n    InstallerUrl: " + installer + "\n"
         )
@@ -138,6 +142,8 @@ esac
     def test_submit_accepts_the_generated_manifest_layout(self):
         self.env.update(SUBMIT_FIXTURE="1", WINGET_WORK_ROOT=str(self.cwd / "work"))
         installer = "https://example.invalid/releases/clawmeter-generated.msi"
+        (self.cwd / "manifest" / "tnunamak.Clawmeter.yaml").write_text("version\n")
+        (self.cwd / "manifest" / "tnunamak.Clawmeter.locale.en-US.yaml").write_text("locale\n")
         (self.cwd / "manifest" / "tnunamak.Clawmeter.installer.yaml").write_text(
             "PackageIdentifier: tnunamak.Clawmeter\nPackageVersion: 1.2.3\n"
             "Installers:\n- Architecture: x64\n  InstallerUrl: " + installer + "\n"

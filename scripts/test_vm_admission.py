@@ -79,6 +79,19 @@ exit 42
         self.assertEqual(result.returncode, 42, result.stderr)
         self.assertEqual((self.root / "events").read_text(), "kill\nclean\nconfig\n")
 
+    def test_failed_stop_keeps_the_config_and_runtime_files_and_the_exit_status(self):
+        result = self.run_shell("""
+VM_OWNED=1; VM_BASE="$root"; VM_DIR="$root"
+kill_vm_processes() { echo kill >> "$root/events"; return 1; }
+cleanup_vm_runtime_files() { echo clean >> "$root/events"; }
+cleanup_safe_vm_conf() { echo config >> "$root/events"; }
+trap cleanup_run EXIT
+exit 42
+""")
+        self.assertEqual(result.returncode, 42, result.stderr)
+        self.assertEqual((self.root / "events").read_text(), "kill\n")
+        self.assertIn("could not stop the VM", result.stderr)
+
     def test_cleanup_stops_the_launcher_it_started(self):
         result = self.run_shell("""
 VM_OWNED=1; VM_BASE="$root"; VM_DIR="$root"
@@ -138,7 +151,7 @@ TCG_FALLBACK=0; if should_try_tcg 4; then echo off-yes; else echo off-no; fi
     def test_tcg_fallback_stops_the_first_attempt_before_touching_state(self):
         result = self.run_shell("""
 TCG_FALLBACK=1; BOOT_WAIT=1; PROBE_INTERVAL=1
-vm_paths; mkdir -p "$VM_DIR"; echo 'sleep 5' > "$VM_DIR/$VM_NAME.sh"
+vm_paths; mkdir -p "$VM_DIR"; echo 'sleep 5 -machine q35,accel=kvm' > "$VM_DIR/$VM_NAME.sh"
 stop_launcher() { echo stop_launcher >> "$root/events"; }
 kill_vm_processes() { echo kill >> "$root/events"; }
 cleanup_vm_runtime_files() { echo clean >> "$root/events"; }
@@ -147,6 +160,29 @@ start_tcg_fallback && echo "TCG_STATUS=0" || echo "TCG_STATUS=$?"
 """)
         self.assertIn("TCG_STATUS=4", result.stdout, result.stderr)
         self.assertEqual((self.root / "events").read_text(), "stop_launcher\nkill\nclean\n")
+
+    def test_tcg_fallback_keeps_the_runtime_files_when_the_first_attempt_will_not_stop(self):
+        result = self.run_shell("""
+TCG_FALLBACK=1; BOOT_WAIT=1; PROBE_INTERVAL=1
+vm_paths; mkdir -p "$VM_DIR"; echo 'sleep 5 -machine q35,accel=kvm' > "$VM_DIR/$VM_NAME.sh"
+stop_launcher() { :; }
+kill_vm_processes() { echo kill >> "$root/events"; return 1; }
+cleanup_vm_runtime_files() { echo clean >> "$root/events"; }
+if start_tcg_fallback; then echo "TCG_STATUS=0"; else echo "TCG_STATUS=$?"; fi
+""")
+        self.assertIn("TCG_STATUS=1", result.stdout, result.stderr)
+        self.assertEqual((self.root / "events").read_text(), "kill\n")
+
+    def test_a_stop_that_cannot_be_tried_is_a_failed_stop(self):
+        result = self.run_shell("""
+vm_paths; mkdir -p "$VM_BASE"; rm -f "$VM_CONF"
+have() { return 0; }
+if kill_vm_processes "$VM_BASE"; then echo "NO_CONFIG=0"; else echo "NO_CONFIG=$?"; fi
+echo conf > "$VM_CONF"; have() { return 1; }
+if kill_vm_processes "$VM_BASE"; then echo "NO_QUICKEMU=0"; else echo "NO_QUICKEMU=$?"; fi
+""")
+        self.assertIn("NO_CONFIG=1", result.stdout, result.stderr)
+        self.assertIn("NO_QUICKEMU=1", result.stdout, result.stderr)
 
     def test_interrupt_during_fallback_stops_its_whole_process_group(self):
         result = self.run_shell("""
