@@ -79,6 +79,19 @@ exit 42
         self.assertEqual(result.returncode, 42, result.stderr)
         self.assertEqual((self.root / "events").read_text(), "kill\nclean\nconfig\n")
 
+    def test_failed_stop_keeps_the_config_and_runtime_files_and_the_exit_status(self):
+        result = self.run_shell("""
+VM_OWNED=1; VM_BASE="$root"; VM_DIR="$root"
+kill_vm_processes() { echo kill >> "$root/events"; return 1; }
+cleanup_vm_runtime_files() { echo clean >> "$root/events"; }
+cleanup_safe_vm_conf() { echo config >> "$root/events"; }
+trap cleanup_run EXIT
+exit 42
+""")
+        self.assertEqual(result.returncode, 42, result.stderr)
+        self.assertEqual((self.root / "events").read_text(), "kill\n")
+        self.assertIn("could not stop the VM", result.stderr)
+
     def test_cleanup_stops_the_launcher_it_started(self):
         result = self.run_shell("""
 VM_OWNED=1; VM_BASE="$root"; VM_DIR="$root"

@@ -133,7 +133,7 @@ cleanup_vm_runtime_files() {
 kill_vm_processes() {
   local vm_base="$1"
   if [[ -n "$vm_base" ]] && have quickemu && [[ -f "$VM_CONF" ]]; then
-    (cd "$vm_base" && quickemu --vm "$(basename "$VM_CONF")" --kill >/dev/null 2>&1 || true)
+    (cd "$vm_base" && quickemu --vm "$(basename "$VM_CONF")" --kill >/dev/null 2>&1)
   fi
 }
 
@@ -324,10 +324,17 @@ cleanup_run() {
   if [[ "$VM_OWNED" -eq 1 ]]; then
     stop_group "${TCG_PID:-}"
     stop_launcher
-    kill_vm_processes "$VM_BASE"
-    cleanup_vm_runtime_files "$VM_DIR"
+    if kill_vm_processes "$VM_BASE"; then
+      cleanup_vm_runtime_files "$VM_DIR"
+      cleanup_safe_vm_conf
+    else
+      # The guest may still be running: keep its config and runtime files so the next admission refuses until it is confirmed stopped.
+      record "Cleanup could not stop the guest; kept ${SAFE_VM_CONF:-the VM config} and the runtime files. Confirm the guest has stopped before retrying."
+      echo "cleanup could not stop the VM; kept ${SAFE_VM_CONF:-the VM config}" >&2
+    fi
+  else
+    cleanup_safe_vm_conf
   fi
-  cleanup_safe_vm_conf
   # Keep report/logs on both success and failure.
   exit "$status"
 }

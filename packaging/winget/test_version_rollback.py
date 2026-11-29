@@ -8,6 +8,12 @@ SCRIPT = Path(__file__).with_name('submit-pr.sh')
 
 class VersionRollbackTest(unittest.TestCase):
     def test_older_submission_cannot_replace_newer_pending_version(self):
+        self.refuses_older(title_edited=False)
+
+    def test_older_submission_cannot_replace_a_newer_pr_whose_title_was_edited(self):
+        self.refuses_older(title_edited=True)
+
+    def refuses_older(self, title_edited):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / 'manifest').mkdir()
@@ -27,7 +33,9 @@ if [[ "$*" == *pulls/1/files* ]]; then echo "$path"; exit 0; fi
 if [[ "$*" == *"contents/$path"* ]]; then printf 'PackageIdentifier: tnunamak.Clawmeter\\nPackageVersion: 1.2.10\\nManifestType: installer\\n'; exit 0; fi
 if [[ "$*" == *contents/* ]]; then exit 0; fi
 if [[ "$*" == *'.head.sha'* && "$*" != *'select('* ]]; then echo "$sha"; exit 0; fi
+if [[ "$*" == *'.[0].number'* ]]; then echo 1; exit 0; fi
 if [[ "$*" == *pulls* ]]; then
+ [[ -n "$TITLE_EDITED" ]] && exit 0
  printf '1\\tNew version: tnunamak.Clawmeter version 1.2.10\\thttps://example.invalid/1\\tbranch-newer\\t%s\\n' "$sha"; exit 0
 fi
 exit 99
@@ -37,7 +45,7 @@ exit 99
             git = root / 'git'
             git.write_text('#!/bin/bash\necho unsafe-git-called >&2; exit 99\n')
             git.chmod(0o755)
-            env = {**os.environ, 'PATH': str(root) + ':' + os.environ['PATH'], 'WINGET_DRY_RUN': '1', 'WINGET_WORK_ROOT': str(root), 'GH_CALL_LOG': str(root / 'gh-calls.log')}
+            env = {**os.environ, 'PATH': str(root) + ':' + os.environ['PATH'], 'WINGET_DRY_RUN': '1', 'WINGET_WORK_ROOT': str(root), 'GH_CALL_LOG': str(root / 'gh-calls.log'), 'TITLE_EDITED': '1' if title_edited else ''}
             env.pop('GH_TOKEN', None)
             r = subprocess.run(['bash', str(SCRIPT), 'v1.2.9', 'manifest'], cwd=root, env=env, capture_output=True, text=True, timeout=10)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)

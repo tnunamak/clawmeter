@@ -114,6 +114,20 @@ require_owned_pr() {
   fi
 }
 
+require_not_older_than_pending() {
+  local number="$1" head_sha="$2" pending_version newest
+  if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+      ! pending_version="$(pending_package_version "$number" "$head_sha")"; then
+    echo "refusing to replace an open PR with an unrecognized version" >&2
+    exit 1
+  fi
+  newest="$(printf '%s\n' "$version" "$pending_version" | sort -V | tail -n 1)"
+  if [[ "$newest" != "$version" ]]; then
+    echo "refusing to replace newer pending version ${pending_version} with ${version}" >&2
+    exit 1
+  fi
+}
+
 if [[ ! -d "$manifest_dir" ]]; then
   echo "missing manifest directory: $manifest_dir" >&2
   exit 1
@@ -259,16 +273,7 @@ if (( ${#existing_package_prs[@]} == 1 )); then
   existing_number="$(cut -f1 <<<"$existing_package_pr")"
   require_owned_pr "$existing_number"
   existing_head="$(cut -f5 <<<"$existing_package_pr")"
-  if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-      ! pending_version="$(pending_package_version "$existing_number" "$existing_head")"; then
-    echo "refusing to replace an open PR with an unrecognized version" >&2
-    exit 1
-  fi
-  newest="$(printf '%s\n' "$version" "$pending_version" | sort -V | tail -n 1)"
-  if [[ "$newest" != "$version" ]]; then
-    echo "refusing to replace newer pending version ${pending_version} with ${version}" >&2
-    exit 1
-  fi
+  require_not_older_than_pending "$existing_number" "$existing_head"
   existing_url="$(cut -f3 <<<"$existing_package_pr")"
   branch="$(cut -f4 <<<"$existing_package_pr")"
   echo "Reusing open WinGet PR #${existing_number}: ${existing_url}"
@@ -282,7 +287,14 @@ if [[ -n "${existing_number:-}" && "$existing_pr" != "$existing_number" ]]; then
   exit 1
 fi
 if [[ -n "$existing_pr" && -z "${existing_number:-}" ]]; then
+  # A script-owned PR whose title was edited is not in the title listing. It gets the same version check and head lease.
   require_owned_pr "$existing_pr"
+  if ! existing_head="$(gh api "repos/${upstream_repo}/pulls/${existing_pr}" --jq '.head.sha')" ||
+      [[ ! "$existing_head" =~ ^[a-f0-9]{40}$ ]]; then
+    echo "refusing to submit: could not read the open pull request head" >&2
+    exit 1
+  fi
+  require_not_older_than_pending "$existing_pr" "$existing_head"
 fi
 
 mkdir -p "$work_root"
