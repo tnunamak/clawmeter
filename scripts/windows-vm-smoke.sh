@@ -130,11 +130,12 @@ cleanup_vm_runtime_files() {
     "${vm_dir}/${name}.swtpm-sock"
 }
 
+# Only called for a run that started the guest. Success means quickemu stopped it: a stop that cannot be tried (no quickemu, no config)
+# is a failure, because nothing then shows the guest has stopped.
 kill_vm_processes() {
   local vm_base="$1"
-  if [[ -n "$vm_base" ]] && have quickemu && [[ -f "$VM_CONF" ]]; then
-    (cd "$vm_base" && quickemu --vm "$(basename "$VM_CONF")" --kill >/dev/null 2>&1)
-  fi
+  [[ -n "$vm_base" ]] && have quickemu && [[ -f "$VM_CONF" ]] || return 1
+  (cd "$vm_base" && quickemu --vm "$(basename "$VM_CONF")" --kill >/dev/null 2>&1)
 }
 
 pe_subsystem() {

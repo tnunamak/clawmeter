@@ -307,7 +307,7 @@ if [[ -z "$lease_head" && "$dry_run" != "1" ]]; then
       exit 1
     fi
     lease_head="$branch_ref"
-  elif [[ "$branch_ref" != *"Not Found"* ]]; then
+  elif [[ "$branch_ref" != *"(HTTP 404)"* ]]; then
     echo "refusing to submit: could not read the fork branch head" >&2
     exit 1
   fi

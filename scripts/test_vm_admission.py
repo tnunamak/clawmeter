@@ -173,6 +173,17 @@ if start_tcg_fallback; then echo "TCG_STATUS=0"; else echo "TCG_STATUS=$?"; fi
         self.assertIn("TCG_STATUS=1", result.stdout, result.stderr)
         self.assertEqual((self.root / "events").read_text(), "kill\n")
 
+    def test_a_stop_that_cannot_be_tried_is_a_failed_stop(self):
+        result = self.run_shell("""
+vm_paths; mkdir -p "$VM_BASE"; rm -f "$VM_CONF"
+have() { return 0; }
+if kill_vm_processes "$VM_BASE"; then echo "NO_CONFIG=0"; else echo "NO_CONFIG=$?"; fi
+echo conf > "$VM_CONF"; have() { return 1; }
+if kill_vm_processes "$VM_BASE"; then echo "NO_QUICKEMU=0"; else echo "NO_QUICKEMU=$?"; fi
+""")
+        self.assertIn("NO_CONFIG=1", result.stdout, result.stderr)
+        self.assertIn("NO_QUICKEMU=1", result.stdout, result.stderr)
+
     def test_interrupt_during_fallback_stops_its_whole_process_group(self):
         result = self.run_shell("""
 VM_OWNED=1; VM_BASE="$root"; VM_DIR="$root"
