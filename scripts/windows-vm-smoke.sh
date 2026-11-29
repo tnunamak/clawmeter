@@ -575,7 +575,11 @@ start_tcg_fallback() {
   # removed, or a late KVM guest could answer the probes below.
   stop_launcher
   QUICKEMU_PID=""
-  kill_vm_processes "$VM_BASE"
+  # This function runs as an if-condition, where set -e does not apply: test the stop by hand.
+  if ! kill_vm_processes "$VM_BASE"; then
+    warn "could not stop the first guest; keeping its runtime files and not starting TCG"
+    return 1
+  fi
   cleanup_vm_runtime_files "$VM_DIR"
   local tcg_script="${OUT_DIR}/tcg-launch.sh"
   # Only the generated, comma-delimited -machine accel=kvm form is supported.

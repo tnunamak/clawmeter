@@ -161,6 +161,18 @@ start_tcg_fallback && echo "TCG_STATUS=0" || echo "TCG_STATUS=$?"
         self.assertIn("TCG_STATUS=4", result.stdout, result.stderr)
         self.assertEqual((self.root / "events").read_text(), "stop_launcher\nkill\nclean\n")
 
+    def test_tcg_fallback_keeps_the_runtime_files_when_the_first_attempt_will_not_stop(self):
+        result = self.run_shell("""
+TCG_FALLBACK=1; BOOT_WAIT=1; PROBE_INTERVAL=1
+vm_paths; mkdir -p "$VM_DIR"; echo 'sleep 5 -machine q35,accel=kvm' > "$VM_DIR/$VM_NAME.sh"
+stop_launcher() { :; }
+kill_vm_processes() { echo kill >> "$root/events"; return 1; }
+cleanup_vm_runtime_files() { echo clean >> "$root/events"; }
+if start_tcg_fallback; then echo "TCG_STATUS=0"; else echo "TCG_STATUS=$?"; fi
+""")
+        self.assertIn("TCG_STATUS=1", result.stdout, result.stderr)
+        self.assertEqual((self.root / "events").read_text(), "kill\n")
+
     def test_interrupt_during_fallback_stops_its_whole_process_group(self):
         result = self.run_shell("""
 VM_OWNED=1; VM_BASE="$root"; VM_DIR="$root"

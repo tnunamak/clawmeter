@@ -297,6 +297,22 @@ if [[ -n "$existing_pr" && -z "${existing_number:-}" ]]; then
   require_not_older_than_pending "$existing_pr" "$existing_head"
 fi
 
+# The push may only replace the fork branch as it is now. With a pull request that is its validated head. With none, a branch created by someone
+# else after this point must not be overwritten: lease on the branch as read here, or on its absence (an empty lease means "must not exist").
+lease_head="$existing_head"
+if [[ -z "$lease_head" && "$dry_run" != "1" ]]; then
+  if branch_ref="$(gh api "repos/${fork_repo}/git/ref/heads/${branch}" --jq '.object.sha' 2>&1)"; then
+    if [[ ! "$branch_ref" =~ ^[a-f0-9]{40}$ ]]; then
+      echo "refusing to submit: could not read the fork branch head" >&2
+      exit 1
+    fi
+    lease_head="$branch_ref"
+  elif [[ "$branch_ref" != *"Not Found"* ]]; then
+    echo "refusing to submit: could not read the fork branch head" >&2
+    exit 1
+  fi
+fi
+
 mkdir -p "$work_root"
 workdir="$(mktemp -d "${work_root%/}/winget-pkgs.XXXXXX")"
 if [[ "$dry_run" != "1" ]]; then
@@ -352,11 +368,7 @@ if [[ "$dry_run" == "1" ]]; then
   exit 0
 fi
 
-push_lease=(--force-with-lease)
-if [[ -n "$existing_head" ]]; then
-  push_lease=("--force-with-lease=refs/heads/$branch:$existing_head")
-fi
-git push "${push_lease[@]}" origin "$branch"
+git push "--force-with-lease=refs/heads/${branch}:${lease_head}" origin "$branch"
 
 if [[ -n "$existing_pr" ]]; then
   gh pr edit "$existing_pr" --repo "$upstream_repo" --title "$title" --body "$body"
