@@ -105,6 +105,37 @@ if [[ ! -d "$manifest_dir" ]]; then
   exit 1
 fi
 manifest_dir="$(cd "$manifest_dir" && pwd)"
+snapshot_root="$(mktemp -d)"
+workdir=""
+cleanup() {
+  rm -rf -- "$snapshot_root"
+  if [[ -n "$workdir" ]]; then
+    if [[ "${WINGET_KEEP_WORKTREE:-0}" != "1" ]]; then
+      rm -rf -- "$workdir"
+    else
+      echo "kept worktree: $workdir"
+    fi
+  fi
+}
+trap cleanup EXIT
+
+valid_manifest_set() (
+  local dir="$1" name
+  shopt -s nullglob dotglob
+  local entries=("$dir"/*)
+  (( ${#entries[@]} == 3 )) || return 1
+  for name in "$package_id.yaml" "$package_id.installer.yaml" "$package_id.locale.en-US.yaml"; do
+    [[ -f "$dir/$name" && ! -L "$dir/$name" ]] || return 1
+  done
+)
+snapshot_dir="$snapshot_root/manifests"
+if ! valid_manifest_set "$manifest_dir" ||
+    ! cp -a -- "$manifest_dir" "$snapshot_dir" ||
+    ! valid_manifest_set "$snapshot_dir"; then
+  echo "refusing to submit: incomplete manifest set for $package_id $version" >&2
+  exit 1
+fi
+manifest_dir="$snapshot_dir"
 
 if ! command -v gh >/dev/null 2>&1; then
   echo "missing dependency: gh" >&2
@@ -231,15 +262,6 @@ fi
 
 mkdir -p "$work_root"
 workdir="$(mktemp -d "${work_root%/}/winget-pkgs.XXXXXX")"
-cleanup() {
-  if [[ "${WINGET_KEEP_WORKTREE:-0}" != "1" ]]; then
-    rm -rf "$workdir"
-  else
-    echo "kept worktree: $workdir"
-  fi
-}
-trap cleanup EXIT
-
 if [[ "$dry_run" != "1" ]]; then
   gh auth setup-git >/dev/null
   # Sync through GitHub so the automation token never needs workflow scope just
