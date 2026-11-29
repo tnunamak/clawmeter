@@ -34,6 +34,7 @@ branch="${WINGET_BRANCH:-add-clawmeter-${version}}"
 work_root="${WINGET_WORK_ROOT:-${HOME}/.tmp}"
 dry_run="${WINGET_DRY_RUN:-0}"
 target_parent="manifests/t/tnunamak/Clawmeter"
+ownership_marker='<!-- clawmeter-winget-submit:v1 -->'
 
 package_exists_upstream() {
   local response
@@ -53,7 +54,43 @@ open_package_prs() {
     -f state=open \
     -f per_page=100 \
     --paginate \
-    --jq '.[] | select(.head.repo.full_name == "'"${fork_repo}"'") | select((.title | startswith("New package: '"${package_id}"' version ")) or (.title | startswith("New version: '"${package_id}"' version "))) | [.number, .title, .html_url, .head.ref] | @tsv'
+    --jq '.[] | select(.head.repo.full_name == "'"${fork_repo}"'") | select((.title | startswith("New package: '"${package_id}"' version ")) or (.title | startswith("New version: '"${package_id}"' version "))) | [.number, .title, .html_url, .head.ref, .head.sha] | @tsv'
+}
+
+pending_package_version() {
+  local pr_number="$1" head_sha="$2" files file relative found_path="" found_version="" content current_head
+  [[ "$pr_number" =~ ^[1-9][0-9]*$ && "$head_sha" =~ ^[a-f0-9]{40}$ ]] || return 1
+  files="$(gh api "repos/${upstream_repo}/pulls/${pr_number}/files" -X GET -f per_page=100 --paginate \
+    --jq '.[] | select(.status != "removed") | .filename' 2>/dev/null)" || return 1
+  while IFS= read -r file; do
+    [[ "$file" == "$target_parent/"*"/$package_id.installer.yaml" ]] || continue
+    relative="${file#"$target_parent"/}"
+    relative="${relative%"/$package_id.installer.yaml"}"
+    [[ "$relative" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -z "$found_path" ]] || return 1
+    found_path="$file"
+    found_version="$relative"
+  done <<<"$files"
+  [[ -n "$found_path" ]] || return 1
+
+  content="$(gh api "repos/${fork_repo}/contents/${found_path}?ref=${head_sha}" \
+    -H 'Accept: application/vnd.github.raw+json' 2>/dev/null)" || return 1
+  # The mutable PR file list is not a substitute for the immutable head.
+  current_head="$(gh api "repos/${upstream_repo}/pulls/${pr_number}" --jq '.head.sha' 2>/dev/null)" || return 1
+  [[ "$current_head" == "$head_sha" ]] || return 1
+  awk -v package="$package_id" -v version="$found_version" '
+    function scalar(text) {
+      sub(/^[^:]*:[[:space:]]*/, "", text)
+      sub(/[[:space:]]+$/, "", text)
+      return text
+    }
+    /^PackageIdentifier:/ { identifiers++; if (scalar($0) != package) invalid = 1 }
+    /^PackageVersion:/ { versions++; if (scalar($0) != version) invalid = 1 }
+    /^ManifestType:/ { types++; if (scalar($0) != "installer") invalid = 1 }
+    END {
+      if (invalid || identifiers != 1 || versions != 1 || types != 1) exit 1
+      print version
+    }
+  ' <<<"$content"
 }
 
 current_branch_pr() {
@@ -64,11 +101,69 @@ current_branch_pr() {
     --jq '.[0].number // empty'
 }
 
+require_owned_pr() {
+  local number="$1" pr_body
+  if [[ ! "$number" =~ ^[0-9]+$ ]] ||
+      ! pr_body="$(gh api "repos/${upstream_repo}/pulls/${number}" --jq '.body // ""')"; then
+    echo "refusing to submit: could not verify pull request ownership" >&2
+    return 1
+  fi
+  if ! grep -Fxq -- "$ownership_marker" <<<"$pr_body"; then
+    echo "refusing to submit: pull request not created by this script (#${number})" >&2
+    return 1
+  fi
+}
+
+require_not_older_than_pending() {
+  local number="$1" head_sha="$2" pending_version newest
+  if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+      ! pending_version="$(pending_package_version "$number" "$head_sha")"; then
+    echo "refusing to replace an open PR with an unrecognized version" >&2
+    exit 1
+  fi
+  newest="$(printf '%s\n' "$version" "$pending_version" | sort -V | tail -n 1)"
+  if [[ "$newest" != "$version" ]]; then
+    echo "refusing to replace newer pending version ${pending_version} with ${version}" >&2
+    exit 1
+  fi
+}
+
 if [[ ! -d "$manifest_dir" ]]; then
   echo "missing manifest directory: $manifest_dir" >&2
   exit 1
 fi
 manifest_dir="$(cd "$manifest_dir" && pwd)"
+snapshot_root="$(mktemp -d)"
+workdir=""
+cleanup() {
+  rm -rf -- "$snapshot_root"
+  if [[ -n "$workdir" ]]; then
+    if [[ "${WINGET_KEEP_WORKTREE:-0}" != "1" ]]; then
+      rm -rf -- "$workdir"
+    else
+      echo "kept worktree: $workdir"
+    fi
+  fi
+}
+trap cleanup EXIT
+
+valid_manifest_set() (
+  local dir="$1" name
+  shopt -s nullglob dotglob
+  local entries=("$dir"/*)
+  (( ${#entries[@]} == 3 )) || return 1
+  for name in "$package_id.yaml" "$package_id.installer.yaml" "$package_id.locale.en-US.yaml"; do
+    [[ -f "$dir/$name" && ! -L "$dir/$name" ]] || return 1
+  done
+)
+snapshot_dir="$snapshot_root/manifests"
+if ! valid_manifest_set "$manifest_dir" ||
+    ! cp -a -- "$manifest_dir" "$snapshot_dir" ||
+    ! valid_manifest_set "$snapshot_dir"; then
+  echo "refusing to submit: incomplete manifest set for $package_id $version" >&2
+  exit 1
+fi
+manifest_dir="$snapshot_dir"
 
 if ! command -v gh >/dev/null 2>&1; then
   echo "missing dependency: gh" >&2
@@ -172,37 +267,54 @@ if (( ${#existing_package_prs[@]} > 1 )); then
   printf '  %s\n' "${existing_package_prs[@]}" >&2
   exit 1
 fi
+existing_head=""
 if (( ${#existing_package_prs[@]} == 1 )); then
   existing_package_pr="${existing_package_prs[0]}"
-  existing_title="$(cut -f2 <<<"$existing_package_pr")"
-  pending_version="${existing_title##* version }"
-  if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! "$pending_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "refusing to replace an open PR with an unrecognized version" >&2
-    exit 1
-  fi
-  newest="$(printf '%s\n' "$version" "$pending_version" | sort -V | tail -n 1)"
-  if [[ "$newest" != "$version" ]]; then
-    echo "refusing to replace newer pending version ${pending_version} with ${version}" >&2
-    exit 1
-  fi
   existing_number="$(cut -f1 <<<"$existing_package_pr")"
+  require_owned_pr "$existing_number"
+  existing_head="$(cut -f5 <<<"$existing_package_pr")"
+  require_not_older_than_pending "$existing_number" "$existing_head"
   existing_url="$(cut -f3 <<<"$existing_package_pr")"
   branch="$(cut -f4 <<<"$existing_package_pr")"
   echo "Reusing open WinGet PR #${existing_number}: ${existing_url}"
   echo "Updating branch ${fork_repo}:${branch} to ${package_id} ${version}."
 fi
 
+# Check the selected head before touching any branch, including in dry-run.
+existing_pr="$(current_branch_pr)"
+if [[ -n "${existing_number:-}" && "$existing_pr" != "$existing_number" ]]; then
+  echo "refusing to submit: open pull request changed during verification" >&2
+  exit 1
+fi
+if [[ -n "$existing_pr" && -z "${existing_number:-}" ]]; then
+  # A script-owned PR whose title was edited is not in the title listing. It gets the same version check and head lease.
+  require_owned_pr "$existing_pr"
+  if ! existing_head="$(gh api "repos/${upstream_repo}/pulls/${existing_pr}" --jq '.head.sha')" ||
+      [[ ! "$existing_head" =~ ^[a-f0-9]{40}$ ]]; then
+    echo "refusing to submit: could not read the open pull request head" >&2
+    exit 1
+  fi
+  require_not_older_than_pending "$existing_pr" "$existing_head"
+fi
+
+# The push may only replace the fork branch as it is now. With a pull request that is its validated head. With none, a branch created by someone
+# else after this point must not be overwritten: lease on the branch as read here, or on its absence (an empty lease means "must not exist").
+lease_head="$existing_head"
+if [[ -z "$lease_head" && "$dry_run" != "1" ]]; then
+  if branch_ref="$(gh api "repos/${fork_repo}/git/ref/heads/${branch}" --jq '.object.sha' 2>&1)"; then
+    if [[ ! "$branch_ref" =~ ^[a-f0-9]{40}$ ]]; then
+      echo "refusing to submit: could not read the fork branch head" >&2
+      exit 1
+    fi
+    lease_head="$branch_ref"
+  elif [[ "$branch_ref" != *"(HTTP 404)"* ]]; then
+    echo "refusing to submit: could not read the fork branch head" >&2
+    exit 1
+  fi
+fi
+
 mkdir -p "$work_root"
 workdir="$(mktemp -d "${work_root%/}/winget-pkgs.XXXXXX")"
-cleanup() {
-  if [[ "${WINGET_KEEP_WORKTREE:-0}" != "1" ]]; then
-    rm -rf "$workdir"
-  else
-    echo "kept worktree: $workdir"
-  fi
-}
-trap cleanup EXIT
-
 if [[ "$dry_run" != "1" ]]; then
   gh auth setup-git >/dev/null
   # Sync through GitHub so the automation token never needs workflow scope just
@@ -236,6 +348,8 @@ fi
 printf -v installer_line '\n- Installer: %s' "$installer_url"
 
 body="$(cat <<EOF
+${ownership_marker}
+
 ## Package Details
 
 - Package: ${package_id}
@@ -254,9 +368,7 @@ if [[ "$dry_run" == "1" ]]; then
   exit 0
 fi
 
-git push --force-with-lease origin "$branch"
-
-existing_pr="$(current_branch_pr)"
+git push "--force-with-lease=refs/heads/${branch}:${lease_head}" origin "$branch"
 
 if [[ -n "$existing_pr" ]]; then
   gh pr edit "$existing_pr" --repo "$upstream_repo" --title "$title" --body "$body"

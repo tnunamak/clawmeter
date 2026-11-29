@@ -80,12 +80,13 @@ class TCGSmokeTest(unittest.TestCase):
             library = root / 'functions.sh'
             library.write_text(script.rsplit('main "$@"', 1)[0])
             (root / 'guest').mkdir()
-            (root / 'guest/guest.sh').write_text(':')
+            (root / 'guest/guest.sh').write_text(': -machine q35,accel=kvm\n')
             harness = '''library=$1; fixture=$2; shift 2
 source "$library"
 TCG_FALLBACK=1; BOOT_WAIT=2; PROBE_INTERVAL=1
 vm_paths() { VM_BASE="$fixture"; VM_DIR="$fixture/guest"; VM_NAME=guest; }
 cleanup_vm_runtime_files() { :; }
+kill_vm_processes() { :; }
 capture_screen() { :; }
 probe_ssh_ready() { return 0; }
 run_guest_cli_smoke() { echo application-smoke >> "$fixture/events"; return 0; }
