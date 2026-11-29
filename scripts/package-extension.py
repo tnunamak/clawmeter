@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent / "extension"
-manifest = json.loads((root / "manifest.json").read_text())
+manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
 manifest.pop("key", None)
 
 # Different manifest sizes may legitimately point to the same icon file.
