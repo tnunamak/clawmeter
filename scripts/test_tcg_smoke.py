@@ -80,7 +80,7 @@ class TCGSmokeTest(unittest.TestCase):
             library = root / 'functions.sh'
             library.write_text(script.rsplit('main "$@"', 1)[0])
             (root / 'guest').mkdir()
-            (root / 'guest/guest.sh').write_text(':')
+            (root / 'guest/guest.sh').write_text(': -machine q35,accel=kvm\n')
             harness = '''library=$1; fixture=$2; shift 2
 source "$library"
 TCG_FALLBACK=1; BOOT_WAIT=2; PROBE_INTERVAL=1

@@ -138,7 +138,7 @@ TCG_FALLBACK=0; if should_try_tcg 4; then echo off-yes; else echo off-no; fi
     def test_tcg_fallback_stops_the_first_attempt_before_touching_state(self):
         result = self.run_shell("""
 TCG_FALLBACK=1; BOOT_WAIT=1; PROBE_INTERVAL=1
-vm_paths; mkdir -p "$VM_DIR"; echo 'sleep 5' > "$VM_DIR/$VM_NAME.sh"
+vm_paths; mkdir -p "$VM_DIR"; echo 'sleep 5 -machine q35,accel=kvm' > "$VM_DIR/$VM_NAME.sh"
 stop_launcher() { echo stop_launcher >> "$root/events"; }
 kill_vm_processes() { echo kill >> "$root/events"; }
 cleanup_vm_runtime_files() { echo clean >> "$root/events"; }
