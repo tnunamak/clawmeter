@@ -11,7 +11,7 @@ import (
 func (w Window) ForecastWords() string {
 	switch w.Forecast.State {
 	case ForecastKnown:
-		return forecast.PaceLabel(w.Forecast.Pct)
+		return forecast.PaceLabelFor(w.Forecast.Pct, w.Forecast.Assumed)
 	case ForecastStale:
 		return "forecast stale"
 	case ForecastWarming:

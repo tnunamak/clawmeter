@@ -78,6 +78,7 @@ func (w Window) Row(codeShared bool) meter.Row {
 	if w.Forecast.State == ForecastKnown {
 		row.Bar = bar(w.Forecast.Pct)
 		row.Forecast = meter.Percent(w.Forecast.Pct)
+		row.ForecastAssumed = w.Forecast.Assumed
 		row.Over = w.Forecast.Pct > 100
 	} else {
 		row.ForecastState = w.ForecastWords()
