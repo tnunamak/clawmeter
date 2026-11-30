@@ -19,9 +19,11 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
   const timestamp = value => typeof value === "string" && Number.isFinite(Date.parse(value));
   const request = async path => {
     const result = await getJSON(claudeOrigin + path);
-    if (result.status < 200 || result.status >= 300) {
+    const status = result !== null && typeof result === "object" && !Array.isArray(result) &&
+      Number.isFinite(result.status) ? result.status : undefined;
+    if (status === undefined || status < 200 || status >= 300) {
       const error = new Error("Claude request failed");
-      error.status = result.status;
+      error.status = status;
       throw error;
     }
     return result.body;
@@ -29,7 +31,7 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
   // The renewal date is extra: any failure or unexpected answer means none.
   const renewalOf = async (id, at) => {
     const cached = links.get(id);
-    if (cached && at - cached.at < linkStateTTL) return cached.next;
+    if (cached && Math.max(0, at - cached.at) < linkStateTTL) return cached.next;
     let next = null;
     try {
       const state = await request(`/api/quirky-lollipop/link-state?organization_uuid=${encodeURIComponent(id)}`);
