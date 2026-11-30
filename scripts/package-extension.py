@@ -18,7 +18,17 @@ manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
 manifest.pop("key", None)
 
 # Different manifest sizes may legitimately point to the same icon file.
-files = list(dict.fromkeys(["background.js", "console.js", "resets.js", "popup.html", "popup.js", *manifest["icons"].values()]))
+# background.js registers the OpenAI page scripts and swaps to the "-off" toolbar icons at run time, so the manifest alone does not name them.
+# The service worker and the popup page are named by the manifest, so a rename there cannot ship a zip without them.
+worker = manifest.get("background", {}).get("service_worker", "background.js")
+popup = manifest.get("action", {}).get("default_popup", "popup.html")
+files = list(dict.fromkeys([
+    worker, "console.js", "openai.js", "openai-observer.js", "openai-relay.js", "resets.js", popup, "popup.js",
+    "icons/icon-16-off.png", "icons/icon-32-off.png", *manifest["icons"].values(),
+]))
+unsafe = [name for name in files if Path(name).is_absolute() or ".." in Path(name).parts]
+if unsafe:
+    sys.exit(f"manifest names a path outside extension/: {', '.join(unsafe)}")
 missing = [name for name in files if not (root / name).is_file()]
 if missing:
     sys.exit(f"missing from extension/: {', '.join(missing)}")

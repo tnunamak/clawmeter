@@ -30,7 +30,9 @@ class ExtensionManifestEncodingTest(unittest.TestCase):
             (extension / "manifest.json").write_text(
                 json.dumps(manifest, ensure_ascii=False), encoding="utf-8"
             )
-            for name in ("background.js", "console.js", "resets.js", "popup.html", "popup.js", "icon.png"):
+            (extension / "icons").mkdir()
+            for name in ("background.js", "console.js", "openai.js", "openai-observer.js", "openai-relay.js", "resets.js",
+                         "popup.html", "popup.js", "icons/icon-16-off.png", "icons/icon-32-off.png", "icon.png"):
                 (extension / name).write_bytes(b"inert fixture")
             out = fixture / "release.zip"
             result = subprocess.run(
