@@ -34,6 +34,7 @@ branch="${WINGET_BRANCH:-add-clawmeter-${version}}"
 work_root="${WINGET_WORK_ROOT:-${HOME}/.tmp}"
 dry_run="${WINGET_DRY_RUN:-0}"
 target_parent="manifests/t/tnunamak/Clawmeter"
+ownership_marker='<!-- clawmeter-winget-submit:v1 -->'
 
 package_exists_upstream() {
   local response
@@ -62,6 +63,19 @@ current_branch_pr() {
     -f "head=${fork_owner}:${branch}" \
     -f state=open \
     --jq '.[0].number // empty'
+}
+
+require_owned_pr() {
+  local number="$1" pr_body
+  if [[ ! "$number" =~ ^[0-9]+$ ]] ||
+      ! pr_body="$(gh api "repos/${upstream_repo}/pulls/${number}" --jq '.body // ""')"; then
+    echo "refusing to submit: could not verify pull request ownership" >&2
+    return 1
+  fi
+  if ! grep -Fxq -- "$ownership_marker" <<<"$pr_body"; then
+    echo "refusing to submit: pull request not created by this script (#${number})" >&2
+    return 1
+  fi
 }
 
 if [[ ! -d "$manifest_dir" ]]; then
@@ -169,6 +183,8 @@ if (( ${#existing_package_prs[@]} > 1 )); then
 fi
 if (( ${#existing_package_prs[@]} == 1 )); then
   existing_package_pr="${existing_package_prs[0]}"
+  existing_number="$(cut -f1 <<<"$existing_package_pr")"
+  require_owned_pr "$existing_number"
   existing_title="$(cut -f2 <<<"$existing_package_pr")"
   pending_version="${existing_title##* version }"
   if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! "$pending_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -180,11 +196,20 @@ if (( ${#existing_package_prs[@]} == 1 )); then
     echo "refusing to replace newer pending version ${pending_version} with ${version}" >&2
     exit 1
   fi
-  existing_number="$(cut -f1 <<<"$existing_package_pr")"
   existing_url="$(cut -f3 <<<"$existing_package_pr")"
   branch="$(cut -f4 <<<"$existing_package_pr")"
   echo "Reusing open WinGet PR #${existing_number}: ${existing_url}"
   echo "Updating branch ${fork_repo}:${branch} to ${package_id} ${version}."
+fi
+
+# Check the selected head before touching any branch, including in dry-run.
+existing_pr="$(current_branch_pr)"
+if [[ -n "${existing_number:-}" && "$existing_pr" != "$existing_number" ]]; then
+  echo "refusing to submit: open pull request changed during verification" >&2
+  exit 1
+fi
+if [[ -n "$existing_pr" && -z "${existing_number:-}" ]]; then
+  require_owned_pr "$existing_pr"
 fi
 
 mkdir -p "$work_root"
@@ -229,6 +254,8 @@ else
 fi
 
 body="$(cat <<EOF
+${ownership_marker}
+
 ## Package Details
 
 - Package: ${package_id}
@@ -248,8 +275,6 @@ if [[ "$dry_run" == "1" ]]; then
 fi
 
 git push --force-with-lease origin "$branch"
-
-existing_pr="$(current_branch_pr)"
 
 if [[ -n "$existing_pr" ]]; then
   gh pr edit "$existing_pr" --repo "$upstream_repo" --title "$title" --body "$body"
