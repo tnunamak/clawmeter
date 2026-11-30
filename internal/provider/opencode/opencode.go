@@ -41,13 +41,14 @@ import (
 )
 
 const (
-	timeout        = 10 * time.Second
-	maxBodyBytes   = 1 << 20
-	limitsPath     = "/api/experimental/usage/limits"
-	apiKeyUsageURL = "https://opencode.ai/zen/go/v1/usage"
-	apiKeyEnv      = "OPENCODE_API_KEY"
-	userAgent      = "Clawmeter"
-	notSignedIn    = "Sign in to OpenCode Console: run `opencode auth login opencode --method device`"
+	timeout             = 10 * time.Second
+	maxBodyBytes        = 1 << 20
+	maxServiceFileBytes = 64 * 1024
+	limitsPath          = "/api/experimental/usage/limits"
+	apiKeyUsageURL      = "https://opencode.ai/zen/go/v1/usage"
+	apiKeyEnv           = "OPENCODE_API_KEY"
+	userAgent           = "Clawmeter"
+	notSignedIn         = "Sign in to OpenCode Console: run `opencode auth login opencode --method device`"
 )
 
 var errNoEndpoint = errors.New("opencode:this OpenCode build has no usage endpoint; update OpenCode")
@@ -131,12 +132,20 @@ func (p *Provider) readService() (serviceInfo, error) {
 	if err != nil {
 		return serviceInfo{}, fmt.Errorf("opencode:cannot locate OpenCode service file: %w", err)
 	}
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return serviceInfo{}, errors.New("opencode:OpenCode service file not found; start OpenCode's local service with `opencode serve --service`")
 		}
 		return serviceInfo{}, errors.New("opencode:cannot read OpenCode service file")
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxServiceFileBytes+1))
+	if err != nil {
+		return serviceInfo{}, errors.New("opencode:cannot read OpenCode service file")
+	}
+	if len(raw) > maxServiceFileBytes {
+		return serviceInfo{}, errors.New("opencode:OpenCode service file exceeds 64 KiB read limit")
 	}
 	var info serviceInfo
 	if err := json.Unmarshal(raw, &info); err != nil {
