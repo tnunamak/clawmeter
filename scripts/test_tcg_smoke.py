@@ -60,7 +60,9 @@ class ExtensionPackagingErrorsTest(unittest.TestCase):
             (extension / "manifest.json").write_text(
                 '{"version":"0.0.0","icons":{"16":"shared.png","32":"shared.png"}}'
             )
-            for name in ("background.js", "console.js", "resets.js", "popup.html", "popup.js", "shared.png"):
+            (extension / "icons").mkdir()
+            for name in ("background.js", "console.js", "openai.js", "openai-observer.js", "openai-relay.js", "resets.js",
+                         "popup.html", "popup.js", "icons/icon-16-off.png", "icons/icon-32-off.png", "shared.png"):
                 (extension / name).write_bytes(b"fixture")
             out = root / "archive.zip"
             result = subprocess.run(
