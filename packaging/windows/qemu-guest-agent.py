@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import binascii
 import json
 import os
 import pty
@@ -54,7 +55,10 @@ def guest_exec(socket_path: Path, args: list[str], timeout: int) -> int:
             },
         },
     )
-    pid = start["return"]["pid"]
+    returned = start.get("return") if isinstance(start, dict) else None
+    pid = returned.get("pid") if isinstance(returned, dict) else None
+    if type(pid) is not int or pid <= 0:
+        raise RuntimeError("guest launch reply has no valid pid")
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
@@ -64,6 +68,8 @@ def guest_exec(socket_path: Path, args: list[str], timeout: int) -> int:
             )["return"]
         except (OSError, RuntimeError, KeyError, ValueError) as error:
             raise RuntimeError(f"guest status unavailable; guest pid {pid} may still be running") from error
+        if not isinstance(status, dict):
+            raise RuntimeError(f"invalid guest status reply; guest pid {pid} may still be running")
         if status.get("exited"):
             stdout = decode_output(status.get("out-data"))
             stderr = decode_output(status.get("err-data"))
@@ -77,9 +83,14 @@ def guest_exec(socket_path: Path, args: list[str], timeout: int) -> int:
 
 
 def decode_output(value: str | None) -> str:
-    if not value:
+    if value is None or value == "":
         return ""
-    return base64.b64decode(value).decode("utf-8", errors="replace")
+    if not isinstance(value, str):
+        raise RuntimeError("guest output is not valid base64")
+    try:
+        return base64.b64decode(value, validate=True).decode("utf-8", errors="replace")
+    except (binascii.Error, ValueError):
+        raise RuntimeError("guest output is not valid base64") from None
 
 
 def powershell(socket_path: Path, script: str, timeout: int) -> int:
