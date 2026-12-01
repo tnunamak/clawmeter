@@ -82,3 +82,19 @@ func TestAuditN2SubminuteExhaustionRemainsFuture(t *testing.T) {
 		t.Fatalf("future exhaustion=%+v words=%q", w.Exhaustion, w.ExhaustionWords())
 	}
 }
+
+func TestRetainedReadingWithoutProjectionKeepsForecastState(t *testing.T) {
+	data := fresh("claude", fiveHour(10, warmWindow), provider.UsageWindow{Name: "weekly"})
+	in := Inputs{
+		Results:          map[string]*provider.UsageData{"claude": data},
+		MaxReadingAge:    10 * time.Minute,
+		RetainedForecast: RetainedForecastAge,
+	}
+	a := Build(in, at.Add(20*time.Minute)).Accounts[0]
+	for name, want := range map[string]ForecastState{"5h": ForecastWarming, "weekly": ForecastNone} {
+		w := findWindow(t, a, name)
+		if w.Forecast.State != want {
+			t.Errorf("%s forecast = %s, want %s", name, w.Forecast.State, want)
+		}
+	}
+}

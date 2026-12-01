@@ -70,10 +70,10 @@ func TestUnusableRetainedReadingsStayStale(t *testing.T) {
 	}
 }
 
-func TestRetainedReadingDoesNotWarmUpDuringGap(t *testing.T) {
+func TestRetainedReadingDoesNotProjectDuringWarmup(t *testing.T) {
 	data := &provider.UsageData{Stale: true, FetchedAt: at.Add(-2 * time.Minute), Windows: []provider.UsageWindow{fiveHour(10, 269*time.Minute)}}
 	w := Build(Inputs{Results: map[string]*provider.UsageData{"a": data}, MaxReadingAge: 10 * time.Minute}, at).Accounts[0].Windows[0]
-	if w.Forecast.State != ForecastStale || w.Exhaustion.State != ExhaustionUnknown {
+	if w.Forecast.State != ForecastWarming || w.Forecast.Basis != "" || w.Exhaustion.State != ExhaustionUnknown {
 		t.Fatalf("window=%+v", w)
 	}
 }

@@ -487,22 +487,17 @@ func buildWindow(in Inputs, key string, w provider.UsageWindow, usable, fresh bo
 		proj.RunsOutIn -= at.Sub(projectionAt)
 		switch {
 		case proj.Unknown:
+			out.Forecast.State = ForecastWarming
 			if fresh {
-				out.Forecast.State = ForecastWarming
 				out.Forecast.Pct = w.Utilization
 				out.Forecast.Basis = "used_pct"
 				if w.Utilization == 0 {
 					out.Forecast.Reason = "no_usage"
 				}
-			} else {
-				out.Forecast.State = ForecastStale
 			}
 		default:
 			out.Forecast = Forecast{State: ForecastKnown, Pct: proj.ProjectedPct, Basis: "average_since_reset", Assumed: w.AssumedLength}
 		}
-	}
-	if !fresh && out.Forecast.State == ForecastNone {
-		out.Forecast.State = ForecastStale
 	}
 	if fresh && out.Forecast.State == ForecastNone {
 		out.Forecast.Pct = w.Utilization
