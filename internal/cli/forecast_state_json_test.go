@@ -54,3 +54,24 @@ func TestJSONForecastMarksAnAssumedWindowLength(t *testing.T) {
 		t.Errorf("json %s has window_length_assumed %d times, want once (omitted when false)", raw, n)
 	}
 }
+
+func TestJSONWarmingEstimateDoesNotChangeForecastState(t *testing.T) {
+	w := view.Window{
+		Name: "7d", Used: 3,
+		Forecast: view.Forecast{State: view.ForecastWarming, Pct: 3, Basis: "used_pct"},
+	}
+	got := jsonWindowView(w, true)
+	if got.Forecast.State != "warming" || got.Forecast.Pct != nil || got.Forecast.Basis != "" {
+		t.Fatalf("forecast = %+v; warming must retain the pace-forecast contract", got.Forecast)
+	}
+	if got.Estimate == nil || got.Estimate.Pct != 3 || got.Estimate.Basis != "used_pct" {
+		t.Fatalf("estimate = %+v, want 3%% from used percent", got.Estimate)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"forecast":{"state":"warming","pct"`) || !strings.Contains(string(raw), `"estimate":{"pct":3,"basis":"used_pct"}`) {
+		t.Fatalf("json = %s, want separate additive estimate", raw)
+	}
+}

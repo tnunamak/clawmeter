@@ -88,7 +88,7 @@ func TestAgentAndStatusLineSayOutNowDuringForecastWarmUp(t *testing.T) {
 	if strings.Contains(agent, "runs_out_in") {
 		t.Fatalf("AgentSummary() = %q, warm-up has no run-out ETA", agent)
 	}
-	if got, want := output.StatusLineSummary(), "CM! Claude 5h current 100% forecast soon out now"; got != want {
+	if got, want := output.StatusLineSummary(), "CM! Claude 5h current 100% est. 100% (from used so far) out now"; got != want {
 		t.Fatalf("StatusLineSummary() = %q, want %q", got, want)
 	}
 }
@@ -125,7 +125,7 @@ func TestUnknownResetIsNeverZeroSeconds(t *testing.T) {
 			t.Fatalf("AgentSummary() = %q, unknown reset must not contain %q", agent, banned)
 		}
 	}
-	if got, want := output.StatusLineSummary(), "CM Codex 7d current 40% no forecast"; got != want {
+	if got, want := output.StatusLineSummary(), "CM Codex 7d current 40% est. 40% (from used so far)"; got != want {
 		t.Fatalf("StatusLineSummary() = %q, want %q", got, want)
 	}
 }

@@ -1,32 +1,32 @@
 ## cloud-session credit on one source
 tooltip: "Claude · Default · 7-Day\n60% used  █████┃█▒▒▒▒\nEst. run-out in 2d10h\nResets in 3d9h\nEst. 116% at reset (avg. since reset)"
 icon: provider=claude usage=60 expected=52 risk=116 show_expected=true label="7D"
-menu[claude:fixture-default]: "5h    █░░░░░░░░┃░    \u200712% used    \u200714% at reset    resets in 40m; forecasts: average since reset | 7d    █████┃█▒▒▒▒    \u200760% used    116% at reset    resets in 3d 9h    runs out in 2d 10h; forecasts: average since reset"
-menu[claude:fixture-work]: "5h    █┃░░░░░░░░░    \u2007\u20078% used    forecast soon    resets in 4h 40m | 7d    ███▒░░░░┃░░    \u200730% used    \u200739% at reset    resets in 1d 14h; forecasts: average since reset"
-color: "PROVIDER          WINDOW  USAGE        USED       AT RESET  RESETS IN  RUNS OUT IN"
-color: "Claude · Default  5h      █░░░░░░░░┃░   12%            14%        40m"
-color: "                  7d      █████┃█▒▒▒▒   60%           116%      3d 9h       2d 10h"
+menu[claude:fixture-default]: "5h    █░░░░░░░░┃░    \u200712% used    \u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u200714% at reset    resets in 40m; forecasts: average since reset | 7d    █████┃█▒▒▒▒    \u200760% used    \u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007116% at reset    resets in 3d 9h    runs out in 2d 10h; forecasts: average since reset"
+menu[claude:fixture-work]: "5h    █┃░░░░░░░░░    \u2007\u20078% used    est. 8% (from used so far)    resets in 4h 40m | 7d    ███▒░░░░┃░░    \u200730% used    \u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u2007\u200739% at reset    resets in 1d 14h; forecasts: average since reset"
+color: "PROVIDER          WINDOW  USAGE        USED                    AT RESET  RESETS IN  RUNS OUT IN"
+color: "Claude · Default  5h      █░░░░░░░░┃░   12%                         14%        40m"
+color: "                  7d      █████┃█▒▒▒▒   60%                        116%      3d 9h       2d 10h"
 color: "                  Cloud session credits: $242.88 of $250.00 left · expires Nov 1 02:00"
 color: ""
-color: "Claude · Work     5h      █┃░░░░░░░░░    8%  forecast soon     4h 40m"
-color: "                  7d      ███▒░░░░┃░░   30%            39%     1d 14h"
+color: "Claude · Work     5h      █┃░░░░░░░░░    8%  est. 8% (from used so far)     4h 40m"
+color: "                  7d      ███▒░░░░┃░░   30%                         39%     1d 14h"
 color: "Forecasts: average since reset"
 plain[claude:fixture-default]: Claude · Default: 5h: 12% (resets 40m, est. 14% at reset (average since reset))  7d: 60% (resets 3d9h, est. 116% at reset (average since reset) · runs out in 2d10h (23h00m before reset))  Cloud session credits: $242.88 of $250.00 left · expires Nov 1 02:00
-plain[claude:fixture-work]: Claude · Work: 5h: 8% (resets 4h40m, forecast soon)  7d: 30% (resets 1d14h, est. 39% at reset (average since reset))
+plain[claude:fixture-work]: Claude · Work: 5h: 8% (resets 4h40m, est. 8% (from used so far))  7d: 30% (resets 1d14h, est. 39% at reset (average since reset))
 statusline: CM! Claude · Default 7d est. 116% (average since reset) reset 3d9h out 2d10h
-agent: Quota: worst=Claude · Default 7d; current=60%; projected_at_reset=115.9%; reset_in_seconds=291600; reset_in=3d9h; status=at_risk; forecast_basis=average_since_reset; runs_out_in_seconds=208800; runs_out_in=2d10h; runs_out_early_by_seconds=82800; runs_out_early_by=23h00m; quotas=[Claude · Default 5h(current=12%,projected_at_reset=13.8%,reset_in=40m,status=on_track,forecast_basis=average_since_reset) | Claude · Default 7d(current=60%,projected_at_reset=115.9%,reset_in=3d9h,status=at_risk,forecast_basis=average_since_reset,runs_out_in_seconds=208800,runs_out_in=2d10h,runs_out_early_by_seconds=82800,runs_out_early_by=23h00m) | Claude · Work 5h(current=8%,projected_at_reset=unknown,reset_in=4h40m,status=unknown) | Claude · Work 7d(current=30%,projected_at_reset=38.8%,reset_in=1d14h,status=on_track,forecast_basis=average_since_reset)]; credit_grants=[Claude · Default · Cloud session credits scope=cloud_sessions currency=USD state=available used=7.125 limit=250 remaining=242.875 used_pct=2.85 expires_at=2026-11-01T02:00:00-06:00 observed_at=2026-10-22T12:00:00-05:00].
+agent: Quota: worst=Claude · Default 7d; current=60%; projected_at_reset=115.9%; reset_in_seconds=291600; reset_in=3d9h; status=at_risk; forecast_basis=average_since_reset; runs_out_in_seconds=208800; runs_out_in=2d10h; runs_out_early_by_seconds=82800; runs_out_early_by=23h00m; quotas=[Claude · Default 5h(current=12%,projected_at_reset=13.8%,reset_in=40m,status=on_track,forecast_basis=average_since_reset) | Claude · Default 7d(current=60%,projected_at_reset=115.9%,reset_in=3d9h,status=at_risk,forecast_basis=average_since_reset,runs_out_in_seconds=208800,runs_out_in=2d10h,runs_out_early_by_seconds=82800,runs_out_early_by=23h00m) | Claude · Work 5h(current=8%,projected_at_reset=unknown,reset_in=4h40m,status=unknown,estimate=8%,forecast_basis=used_pct) | Claude · Work 7d(current=30%,projected_at_reset=38.8%,reset_in=1d14h,status=on_track,forecast_basis=average_since_reset)]; credit_grants=[Claude · Default · Cloud session credits scope=cloud_sessions currency=USD state=available used=7.125 limit=250 remaining=242.875 used_pct=2.85 expires_at=2026-11-01T02:00:00-06:00 observed_at=2026-10-22T12:00:00-05:00].
 credit grant row[claude:fixture-default]: Cloud session credits: $242.88 of $250.00 left · expires Nov 1 02:00
 json[claude]: source[fixture-default] reading=fresh window=5h[forecast=known exhaustion=lasts reset_known=true shown=true projected_pct=14] window=7d[forecast=known exhaustion=runs_out reset_known=true shown=true projected_pct=116 runs_out_in_s=208800 early_by_s=82800] credit_grant={"name":"cloud_sessions","label":"Cloud session credits","scope":"cloud_sessions","currency":"USD","state":"available","used":7.125,"limit":250,"remaining":242.875,"utilization":2.85,"expires_at":"2026-11-01T02:00:00-06:00"} ; source[fixture-work] reading=fresh window=5h[forecast=warming exhaustion=unknown reset_known=true shown=true] window=7d[forecast=known exhaustion=lasts reset_known=true shown=true projected_pct=39]
 
 ## fresh at 100% in warm-up
-tooltip: "Claude · 5-Hour\n100% used  ┃██████████\nOut now\nResets in 4h59m\nforecast soon"
+tooltip: "Claude · 5-Hour\n100% used  ┃██████████\nOut now\nResets in 4h59m\nest. 100% (from used so far)"
 icon: provider=claude usage=100 expected=0 risk=100 show_expected=true label="5H"
-menu[claude]: "5h    ┃██████████    100% used    forecast soon    resets in 4h 59m    out now"
-color: "PROVIDER  WINDOW  USAGE        USED       AT RESET  RESETS IN  RUNS OUT IN"
-color: "Claude    5h      ┃██████████  100%  forecast soon     4h 59m          now"
-plain[claude]: Claude: 5h: 100% (resets 4h59m, forecast soon      · out now (4h59m until reset))
-statusline: CM! Claude 5h current 100% forecast soon out now
-agent: Quota: worst=Claude 5h; current=100%; projected_at_reset=unknown; reset_in_seconds=17940; reset_in=4h59m; status=at_risk; runs_out=now; runs_out_early_by_seconds=17940; runs_out_early_by=4h59m; quotas=[Claude 5h(current=100%,projected_at_reset=unknown,reset_in=4h59m,status=at_risk,runs_out=now,runs_out_early_by_seconds=17940,runs_out_early_by=4h59m)].
+menu[claude]: "5h    ┃██████████    100% used    est. 100% (from used so far)    resets in 4h 59m    out now"
+color: "PROVIDER  WINDOW  USAGE        USED                      AT RESET  RESETS IN  RUNS OUT IN"
+color: "Claude    5h      ┃██████████  100%  est. 100% (from used so far)     4h 59m          now"
+plain[claude]: Claude: 5h: 100% (resets 4h59m, est. 100% (from used so far) · out now (4h59m until reset))
+statusline: CM! Claude 5h current 100% est. 100% (from used so far) out now
+agent: Quota: worst=Claude 5h; current=100%; projected_at_reset=unknown; reset_in_seconds=17940; reset_in=4h59m; status=at_risk; estimate=100%; forecast_basis=used_pct; runs_out=now; runs_out_early_by_seconds=17940; runs_out_early_by=4h59m; quotas=[Claude 5h(current=100%,projected_at_reset=unknown,reset_in=4h59m,status=at_risk,estimate=100%,forecast_basis=used_pct,runs_out=now,runs_out_early_by_seconds=17940,runs_out_early_by=4h59m)].
 json[claude]: reading=fresh window=5h[forecast=warming exhaustion=out reset_known=true shown=true early_by_s=17940]
 
 ## young reading kept after a 429
@@ -68,38 +68,38 @@ agent: Quota: worst=Claude 5h; current=30%; projected_at_reset=75%; reset_in_sec
 json[claude]: reading=fresh window=5h[forecast=known exhaustion=lasts reset_known=true shown=true projected_pct=75]
 
 ## unknown reset
-tooltip: "Codex · 7-Day\n40% used  ████░░░░░░\nRun-out unknown\nReset not reported\nno forecast"
+tooltip: "Codex · 7-Day\n40% used  ████░░░░░░\nRun-out unknown\nReset not reported\nest. 40% (from used so far)"
 icon: provider=openai usage=40 expected=0 risk=0 show_expected=false label="7D"
-menu[openai]: "7d    ████░░░░░░\u2007    \u200740% used    \u2007\u2007no forecast    reset not reported"
-color: "PROVIDER  WINDOW  USAGE        USED     AT RESET           RESETS IN  RUNS OUT IN"
-color: "Codex     7d      ████░░░░░░    40%  no forecast  reset not reported"
-plain[openai]: Codex: 7d: 40% (reset not reported, no forecast)
-statusline: CM Codex 7d current 40% no forecast
-agent: Quota: worst=Codex 7d; current=40%; projected_at_reset=unknown; reset_in=unknown; status=unknown; quotas=[Codex 7d(current=40%,projected_at_reset=unknown,reset_in=unknown,status=unknown)].
+menu[openai]: "7d    ████░░░░░░\u2007    \u200740% used    est. 40% (from used so far)    reset not reported"
+color: "PROVIDER  WINDOW  USAGE        USED                     AT RESET           RESETS IN  RUNS OUT IN"
+color: "Codex     7d      ████░░░░░░    40%  est. 40% (from used so far)  reset not reported"
+plain[openai]: Codex: 7d: 40% (reset not reported, est. 40% (from used so far))
+statusline: CM Codex 7d current 40% est. 40% (from used so far)
+agent: Quota: worst=Codex 7d; current=40%; projected_at_reset=unknown; reset_in=unknown; status=unknown; estimate=40%; forecast_basis=used_pct; quotas=[Codex 7d(current=40%,projected_at_reset=unknown,reset_in=unknown,status=unknown,estimate=40%,forecast_basis=used_pct)].
 json[openai]: reading=fresh window=7d[forecast=none exhaustion=unknown reset_known=false shown=true]
 
 ## reset-less at 100%
-tooltip: "Codex · 7-Day\n100% used  ██████████\nOut now\nReset not reported\nno forecast"
+tooltip: "Codex · 7-Day\n100% used  ██████████\nOut now\nReset not reported\nest. 100% (from used so far)"
 icon: provider=openai usage=100 expected=0 risk=100 show_expected=false label="7D"
-menu[openai]: "7d    ██████████\u2007    100% used    \u2007\u2007no forecast    reset not reported    out now"
-color: "PROVIDER  WINDOW  USAGE        USED     AT RESET           RESETS IN  RUNS OUT IN"
-color: "Codex     7d      ██████████   100%  no forecast  reset not reported          now"
-plain[openai]: Codex: 7d: 100% (reset not reported, no forecast, out now)
-statusline: CM! Codex 7d current 100% no forecast out now
-agent: Quota: worst=Codex 7d; current=100%; projected_at_reset=unknown; reset_in=unknown; status=at_risk; runs_out=now; quotas=[Codex 7d(current=100%,projected_at_reset=unknown,reset_in=unknown,status=at_risk,runs_out=now)].
+menu[openai]: "7d    ██████████\u2007    100% used    est. 100% (from used so far)    reset not reported    out now"
+color: "PROVIDER  WINDOW  USAGE        USED                      AT RESET           RESETS IN  RUNS OUT IN"
+color: "Codex     7d      ██████████   100%  est. 100% (from used so far)  reset not reported          now"
+plain[openai]: Codex: 7d: 100% (reset not reported, est. 100% (from used so far), out now)
+statusline: CM! Codex 7d current 100% est. 100% (from used so far) out now
+agent: Quota: worst=Codex 7d; current=100%; projected_at_reset=unknown; reset_in=unknown; status=at_risk; estimate=100%; forecast_basis=used_pct; runs_out=now; quotas=[Codex 7d(current=100%,projected_at_reset=unknown,reset_in=unknown,status=at_risk,estimate=100%,forecast_basis=used_pct,runs_out=now)].
 json[openai]: reading=fresh window=7d[forecast=none exhaustion=out reset_known=false shown=true]
 
 ## stale reset-less window
 tooltip: "Codex · 7-Day\nstale - showing last good data from Oct 22, 2026 11:00 AM (rate limited)\nLast known 40% used  ████░░░░░░\nRun-out unknown\nReset not reported"
 icon: provider=openai usage=40 expected=0 risk=0 show_expected=false label="7D"
-menu[openai]: "7d    ████░░░░░░\u2007    \u200740% used    \u2007\u2007no forecast    reset not reported (last good 11:00)"
-color: "PROVIDER  WINDOW  USAGE        USED     AT RESET           RESETS IN  RUNS OUT IN"
-color: "Codex     7d      ████░░░░░░    40%  no forecast  reset not reported"
+menu[openai]: "7d    ████░░░░░░\u2007    \u200740% used    forecast stale    reset not reported (last good 11:00)"
+color: "PROVIDER  WINDOW  USAGE        USED        AT RESET           RESETS IN  RUNS OUT IN"
+color: "Codex     7d      ████░░░░░░    40%  forecast stale  reset not reported"
 color: "          stale: showing last good data (rate limited)"
-plain[openai]: Codex: stale (updated 11:00) - 7d: 40% (reset not reported, no forecast)
-statusline: CM Codex 7d last 40% stale
+plain[openai]: Codex: stale (updated 11:00) - 7d: 40% (reset not reported, forecast stale)
+statusline: CM~ Codex 7d last 40% stale
 agent: Quota: worst=Codex 7d; current=40%; projected_at_reset=unknown; reset_in=unknown; status=stale; data=stale; quotas=[Codex 7d(current=40%,projected_at_reset=unknown,reset_in=unknown,status=stale,data=stale)].
-json[openai]: reading=stale window=7d[forecast=none exhaustion=unknown reset_known=false shown=true]
+json[openai]: reading=stale window=7d[forecast=stale exhaustion=unknown reset_known=false shown=true]
 
 ## reset passed
 tooltip: "Claude · 5-Hour\n40% used\nRun-out unknown\nReset passed\nforecast pending"
@@ -209,24 +209,24 @@ agent: Quota: worst=Claude 5h; current=30%; projected_at_reset=75%; reset_in_sec
 json[claude]: reading=fresh window=5h[forecast=known exhaustion=lasts reset_known=true shown=true projected_pct=75]
 
 ## money-only window at 100%
-tooltip: "Codex · Extra usage\n100% used\nOut now\nReset not reported\nno forecast"
+tooltip: "Codex · Extra usage\n100% used\nOut now\nReset not reported\nest. 100% (from used so far)"
 icon: provider=openai usage=100 expected=0 risk=100 show_expected=false label="EX"
 menu[openai]: "Extra usage: $20.04 / $20.00, over cap · out now"
 color: "Codex     Extra usage: $20.04 / $20.00, over cap · out now"
 plain[openai]: Codex: Extra usage: $20.04 / $20.00, over cap · out now
-statusline: CM! Codex extra current 100% no forecast out now
-agent: Quota: worst=Codex extra; current=100%; projected_at_reset=unknown; reset_in=unknown; status=at_risk; runs_out=now; quotas=[Codex extra(current=100%,projected_at_reset=unknown,reset_in=unknown,status=at_risk,runs_out=now)].
+statusline: CM! Codex extra current 100% est. 100% (from used so far) out now
+agent: Quota: worst=Codex extra; current=100%; projected_at_reset=unknown; reset_in=unknown; status=at_risk; estimate=100%; forecast_basis=used_pct; runs_out=now; quotas=[Codex extra(current=100%,projected_at_reset=unknown,reset_in=unknown,status=at_risk,estimate=100%,forecast_basis=used_pct,runs_out=now)].
 json[openai]: reading=fresh window=extra[forecast=none exhaustion=out reset_known=false shown=true]
 
 ## policy-only window at 100%
-tooltip: "Codex · daily\n100% used  ██████████\nOut now\nResets daily\nno forecast"
+tooltip: "Codex · daily\n100% used  ██████████\nOut now\nResets daily\nest. 100% (from used so far)"
 icon: provider=openai usage=100 expected=0 risk=100 show_expected=false label="DA"
-menu[openai]: "1d    ██████████\u2007    100% used    \u2007\u2007no forecast    resets daily    out now"
-color: "PROVIDER  WINDOW  USAGE        USED     AT RESET  RESETS IN  RUNS OUT IN"
-color: "Codex     1d      ██████████   100%  no forecast      daily          now"
-plain[openai]: Codex: daily: 100% (resets daily, no forecast, out now)
-statusline: CM! Codex daily current 100% no forecast out now
-agent: Quota: worst=Codex daily; current=100%; projected_at_reset=unknown; reset_in=unknown; status=at_risk; runs_out=now; quotas=[Codex daily(current=100%,projected_at_reset=unknown,reset_in=unknown,status=at_risk,runs_out=now)].
+menu[openai]: "1d    ██████████\u2007    100% used    est. 100% (from used so far)    resets daily    out now"
+color: "PROVIDER  WINDOW  USAGE        USED                      AT RESET  RESETS IN  RUNS OUT IN"
+color: "Codex     1d      ██████████   100%  est. 100% (from used so far)      daily          now"
+plain[openai]: Codex: daily: 100% (resets daily, est. 100% (from used so far), out now)
+statusline: CM! Codex daily current 100% est. 100% (from used so far) out now
+agent: Quota: worst=Codex daily; current=100%; projected_at_reset=unknown; reset_in=unknown; status=at_risk; estimate=100%; forecast_basis=used_pct; runs_out=now; quotas=[Codex daily(current=100%,projected_at_reset=unknown,reset_in=unknown,status=at_risk,estimate=100%,forecast_basis=used_pct,runs_out=now)].
 json[openai]: reading=fresh window=daily[forecast=none exhaustion=out reset_known=false shown=true]
 
 ## pinned stale window

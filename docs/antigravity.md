@@ -18,10 +18,12 @@ group says nothing about a missing group or about whether a model request will
 succeed. `agy models` is a model catalog, not a quota report. Use `clawmeter
 antigravity --json` for reported pool scope and measurements.
 
-An unused window without enough elapsed time says `no usage yet`, rather than
-promising a forecast soon. Its evaluated JSON forecast retains `state: warming`
-and adds `reason: no_usage`; no percentage estimate is emitted. A zero reading
-with a mature, known window can still project zero under the existing formula.
+An unused window without enough elapsed time shows `est. 0% (from used so far)`.
+Its evaluated JSON forecast retains `state: warming` and adds
+`reason: no_usage`; the sibling `estimate` object carries `pct: 0` and
+`basis: used_pct`. This is a display estimate, not a pace projection. A zero
+reading with a mature, known window can still project zero under the existing
+formula.
 
 The command has a 25-second outer timeout, a 20-second CLI timeout, and a 1 MiB
 output limit. It runs in a private temporary directory. Automatic CLI updating

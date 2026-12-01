@@ -1,6 +1,7 @@
 package view
 
 import (
+	"math"
 	"time"
 
 	"github.com/tnunamak/clawmeter/internal/forecast"
@@ -15,16 +16,30 @@ func (w Window) ForecastWords() string {
 	case ForecastStale:
 		return "forecast stale"
 	case ForecastWarming:
-		if w.Forecast.Reason == "no_usage" {
-			return "no usage yet"
+		if w.Forecast.Basis == "used_pct" {
+			return usedEstimateWords(w)
 		}
-		return "forecast soon"
+		return "forecast stale"
 	case ForecastPending:
 		return "forecast pending"
 	case ForecastNone:
+		if w.Forecast.Basis == "used_pct" {
+			return usedEstimateWords(w)
+		}
 		return "no forecast"
 	}
 	return ""
+}
+
+func usedEstimateWords(w Window) string {
+	pct := w.Used
+	if w.Forecast.Basis == "used_pct" {
+		pct = w.Forecast.Pct
+	}
+	if math.IsNaN(pct) || math.IsInf(pct, 0) {
+		return "no forecast"
+	}
+	return "est. " + format.Percent(pct) + " (from used so far)"
 }
 
 // ExhaustionWords states how the window runs out, in lower case, or "" when

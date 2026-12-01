@@ -133,12 +133,17 @@ func (s ForecastState) Lapsed() bool {
 	return s == ForecastStale || s == ForecastPending
 }
 
-// Forecast is the projected use at reset. Pct is meaningful only when known.
+// Forecast is either the projected use at reset or a labeled display estimate.
+// Pct is a pace projection only when State is known; Basis="used_pct" marks a
+// fallback estimate that must not be treated as a projection.
 type Forecast struct {
 	State ForecastState
 	// Reason qualifies a withheld forecast without changing the state contract.
 	Reason string
 	Pct    float64
+	// Basis says how Pct was estimated. "used_pct" is a display-only estimate
+	// when a pace projection is unavailable; it is not a pace projection.
+	Basis string
 	// Assumed means the window's length is an assumption, so Pct rests on it.
 	Assumed bool
 }
@@ -482,13 +487,26 @@ func buildWindow(in Inputs, key string, w provider.UsageWindow, usable, fresh bo
 		proj.RunsOutIn -= at.Sub(projectionAt)
 		switch {
 		case proj.Unknown:
-			out.Forecast.State = ForecastWarming
-			if w.Utilization == 0 {
-				out.Forecast.Reason = "no_usage"
+			if fresh {
+				out.Forecast.State = ForecastWarming
+				out.Forecast.Pct = w.Utilization
+				out.Forecast.Basis = "used_pct"
+				if w.Utilization == 0 {
+					out.Forecast.Reason = "no_usage"
+				}
+			} else {
+				out.Forecast.State = ForecastStale
 			}
 		default:
-			out.Forecast = Forecast{State: ForecastKnown, Pct: proj.ProjectedPct, Assumed: w.AssumedLength}
+			out.Forecast = Forecast{State: ForecastKnown, Pct: proj.ProjectedPct, Basis: "average_since_reset", Assumed: w.AssumedLength}
 		}
+	}
+	if !fresh && out.Forecast.State == ForecastNone {
+		out.Forecast.State = ForecastStale
+	}
+	if fresh && out.Forecast.State == ForecastNone {
+		out.Forecast.Pct = w.Utilization
+		out.Forecast.Basis = "used_pct"
 	}
 
 	known := out.Forecast.State == ForecastKnown

@@ -186,7 +186,7 @@ func TestAuditN2SubminuteAcrossSurfaces(t *testing.T) {
 	}
 }
 
-func TestForecastBasisOnlyEmittedWhenKnown(t *testing.T) {
+func TestForecastBasisTracksProjectionOrEstimate(t *testing.T) {
 	now := time.Date(2026, 2, 2, 0, 0, 0, 0, time.UTC)
 	for _, state := range []string{"known", "warming", "stale", "none"} {
 		t.Run(state, func(t *testing.T) {
@@ -217,8 +217,15 @@ func TestForecastBasisOnlyEmittedWhenKnown(t *testing.T) {
 				if f["basis"] != "average_since_reset" || !hasKey(f, "pct") || !strings.Contains(agent, "forecast_basis=average_since_reset") {
 					t.Fatalf("known forecast lost basis or percentage: %v / %s", f, agent)
 				}
-			} else if hasKey(f, "basis") || hasKey(f, "pct") || strings.Contains(agent, "forecast_basis=") {
-				t.Fatalf("unknown forecast invented basis or percentage: %v / %s", f, agent)
+			} else if hasKey(f, "basis") || hasKey(f, "pct") {
+				t.Fatalf("unknown forecast changed pace projection contract: %v", f)
+			} else if state == "warming" || state == "none" {
+				e := jpath(t, doc, "providers", "claude", "view", "windows", 0, "estimate").(map[string]any)
+				if e["basis"] != "used_pct" || e["pct"] != float64(80) || !strings.Contains(agent, "forecast_basis=used_pct") {
+					t.Fatalf("used-percent estimate missing: %v / %s", e, agent)
+				}
+			} else if strings.Contains(agent, "forecast_basis=") {
+				t.Fatalf("stale forecast invented a basis: %v / %s", f, agent)
 			}
 		})
 	}
@@ -288,7 +295,7 @@ func TestResetlessExhaustionAcrossSurfaces(t *testing.T) {
 				w := jpath(t, src, "view", "windows", 0)
 				state, forecast := "out", "none"
 				if aged {
-					state, forecast = "unknown", "none"
+					state, forecast = "unknown", "stale"
 				}
 				reset := jpath(t, w, "reset")
 				if jpath(t, w, "exhaustion", "state") != state || jpath(t, w, "forecast", "state") != forecast || hasKey(jpath(t, w, "forecast"), "pct") || hasKey(jpath(t, w, "exhaustion"), "runs_out_in_seconds") || jpath(t, reset, "known") != false || hasKey(reset, "at") || hasKey(reset, "in_seconds") {
