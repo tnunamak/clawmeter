@@ -2,11 +2,11 @@ package forecast
 
 import (
 	"fmt"
-
-	"github.com/tnunamak/clawmeter/internal/provider"
+	"math"
 	"time"
 
 	"github.com/tnunamak/clawmeter/internal/format"
+	"github.com/tnunamak/clawmeter/internal/provider"
 )
 
 const (
@@ -137,11 +137,11 @@ func ProjectAt(currentPct float64, resetsAt time.Time, windowLen time.Duration, 
 	if minimum > time.Hour {
 		minimum = time.Hour
 	}
-	if resetsAt.IsZero() || windowLen <= 0 || elapsed < minimum {
+	if resetsAt.IsZero() || windowLen <= 0 || elapsed <= 0 || elapsed < minimum || math.IsNaN(currentPct) || math.IsInf(currentPct, 0) {
 		return Projection{Unknown: true, WillLastToReset: true}
 	}
 
-	if elapsed <= 0 || currentPct <= 0 {
+	if currentPct <= 0 {
 		return Projection{
 			ProjectedPct:    currentPct,
 			OnTrack:         true,
@@ -151,6 +151,9 @@ func ProjectAt(currentPct float64, resetsAt time.Time, windowLen time.Duration, 
 
 	rate := currentPct / elapsed.Seconds()
 	projected := rate * windowLen.Seconds()
+	if math.IsNaN(projected) || math.IsInf(projected, 0) {
+		return Projection{Unknown: true, WillLastToReset: true}
+	}
 
 	// ETA: how long until 100% at current rate
 	willLast := true
