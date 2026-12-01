@@ -1638,11 +1638,11 @@ func TestTrayRowLaysLabeledValuesOutInGutteredColumns(t *testing.T) {
 		t.Fatalf("row = %q", got)
 	}
 	policy := provider.UsageWindow{Name: "daily", Utilization: 40, ResetPolicy: "resets daily"}
-	if got := trayWindowText(policy); !strings.HasSuffix(got, "    \u200740% used    \u2007\u2007no forecast    resets daily") {
+	if got := trayWindowText(policy); !strings.HasSuffix(got, "    \u200740% used    est. 40% (from used so far)    resets daily") {
 		t.Fatalf("policy row = %q", got)
 	}
 	unknown := provider.UsageWindow{Name: "daily", Utilization: 40}
-	if got := trayWindowText(unknown); !strings.HasSuffix(got, "    \u200740% used    \u2007\u2007no forecast    reset not reported") {
+	if got := trayWindowText(unknown); !strings.HasSuffix(got, "    \u200740% used    est. 40% (from used so far)    reset not reported") {
 		t.Fatalf("unreported row = %q", got)
 	}
 }
@@ -1775,7 +1775,7 @@ func TestThresholdNotificationsUseSharedForecastWords(t *testing.T) {
 		want            string
 	}{
 		{"5h", 5 * time.Hour, 299 * time.Minute, "est. 80% (from used so far)"},
-		{"custom", 0, time.Hour, "no forecast"},
+		{"custom", 0, time.Hour, "est. 80% (from used so far)"},
 	} {
 		s.thresholdUtilization = nil
 		var got string
