@@ -547,8 +547,8 @@ func configSetCmd(args []string) int {
 			}
 			cfg.Settings.PollInterval = seconds
 		case "warning_threshold":
-			var pct float64
-			if _, err := fmt.Sscanf(value, "%f", &pct); err != nil {
+			pct, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil {
 				return fmt.Errorf("invalid value %q", value)
 			}
 			if math.IsNaN(pct) || math.IsInf(pct, 0) || pct < 0 || pct > 100 {
@@ -559,8 +559,8 @@ func configSetCmd(args []string) int {
 			}
 			cfg.Settings.NotificationThresholds.Warning = pct
 		case "critical_threshold":
-			var pct float64
-			if _, err := fmt.Sscanf(value, "%f", &pct); err != nil {
+			pct, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil {
 				return fmt.Errorf("invalid value %q", value)
 			}
 			if math.IsNaN(pct) || math.IsInf(pct, 0) || pct < 0 || pct > 100 {
@@ -571,8 +571,8 @@ func configSetCmd(args []string) int {
 			}
 			cfg.Settings.NotificationThresholds.Critical = pct
 		case "check_for_updates":
-			var enabled bool
-			if _, err := fmt.Sscanf(value, "%t", &enabled); err != nil {
+			enabled, err := strconv.ParseBool(strings.TrimSpace(value))
+			if err != nil {
 				return fmt.Errorf("invalid value %q", value)
 			}
 			cfg.Settings.CheckForUpdates = &enabled
