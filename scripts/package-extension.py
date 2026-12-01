@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent / "extension"
+root = root.resolve()
 manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
 manifest.pop("key", None)
 
@@ -29,7 +30,11 @@ files = list(dict.fromkeys([
 unsafe = [name for name in files if Path(name).is_absolute() or ".." in Path(name).parts]
 if unsafe:
     sys.exit(f"manifest names a path outside extension/: {', '.join(unsafe)}")
-missing = [name for name in files if not (root / name).is_file()]
+assets = {name: (root / name).resolve() for name in files}
+unsafe = [name for name, path in assets.items() if not path.is_relative_to(root)]
+if unsafe:
+    sys.exit(f"asset resolves outside extension/: {', '.join(unsafe)}")
+missing = [name for name, path in assets.items() if not path.is_file()]
 if missing:
     sys.exit(f"missing from extension/: {', '.join(missing)}")
 
@@ -48,8 +53,8 @@ staged = Path(temporary.name)
 try:
     with temporary, zipfile.ZipFile(temporary, "w") as archive:
         write_entry(archive, "manifest.json", json.dumps(manifest, indent=2) + "\n")
-        for name in files:
-            write_entry(archive, name, (root / name).read_bytes())
+        for name, path in assets.items():
+            write_entry(archive, name, path.read_bytes())
     # NamedTemporaryFile creates 0600; the output gets the mode a plain open() would give it.
     umask = os.umask(0)
     os.umask(umask)
