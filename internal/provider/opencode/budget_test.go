@@ -50,8 +50,8 @@ func TestBudgetIsADollarWindowWithNoLength(t *testing.T) {
 		t.Fatalf("got %d windows, want 3 Go windows and 1 budget", len(windows))
 	}
 	w := windows[3]
-	if w.Name != "budget-1" || w.DisplayName != "Budget (all models)" || w.Scope != "all models" {
-		t.Errorf("label = %q, %q, scope %q; want budget-1, Budget (all models), all models", w.Name, w.DisplayName, w.Scope)
+	if w.Name != "budget-cacf4a33" || w.DisplayName != "Budget (all models)" || w.Scope != "all models" {
+		t.Errorf("label = %q, %q, scope %q; want budget-cacf4a33, Budget (all models), all models", w.Name, w.DisplayName, w.Scope)
 	}
 	if w.Currency != "USD" || w.Limit != 5000 || w.Used != 1250 || w.Utilization != 25 {
 		t.Errorf("money = %s %d of %d at %v%%; want USD 1250 of 5000 at 25%%", w.Currency, w.Used, w.Limit, w.Utilization)
@@ -71,7 +71,7 @@ func TestBudgetIsADollarWindowWithNoLength(t *testing.T) {
 }
 
 // The ID carries "_3h_", which a name parser would read as three hours. The
-// window is named by position, and it still has no length.
+// opaque window name neither exposes the ID nor supplies a length.
 func TestBudgetIDCannotSetALength(t *testing.T) {
 	id := strings.Replace(budgetJSON, `"bdg_b"`, `"bdg_3h_x"`, 1)
 	w := fetchWindows(t, servicePayload(goMeters, id))[3]
@@ -83,22 +83,22 @@ func TestBudgetIDCannotSetALength(t *testing.T) {
 // A budget can exist on an account without a Go plan, and it still shows.
 func TestBudgetsShowWithoutAGoPlan(t *testing.T) {
 	windows := fetchWindows(t, servicePayload("", budgetJSON))
-	if len(windows) != 1 || windows[0].Name != "budget-1" {
+	if len(windows) != 1 || windows[0].Name != "budget-cacf4a33" {
 		t.Fatalf("got %+v, want the one budget", windows)
 	}
 }
 
-// Budgets are numbered in ID order, and a budget with no positive limit is
-// skipped but keeps its number. Overspend is kept, so the money shows the spend.
-func TestBudgetsAreNumberedByIDAndOverspendIsKept(t *testing.T) {
+// Budgets display in ID order; a budget with no positive limit is skipped.
+// Overspend is kept, so the money shows the spend.
+func TestBudgetsAreSortedByIDAndOverspendIsKept(t *testing.T) {
 	mk := func(id, limit, spent string) string {
 		return `{"id":"` + id + `","limit":` + limit + `,"spent":` + spent +
 			`,"scope":"each","per":"set","coverage":"all","models":[],"vendors":[],` +
 			`"shared":false,"picked":false,"resetsAt":1800300000000}`
 	}
 	windows := fetchWindows(t, servicePayload("", mk("c", "10", "12"), mk("a", "0", "0"), mk("b", "20", "5")))
-	if len(windows) != 2 || windows[0].Name != "budget-2" || windows[1].Name != "budget-3" {
-		t.Fatalf("got %d windows; want budget-2 (id b) and budget-3 (id c), with id a skipped", len(windows))
+	if len(windows) != 2 || windows[0].Name != "budget-3e23e816" || windows[1].Name != "budget-2e7d2c03" {
+		t.Fatalf("got %d windows; want budget-3e23e816 (id b) and budget-2e7d2c03 (id c), with id a skipped", len(windows))
 	}
 	over := windows[1]
 	if over.Utilization != 100 || over.Used != 1200 || over.Limit != 1000 {

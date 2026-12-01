@@ -20,6 +20,7 @@
 package opencode
 
 import (
+	"crypto/sha256"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -481,14 +482,20 @@ func monthLength(reset time.Time) time.Duration {
 
 // budgetWindows turns each budget with a positive limit into a window in cents.
 // OpenCode publishes no length for a budget's period, as for the monthly window,
-// so a budget window has none and is never projected. Budgets are sorted by ID
-// and numbered by their place in that order, so a name never carries text from
-// an ID. A budget with no positive limit is skipped but keeps its number.
+// so a budget window has none and is never projected. Sort by ID for display,
+// but name budgets by a stable opaque hash of the ID. Pins saved under older
+// position-based names need to be selected again.
 func budgetWindows(budgets []budget) ([]provider.UsageWindow, error) {
 	sorted := slices.Clone(budgets)
 	slices.SortFunc(sorted, func(a, b budget) int { return strings.Compare(a.ID, b.ID) })
 	var windows []provider.UsageWindow
-	for i, b := range sorted {
+	seenIDs := make(map[string]bool, len(sorted))
+	seenNames := make(map[string]bool, len(sorted))
+	for _, b := range sorted {
+		if b.ID == "" || seenIDs[b.ID] {
+			return nil, errors.New("opencode:malformed usage response (budget ID empty or duplicated)")
+		}
+		seenIDs[b.ID] = true
 		if b.Limit == nil || b.Spent == nil {
 			return nil, errors.New("opencode:malformed usage response (budget missing limit or spent)")
 		}
@@ -501,8 +508,14 @@ func budgetWindows(budgets []budget) ([]provider.UsageWindow, error) {
 			return nil, errors.New("opencode:malformed usage response (budget missing reset)")
 		}
 		used := usdCents(*b.Spent)
+		digest := sha256.Sum256([]byte(b.ID))
+		name := fmt.Sprintf("budget-%x", digest[:4])
+		if seenNames[name] {
+			return nil, errors.New("opencode:malformed usage response (budget names collide)")
+		}
+		seenNames[name] = true
 		windows = append(windows, provider.UsageWindow{
-			Name:          fmt.Sprintf("budget-%d", i+1),
+			Name:          name,
 			DisplayName:   budgetLabel(b),
 			Scope:         budgetScope(b),
 			Description:   budgetDescription(b),
