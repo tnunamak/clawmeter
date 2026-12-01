@@ -54,7 +54,7 @@ open_package_prs() {
     -f state=open \
     -f per_page=100 \
     --paginate \
-    --jq '.[] | select(.head.repo.full_name == "'"${fork_repo}"'") | select((.title | startswith("New package: '"${package_id}"' version ")) or (.title | startswith("New version: '"${package_id}"' version "))) | [.number, .title, .html_url, .head.ref] | @tsv'
+    --jq '.[] | select(.head.repo.full_name == "'"${fork_repo}"'") | select(((.body // "" | split("\n")) | index("'"${ownership_marker}"'")) or (.title | startswith("New package: '"${package_id}"' version ")) or (.title | startswith("New version: '"${package_id}"' version "))) | [.number, .html_url, .head.ref] | @tsv'
 }
 
 current_branch_pr() {
@@ -78,11 +78,56 @@ require_owned_pr() {
   fi
 }
 
+open_pr_head() {
+  local number="$1" want_branch="$2" record state repo ref sha
+  record="$(gh api "repos/${upstream_repo}/pulls/${number}" --jq '[.state, .head.repo.full_name, .head.ref, .head.sha] | @tsv')" || return 1
+  IFS=$'\t' read -r state repo ref sha <<<"$record"
+  [[ "$state" == open && "$repo" == "$fork_repo" && "$ref" == "$want_branch" && "$sha" =~ ^[a-f0-9]{40}$ ]] || return 1
+  printf '%s\n' "$sha"
+}
+
+# Exactly one canonical changed version manifest, read from the fork's pinned commit.
+pending_pr_version() {
+  local number="$1" sha="$2" changed path relative version_dir manifest found=""
+  changed="$(gh api "repos/${upstream_repo}/pulls/${number}/files" --paginate     --jq '.[] | select(.status != "removed") | .filename')" || return 1
+  while IFS= read -r path; do
+    [[ "$path" == "$target_parent/"*"/$package_id.yaml" ]] || continue
+    relative="${path#"$target_parent/"}"
+    version_dir="${relative%"/$package_id.yaml"}"
+    [[ "$version_dir" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && -z "$found" ]] || return 1
+    found="$path"
+  done <<<"$changed"
+  [[ -n "$found" ]] || return 1
+  relative="${found#"$target_parent/"}"
+  version_dir="${relative%"/$package_id.yaml"}"
+  manifest="$(gh api "repos/${fork_repo}/contents/${found}?ref=${sha}"     --jq 'select(.type == "file" and .encoding == "base64") | .content | @base64d')" || return 1
+  manifest_identity "$package_id" "$version_dir" version <<<"$manifest" || return 1
+  printf '%s\n' "$version_dir"
+}
+
+manifest_identity() {
+  awk -v package="$1" -v version="$2" -v type="$3" '
+    function scalar(text) {
+      sub(/^[^:]*:[[:space:]]*/, "", text)
+      sub(/[[:space:]]+$/, "", text)
+      return text
+    }
+    /^PackageIdentifier:/ { ids++; if (scalar($0) != package) bad = 1 }
+    /^PackageVersion:/ { versions++; if (scalar($0) != version) bad = 1 }
+    /^ManifestType:/ { types++; if (scalar($0) != type) bad = 1 }
+    END { if (bad || ids != 1 || versions != 1 || types != 1) exit 1 }
+  '
+}
+
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "refusing to submit: expected a numeric release version" >&2
+  exit 1
+fi
 if [[ ! -d "$manifest_dir" ]]; then
   echo "missing manifest directory: $manifest_dir" >&2
   exit 1
 fi
-manifest_dir="$(cd "$manifest_dir" && pwd)"
+manifest_dir="$(cd "$manifest_dir" && pwd -P)"
 
 # Generated installer manifests use unquoted, single-line scalar values.
 # Reject unfamiliar or ambiguous forms rather than guessing a release asset.
@@ -93,6 +138,34 @@ if (( ${#installer_manifests[@]} != 1 )) ||
     [[ "${installer_manifests[0]}" != "$manifest_dir/$package_id.installer.yaml" ||
        ! -f "${installer_manifests[0]}" || -L "${installer_manifests[0]}" ]]; then
   echo "refusing to submit: expected exactly one selected installer manifest for $package_id" >&2
+  exit 1
+fi
+snapshot="$(mktemp -d)"
+workdir=""
+cleanup() {
+  rm -rf -- "$snapshot"
+  if [[ -n "$workdir" ]]; then
+    if [[ "${WINGET_KEEP_WORKTREE:-0}" != "1" ]]; then
+      rm -rf -- "$workdir"
+    else
+      echo "kept worktree: $workdir"
+    fi
+  fi
+}
+trap cleanup EXIT
+
+for file in "$package_id.yaml" "$package_id.installer.yaml" "$package_id.locale.en-US.yaml"; do
+  source_file="$manifest_dir/$file"
+  if [[ ! -f "$source_file" || -L "$source_file" ]] ||
+      ! cp -P -- "$source_file" "$snapshot/$file" ||
+      [[ ! -f "$snapshot/$file" || -L "$snapshot/$file" ]]; then
+    echo "refusing to submit: expected a regular non-symlink manifest: $file" >&2
+    exit 1
+  fi
+done
+if ! manifest_identity "$package_id" "$version" version <"$snapshot/$package_id.yaml" ||
+   ! manifest_identity "$package_id" "$version" defaultLocale <"$snapshot/$package_id.locale.en-US.yaml"; then
+  echo "refusing to submit: version or locale manifest identity is invalid" >&2
   exit 1
 fi
 if ! installer_url="$(awk -v package="$package_id" -v version="$version" '
@@ -145,7 +218,7 @@ if ! installer_url="$(awk -v package="$package_id" -v version="$version" '
     if (invalid || identifiers != 1 || versions != 1 || types != 1 || lists != 1 || records == 0 || url == "") exit 1
     print url
   }
-' "${installer_manifests[0]}")"; then
+' "$snapshot/$package_id.installer.yaml")"; then
   echo "refusing to submit: installer manifest package, version, or InstallerUrl is invalid or ambiguous" >&2
   exit 1
 fi
@@ -184,20 +257,8 @@ fi
 if (( ${#existing_package_prs[@]} == 1 )); then
   existing_package_pr="${existing_package_prs[0]}"
   existing_number="$(cut -f1 <<<"$existing_package_pr")"
-  require_owned_pr "$existing_number"
-  existing_title="$(cut -f2 <<<"$existing_package_pr")"
-  pending_version="${existing_title##* version }"
-  if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! "$pending_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "refusing to replace an open PR with an unrecognized version" >&2
-    exit 1
-  fi
-  newest="$(printf '%s\n' "$version" "$pending_version" | sort -V | tail -n 1)"
-  if [[ "$newest" != "$version" ]]; then
-    echo "refusing to replace newer pending version ${pending_version} with ${version}" >&2
-    exit 1
-  fi
-  existing_url="$(cut -f3 <<<"$existing_package_pr")"
-  branch="$(cut -f4 <<<"$existing_package_pr")"
+  existing_url="$(cut -f2 <<<"$existing_package_pr")"
+  branch="$(cut -f3 <<<"$existing_package_pr")"
   echo "Reusing open WinGet PR #${existing_number}: ${existing_url}"
   echo "Updating branch ${fork_repo}:${branch} to ${package_id} ${version}."
 fi
@@ -208,20 +269,27 @@ if [[ -n "${existing_number:-}" && "$existing_pr" != "$existing_number" ]]; then
   echo "refusing to submit: open pull request changed during verification" >&2
   exit 1
 fi
-if [[ -n "$existing_pr" && -z "${existing_number:-}" ]]; then
+pending_head=""
+if [[ -n "$existing_pr" ]]; then
   require_owned_pr "$existing_pr"
+  if ! pending_head="$(open_pr_head "$existing_pr" "$branch")" ||
+      ! pending_version="$(pending_pr_version "$existing_pr" "$pending_head")"; then
+    echo "refusing to submit: could not verify the pending version manifest" >&2
+    exit 1
+  fi
+  if ! verified_head="$(open_pr_head "$existing_pr" "$branch")" || [[ "$verified_head" != "$pending_head" ]]; then
+    echo "refusing to submit: open pull request head changed during verification" >&2
+    exit 1
+  fi
+  newest="$(printf '%s\n' "$version" "$pending_version" | sort -V | tail -n 1)"
+  if [[ "$newest" != "$version" ]]; then
+    echo "refusing to replace newer pending version ${pending_version} with ${version}" >&2
+    exit 1
+  fi
 fi
 
 mkdir -p "$work_root"
 workdir="$(mktemp -d "${work_root%/}/winget-pkgs.XXXXXX")"
-cleanup() {
-  if [[ "${WINGET_KEEP_WORKTREE:-0}" != "1" ]]; then
-    rm -rf "$workdir"
-  else
-    echo "kept worktree: $workdir"
-  fi
-}
-trap cleanup EXIT
 
 if [[ "$dry_run" != "1" ]]; then
   gh auth setup-git >/dev/null
@@ -241,7 +309,7 @@ git checkout -B "$branch" upstream/master
 target_dir="${target_parent}/${version}"
 rm -rf "$target_dir"
 mkdir -p "$target_parent"
-cp -R "$manifest_dir" "$target_dir"
+cp -R -- "$snapshot" "$target_dir"
 
 title="${kind}: ${package_id} version ${version}"
 
@@ -274,7 +342,15 @@ if [[ "$dry_run" == "1" ]]; then
   exit 0
 fi
 
-git push --force-with-lease origin "$branch"
+if [[ -n "$existing_pr" ]]; then
+  if ! verified_head="$(open_pr_head "$existing_pr" "$branch")" || [[ "$verified_head" != "$pending_head" ]]; then
+    echo "refusing to submit: open pull request head changed before push" >&2
+    exit 1
+  fi
+  git push "--force-with-lease=refs/heads/$branch:$pending_head" origin "$branch"
+else
+  git push --force-with-lease origin "$branch"
+fi
 
 if [[ -n "$existing_pr" ]]; then
   gh pr edit "$existing_pr" --repo "$upstream_repo" --title "$title" --body "$body"
