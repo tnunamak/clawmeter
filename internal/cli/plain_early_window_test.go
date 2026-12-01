@@ -26,11 +26,11 @@ func TestPlainYoungWindowStillShowsAForecast(t *testing.T) {
 }
 
 // Only the first hour of a window has no forecast, because one sample of usage says nothing yet.
-func TestPlainFirstHourOfAWindowSaysForecastSoon(t *testing.T) {
+func TestPlainFirstHourOfAWindowLabelsUsedPercentEstimate(t *testing.T) {
 	now := time.Now()
 	window := provider.UsageWindow{Name: "7d", Utilization: 1, ResetsAt: now.Add(168*time.Hour - 20*time.Minute)}
 	pf := ProviderFormatter{Display: "Test", Data: &provider.UsageData{FetchedAt: now, Windows: []provider.UsageWindow{window}}}
-	if got := pf.FormatPlain(); !strings.Contains(got, "forecast soon") {
-		t.Errorf("plain output for a 7d window 20 min in = %q, want it to say forecast soon", got)
+	if got := pf.FormatPlain(); !strings.Contains(got, "est. 1% (from used so far)") || strings.Contains(got, "forecast soon") {
+		t.Errorf("plain output for a 7d window 20 min in = %q, want an estimate from used so far", got)
 	}
 }

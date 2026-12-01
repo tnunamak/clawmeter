@@ -91,7 +91,7 @@ func matrixCases(now time.Time) []matrixCase {
 				// One minute into a five-hour window: too early to project.
 				Windows: claude5h(100, 299*time.Minute),
 			})},
-			forbidden: []string{"est.", "Est.", "Won't run out", "Run-out unknown"},
+			forbidden: []string{"Won't run out", "Run-out unknown"},
 		},
 		{
 			name: "young reading kept after a 429",
@@ -126,7 +126,7 @@ func matrixCases(now time.Time) []matrixCase {
 				Provider: "openai", FetchedAt: now,
 				Windows: []provider.UsageWindow{{Name: "7d", Length: 7 * 24 * time.Hour, Utilization: 40}},
 			})},
-			forbidden: []string{"resets in", "Resets in", "est.", "Est.", "reset_in=0", "stale", "out now", "Out now"},
+			forbidden: []string{"resets in", "Resets in", "reset_in=0", "stale", "out now", "Out now"},
 		},
 		{
 			name: "reset-less at 100%",
@@ -134,7 +134,7 @@ func matrixCases(now time.Time) []matrixCase {
 				Provider: "openai", FetchedAt: now,
 				Windows: []provider.UsageWindow{{Name: "7d", Length: 7 * 24 * time.Hour, Utilization: 100}},
 			})},
-			forbidden: []string{"resets in", "Resets in", "est.", "Est.", "Won't run out", "reset_in=0", "stale"},
+			forbidden: []string{"resets in", "Resets in", "Won't run out", "reset_in=0", "stale"},
 		},
 		{
 			name: "stale reset-less window",
@@ -239,7 +239,7 @@ func matrixCases(now time.Time) []matrixCase {
 				Provider: "openai", FetchedAt: now,
 				Windows: []provider.UsageWindow{{Name: "extra", DisplayName: "Extra usage", Utilization: 100, Limit: 2000, Used: 2004, Currency: "USD"}},
 			})},
-			forbidden: []string{"resets", "Resets", "reset not reported", "est.", "Est.", "stale"},
+			forbidden: []string{"resets", "Resets", "reset not reported", "stale"},
 		},
 		{
 			name: "policy-only window at 100%",
@@ -247,7 +247,7 @@ func matrixCases(now time.Time) []matrixCase {
 				Provider: "openai", FetchedAt: now,
 				Windows: []provider.UsageWindow{{Name: "daily", Utilization: 100, ResetPolicy: "resets daily"}},
 			})},
-			forbidden: []string{"reset not reported", "est.", "Est.", "Won't run out", "stale"},
+			forbidden: []string{"reset not reported", "Won't run out", "stale"},
 		},
 		{
 			// The pin moves the icon and tooltip to the stale Claude window; worst=

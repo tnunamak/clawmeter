@@ -134,8 +134,8 @@ type Row struct {
 	Money string
 	Bar   []Cell
 	// Forecast is the forecast use at reset, such as "137%". When the
-	// window has a reset but no usable forecast, it is empty and
-	// ForecastState says why ("forecast soon", "no forecast", or "forecast stale").
+	// window has a pace projection, Forecast is set; otherwise ForecastState
+	// contains the estimate or explains why no estimate is available.
 	Forecast      string
 	ForecastState string
 	// ForecastAssumed is true when the forecast rests on an assumed window length.

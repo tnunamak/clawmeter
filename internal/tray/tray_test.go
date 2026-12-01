@@ -1430,7 +1430,7 @@ func TestTrayUnknownAndStaleTooltipsShowCurrentUsage(t *testing.T) {
 		want []string
 		ban  []string
 	}{
-		{"unknown", &provider.UsageData{FetchedAt: now, Windows: []provider.UsageWindow{warming}}, []string{"100% used", "Out now", "forecast soon"}, []string{"Won't run out", "Est. 0%"}},
+		{"unknown", &provider.UsageData{FetchedAt: now, Windows: []provider.UsageWindow{warming}}, []string{"100% used", "Out now", "est. 100% (from used so far)"}, []string{"Won't run out", "forecast soon"}},
 		{"stale", stale, []string{"Last known 100% used", "Run-out unknown", "stale"}, []string{"Won't run out", "Est.", "Out now"}},
 		{"missing observation", &provider.UsageData{Windows: []provider.UsageWindow{warming}}, []string{"Last known 100% used", "Run-out unknown", "observation time unavailable"}, []string{"Est.", "Out now"}},
 	} {
@@ -1638,11 +1638,11 @@ func TestTrayRowLaysLabeledValuesOutInGutteredColumns(t *testing.T) {
 		t.Fatalf("row = %q", got)
 	}
 	policy := provider.UsageWindow{Name: "daily", Utilization: 40, ResetPolicy: "resets daily"}
-	if got := trayWindowText(policy); !strings.HasSuffix(got, "    \u200740% used    \u2007\u2007no forecast    resets daily") {
+	if got := trayWindowText(policy); !strings.HasSuffix(got, "    \u200740% used    est. 40% (from used so far)    resets daily") {
 		t.Fatalf("policy row = %q", got)
 	}
 	unknown := provider.UsageWindow{Name: "daily", Utilization: 40}
-	if got := trayWindowText(unknown); !strings.HasSuffix(got, "    \u200740% used    \u2007\u2007no forecast    reset not reported") {
+	if got := trayWindowText(unknown); !strings.HasSuffix(got, "    \u200740% used    est. 40% (from used so far)    reset not reported") {
 		t.Fatalf("unreported row = %q", got)
 	}
 }
@@ -1659,7 +1659,7 @@ func TestTrayWindowRowFlagsAWindowThatRunsOutBeforeReset(t *testing.T) {
 	}
 	// Used up minutes into a window: no forecast yet, but already out.
 	spent := provider.UsageWindow{Name: "5h", Length: 5 * time.Hour, Utilization: 100, ResetsAt: time.Now().Add(299 * time.Minute)}
-	if got := trayWindowText(spent); !AtRisk(viewWindowOf(t, spent)) || !strings.Contains(got, "forecast soon") || !strings.HasSuffix(got, "    out now") {
+	if got := trayWindowText(spent); !AtRisk(viewWindowOf(t, spent)) || !strings.Contains(got, "est. 100% (from used so far)") || !strings.HasSuffix(got, "    out now") {
 		t.Fatalf("exhausted row without a forecast = %q", got)
 	}
 }
@@ -1774,8 +1774,8 @@ func TestThresholdNotificationsUseSharedForecastWords(t *testing.T) {
 		length, resetIn time.Duration
 		want            string
 	}{
-		{"5h", 5 * time.Hour, 299 * time.Minute, "forecast soon"},
-		{"custom", 0, time.Hour, "no forecast"},
+		{"5h", 5 * time.Hour, 299 * time.Minute, "est. 80% (from used so far)"},
+		{"custom", 0, time.Hour, "est. 80% (from used so far)"},
 	} {
 		s.thresholdUtilization = nil
 		var got string

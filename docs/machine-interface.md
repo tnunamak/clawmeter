@@ -58,10 +58,13 @@ one hour after its observation time. That estimate uses the earlier reading, so
 check the state before acting on it. Consumers must not treat
 `projected_pct=0` as a prediction of zero use. Prefer the matching window in
 that source's evaluated `view`: require `forecast.state="known"` and a present
-`forecast.pct`; otherwise
-map the forecast to null in the consumer. Legacy-only consumers must validate
-the percentage indicator before reading `projected_pct`, rejecting `unknown`
-and `stale`. No legacy field is renamed or removed.
+`forecast.pct` for a pace projection; otherwise map the projection to null.
+When present, the additive `estimate` object gives a display-only number such
+as `{ "pct": 3, "basis": "used_pct" }` when no pace projection exists. Consumers must not
+promote that estimate to a pace projection. `--agent` reports it as
+`estimate=3%` with `forecast_basis=used_pct`. Legacy-only consumers must
+validate the percentage indicator before reading `projected_pct`, rejecting
+`unknown` and `stale`. No legacy field is renamed or removed.
 
 Known forecasts use the average utilization rate from the start of the quota
 window to the reading's observation time. They do not measure recent demand or

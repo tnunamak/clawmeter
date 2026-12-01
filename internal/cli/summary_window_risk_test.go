@@ -21,7 +21,7 @@ func TestSummaryRanksExhaustedUnknownAcrossCriticalProviders(t *testing.T) {
 		}}},
 	}}
 	got := captureStdout(t, func() { printSummary(output, false) })
-	if !strings.Contains(got, "Exhausted 5h current 100% forecast soon") {
+	if !strings.Contains(got, "Exhausted 5h current 100% est. 100% (from used so far)") {
 		t.Fatalf("summary = %q", got)
 	}
 	sortProvidersByUrgency(output)
