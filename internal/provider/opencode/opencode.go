@@ -126,17 +126,34 @@ type serviceInfo struct {
 	Password string `json:"password"`
 }
 
+const maxServiceFileBytes = 64 << 10
+
+// On Unix, make special-file opens nonblocking before checking the handle.
+var serviceFileReadFlags int
+
 func (p *Provider) readService() (serviceInfo, error) {
 	path, err := p.servicePath()
 	if err != nil {
 		return serviceInfo{}, fmt.Errorf("opencode:cannot locate OpenCode service file: %w", err)
 	}
-	raw, err := os.ReadFile(path)
+	file, err := os.OpenFile(path, os.O_RDONLY|serviceFileReadFlags, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return serviceInfo{}, errors.New("opencode:OpenCode service file not found; start OpenCode's local service with `opencode serve --service`")
 		}
 		return serviceInfo{}, errors.New("opencode:cannot read OpenCode service file")
+	}
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil || !stat.Mode().IsRegular() {
+		return serviceInfo{}, errors.New("opencode:cannot read OpenCode service file")
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, maxServiceFileBytes+1))
+	if err != nil {
+		return serviceInfo{}, errors.New("opencode:cannot read OpenCode service file")
+	}
+	if len(raw) > maxServiceFileBytes {
+		return serviceInfo{}, errors.New("opencode:OpenCode service file is too large")
 	}
 	var info serviceInfo
 	if err := json.Unmarshal(raw, &info); err != nil {
