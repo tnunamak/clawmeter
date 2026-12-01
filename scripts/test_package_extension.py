@@ -85,6 +85,19 @@ class PackageExtensionTests(unittest.TestCase):
             self.assertEqual(archive.read("worker-v2.js"), b"new worker " * 32)
             self.assertEqual(archive.read("panel.html"), b"new panel " * 32)
 
+    def test_asset_resolving_outside_extension_is_refused(self):
+        resolve = Path.resolve
+
+        def resolve_asset(path, *args, **kwargs):
+            if path == self.extension / "popup.js":
+                return self.root / "unrelated.js"
+            return resolve(path, *args, **kwargs)
+
+        with patch.object(Path, "resolve", resolve_asset):
+            with self.assertRaisesRegex(SystemExit, "outside extension/"):
+                self.package()
+        self.assertFalse(self.output.exists())
+
     def test_a_manifest_path_outside_the_extension_folder_is_refused(self):
         self.extension.joinpath("manifest.json").write_text(json.dumps({
             "version": "1.2.3", "icons": {"16": "icon.png"}, "background": {"service_worker": "../secret.js"}}))
