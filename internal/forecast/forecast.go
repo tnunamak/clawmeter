@@ -2,17 +2,19 @@ package forecast
 
 import (
 	"fmt"
-
-	"github.com/tnunamak/clawmeter/internal/provider"
+	"math"
 	"time"
 
 	"github.com/tnunamak/clawmeter/internal/format"
+	"github.com/tnunamak/clawmeter/internal/provider"
 )
 
 const (
 	FiveHourWindow = 5 * time.Hour
 	SevenDayWindow = 7 * 24 * time.Hour
 	AverageBasis   = "average since reset"
+	// AssumedNote qualifies a forecast whose window length is assumed, not published or measured.
+	AssumedNote = "assumes a one-month window"
 
 	// paceWidth is the minimum column width before an extra run-out note.
 	paceWidth = 40
@@ -135,11 +137,11 @@ func ProjectAt(currentPct float64, resetsAt time.Time, windowLen time.Duration, 
 	if minimum > time.Hour {
 		minimum = time.Hour
 	}
-	if resetsAt.IsZero() || windowLen <= 0 || elapsed < minimum {
+	if resetsAt.IsZero() || windowLen <= 0 || elapsed <= 0 || elapsed < minimum || math.IsNaN(currentPct) || math.IsInf(currentPct, 0) {
 		return Projection{Unknown: true, WillLastToReset: true}
 	}
 
-	if elapsed <= 0 || currentPct <= 0 {
+	if currentPct <= 0 {
 		return Projection{
 			ProjectedPct:    currentPct,
 			OnTrack:         true,
@@ -149,6 +151,9 @@ func ProjectAt(currentPct float64, resetsAt time.Time, windowLen time.Duration, 
 
 	rate := currentPct / elapsed.Seconds()
 	projected := rate * windowLen.Seconds()
+	if math.IsNaN(projected) || math.IsInf(projected, 0) {
+		return Projection{Unknown: true, WillLastToReset: true}
+	}
 
 	// ETA: how long until 100% at current rate
 	willLast := true
@@ -223,8 +228,20 @@ func (p Projection) RunOutNote() string {
 }
 
 // PaceLabel summarizes the projected usage at reset.
-func PaceLabel(projectedPct float64) string {
-	return fmt.Sprintf("est. %s at reset (%s)", format.Percent(projectedPct), AverageBasis)
+func PaceLabel(projectedPct float64) string { return PaceLabelFor(projectedPct, false) }
+
+// PaceLabelFor is PaceLabel for a window whose length may be assumed.
+func PaceLabelFor(projectedPct float64, assumed bool) string {
+	return fmt.Sprintf("est. %s at reset (%s)", format.Percent(projectedPct), Basis(assumed))
+}
+
+// Basis says how a forecast was made. It is the one place that adds the
+// assumed-length note, so every surface words it the same way.
+func Basis(assumed bool) string {
+	if assumed {
+		return AverageBasis + ", " + AssumedNote
+	}
+	return AverageBasis
 }
 
 // ColorIndicator returns an ANSI-colored indicator with pace info.

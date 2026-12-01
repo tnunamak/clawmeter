@@ -99,6 +99,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+[[ "$BOOT_WAIT" =~ ^[1-9][0-9]{0,8}$ ]] || die "boot-wait must be a positive integer"
+[[ "$PROBE_INTERVAL" =~ ^[1-9][0-9]{0,8}$ ]] || die "probe-interval must be a positive integer"
+
 REPO="$(repo_root)"
 cd "$REPO"
 
@@ -127,11 +130,12 @@ cleanup_vm_runtime_files() {
     "${vm_dir}/${name}.swtpm-sock"
 }
 
+# Only called for a run that started the guest. Success means quickemu stopped it: a stop that cannot be tried (no quickemu, no config)
+# is a failure, because nothing then shows the guest has stopped.
 kill_vm_processes() {
   local vm_base="$1"
-  if [[ -n "$vm_base" ]] && have quickemu && [[ -f "$VM_CONF" ]]; then
-    (cd "$vm_base" && quickemu --vm "$(basename "$VM_CONF")" --kill >/dev/null 2>&1 || true)
-  fi
+  [[ -n "$vm_base" ]] && have quickemu && [[ -f "$VM_CONF" ]] || return 1
+  (cd "$vm_base" && quickemu --vm "$(basename "$VM_CONF")" --kill >/dev/null 2>&1)
 }
 
 pe_subsystem() {
@@ -231,7 +235,8 @@ vm_memory_preflight() {
     return
   fi
   if [[ "$available_mib" -lt "$required_mib" ]]; then
-    die "refusing to boot VM: MemAvailable ${available_mib}MiB < ${required_mib}MiB required (${VM_RAM} VM + ${MIN_AVAILABLE_GIB}GiB headroom)"
+    warn "refusing to boot VM: MemAvailable ${available_mib}MiB < ${required_mib}MiB required (${VM_RAM} VM + ${MIN_AVAILABLE_GIB}GiB headroom)"
+    return 1
   fi
   if [[ "$swap_mib" -gt 2048 ]]; then
     warn "swap already has ${swap_mib}MiB in use; treating this as informational because MemAvailable is the VM safety gate"
@@ -256,8 +261,11 @@ admit_vm() {
   # Lock the canonical directory inode, not an unlinkable lock-file pathname.
   exec {VM_LOCK_FD}<"$VM_BASE"
   flock -n "$VM_LOCK_FD" || die "another smoke run owns this VM directory"
-  [[ ! -e "${VM_BASE}/${VM_NAME}-clawmeter-smoke.conf" ]] ||
-    die "old smoke config exists; inspect it on the disposable worker first"
+  local old_config="${VM_BASE}/${VM_NAME}-clawmeter-smoke.conf"
+  if [[ -e "$old_config" ]]; then
+    record "VM admission blocked by $old_config; confirm the earlier guest has stopped before removing the config."
+    die "old smoke config exists: $old_config; confirm the earlier guest has stopped before removing it"
+  fi
   if nc -z 127.0.0.1 "$SSH_PORT"; then
     die "SSH port $SSH_PORT is already occupied"
   fi
@@ -317,10 +325,17 @@ cleanup_run() {
   if [[ "$VM_OWNED" -eq 1 ]]; then
     stop_group "${TCG_PID:-}"
     stop_launcher
-    kill_vm_processes "$VM_BASE"
-    cleanup_vm_runtime_files "$VM_DIR"
+    if kill_vm_processes "$VM_BASE"; then
+      cleanup_vm_runtime_files "$VM_DIR"
+      cleanup_safe_vm_conf
+    else
+      # The guest may still be running: keep its config and runtime files so the next admission refuses until it is confirmed stopped.
+      record "Cleanup could not stop the guest; kept ${SAFE_VM_CONF:-the VM config} and the runtime files. Confirm the guest has stopped before retrying."
+      echo "cleanup could not stop the VM; kept ${SAFE_VM_CONF:-the VM config}" >&2
+    fi
+  else
+    cleanup_safe_vm_conf
   fi
-  cleanup_safe_vm_conf
   # Keep report/logs on both success and failure.
   exit "$status"
 }
@@ -396,12 +411,22 @@ capture_screen() {
   local ppm="${OUT_DIR}/screen-${suffix}.ppm"
   local png="${OUT_DIR}/screen-${suffix}.png"
   if [[ -S "${VM_DIR}/${VM_NAME}-monitor.socket" ]]; then
-    printf 'screendump %s\n' "$ppm" | socat - "UNIX-CONNECT:${VM_DIR}/${VM_NAME}-monitor.socket" >/dev/null 2>&1 || true
-    if [[ -s "$ppm" ]] && have convert; then
-      convert "$ppm" "$png" >/dev/null 2>&1 || true
+    if ! { printf 'screendump %s\n' "$ppm" | timeout 10 socat - "UNIX-CONNECT:${VM_DIR}/${VM_NAME}-monitor.socket"; } >/dev/null 2>&1; then
+      warn "Screenshot monitor failed or timed out (${suffix})"
+      return 0
     fi
-    [[ -s "$png" ]] && log "Captured screen: ${png}" || [[ -s "$ppm" ]] && log "Captured screen: ${ppm}"
+    if [[ -s "$ppm" ]] && have convert; then
+      if ! timeout -k 2 5 convert "$ppm" "$png" >/dev/null 2>&1; then
+        rm -f -- "$png" || true
+      fi
+    fi
+    if [[ -s "$png" ]]; then
+      log "Captured screen: ${png}"
+    elif [[ -s "$ppm" ]]; then
+      log "Captured screen: ${ppm}"
+    fi
   fi
+  return 0
 }
 
 run_ssh_command() {
@@ -484,21 +509,34 @@ start_quickemu_vm() {
   record "quickemu_pid=${QUICKEMU_PID}"
   log "Quickemu launcher pid=${QUICKEMU_PID}; log=${log_file}"
 
-  local waited=0
-  local screenshot_count=0
-  while [[ "$waited" -lt "$BOOT_WAIT" ]]; do
-    sleep "$PROBE_INTERVAL"
-    waited=$((waited + PROBE_INTERVAL))
-    if ! pgrep -f 'qemu-system-x86_64.*windows-11' >/dev/null; then
+  local started=$SECONDS deadline waited remaining delay
+  deadline=$((started + BOOT_WAIT))
+  local screenshot_count=0 next_screenshot=60
+  local vm_name_re
+  vm_name_re="$(printf '%s\n' "$VM_NAME" | sed 's/[][\\.^$*+?(){}|]/\\&/g')"
+  local vm_process_re="qemu-system-x86_64.*[[:space:]/=,]${vm_name_re}([[:space:]/,]|$)"
+  while (( SECONDS < deadline )); do
+    remaining=$((deadline - SECONDS))
+    delay="$PROBE_INTERVAL"
+    (( delay <= remaining )) || delay="$remaining"
+    sleep "$delay"
+    remaining=$((deadline - SECONDS))
+    (( remaining > 0 )) || break
+    waited=$((SECONDS - started))
+    if ! pgrep -f "$vm_process_re" >/dev/null; then
       warn "QEMU is not running after ${waited}s"
       sed -n '1,160p' "$log_file" | tee -a "$REPORT"
       return 2
     fi
-    if (( waited % 60 == 0 )); then
+    if (( waited >= next_screenshot )); then
       screenshot_count=$((screenshot_count + 1))
+      next_screenshot=$(( (waited / 60 + 1) * 60 ))
       capture_screen "${screenshot_count}"
     fi
-    if probe_ssh_ready; then
+    remaining=$((deadline - SECONDS))
+    (( remaining > 0 )) || break
+    (( remaining <= 10 )) || remaining=10
+    if probe_ssh_ready "$remaining"; then
       log "SSH is ready on port ${SSH_PORT} after ${waited}s"
       if run_guest_cli_smoke; then
         log "Guest CLI smoke passed"
@@ -538,12 +576,32 @@ start_tcg_fallback() {
   # removed, or a late KVM guest could answer the probes below.
   stop_launcher
   QUICKEMU_PID=""
-  kill_vm_processes "$VM_BASE"
+  # This function runs as an if-condition, where set -e does not apply: test the stop by hand.
+  if ! kill_vm_processes "$VM_BASE"; then
+    warn "could not stop the first guest; keeping its runtime files and not starting TCG"
+    return 1
+  fi
   cleanup_vm_runtime_files "$VM_DIR"
   local tcg_script="${OUT_DIR}/tcg-launch.sh"
+  # Only the generated, comma-delimited -machine accel=kvm form is supported.
+  # Refuse other KVM syntax rather than accidentally launching it unchanged.
+  local kvm_clause='(^|,)accel=kvm([,[:space:]]|$)'
+  local tcg_clause='(^|,)accel=tcg([,[:space:]]|$)'
+  local kvm_token="(^|[=,[:space:]\"'])(kvm|-enable-kvm)([,[:space:]\"']|$)"
+  if [[ "$(grep -oE "$kvm_clause" "$generated" | wc -l)" -ne 1 ||
+        "$(grep -oE "$kvm_token" "$generated" | wc -l)" -ne 1 ]]; then
+    warn "unsupported launch script"
+    return 1
+  fi
   perl -0pe \
-    's/accel=kvm/accel=tcg/g; s/-cpu host,[^\n]+\\\\\n/    -cpu max \\\n/s; s/-m 32G/-m 8G/g; s/-display egl-headless,[^\n]+\\\\\n/    -display none \\\n/s; s/ 2>\/dev\/null\s*$/ 2>windows-11\/tcg.err/s' \
+    's/(^|,)accel=kvm(?=[,\s]|$)/${1}accel=tcg/gm; s/-cpu host,[^\n]+\\\\\n/    -cpu max \\\n/s; s/-m 32G/-m 8G/g; s/-display egl-headless,[^\n]+\\\\\n/    -display none \\\n/s; s/ 2>\/dev\/null\s*$/ 2>windows-11\/tcg.err/s' \
     "$generated" >"$tcg_script" || { warn "could not write ${tcg_script}"; return 1; }
+  if [[ "$(grep -oE "$tcg_clause" "$tcg_script" | wc -l)" -ne 1 ]] ||
+      grep -Eq "$kvm_token" "$tcg_script"; then
+    rm -f -- "$tcg_script"
+    warn "unsupported launch script"
+    return 1
+  fi
   # Own session: cleanup_run can then stop timeout, bash and QEMU as one group.
   defer_signals
   (cd "$VM_BASE" && exec setsid timeout "$BOOT_WAIT" bash "$tcg_script") &
@@ -552,7 +610,7 @@ start_tcg_fallback() {
   local tcg_launcher="$TCG_PID"
   record "tcg_launcher_pid=${tcg_launcher}"
   local deadline=$((SECONDS + BOOT_WAIT))
-  local remaining delay
+  local remaining delay ssh_status
   while (( SECONDS < deadline )); do
     remaining=$((deadline - SECONDS))
     delay="$PROBE_INTERVAL"
@@ -569,6 +627,12 @@ start_tcg_fallback() {
       fi
       warn "TCG guest CLI smoke failed"
       return 3
+    else
+      ssh_status=$?
+      if [[ "$ssh_status" -eq 2 ]]; then
+        warn "TCG SSH answered, but ${SSH_USER} auth failed"
+        return 3
+      fi
     fi
   done
   capture_screen "tcg"

@@ -16,6 +16,8 @@ class OwnershipMarkerTest(unittest.TestCase):
             root = Path(directory)
             manifest = root / "input"
             manifest.mkdir()
+            (manifest / "tnunamak.Clawmeter.yaml").write_text("version\n")
+            (manifest / "tnunamak.Clawmeter.locale.en-US.yaml").write_text("locale\n")
             (manifest / "tnunamak.Clawmeter.installer.yaml").write_text(
                 "Installers:\n"
                 "- Architecture: x64\n"
@@ -26,11 +28,14 @@ class OwnershipMarkerTest(unittest.TestCase):
             (tools / "gh").write_text("""#!/bin/bash
 printf 'gh %s\\n' "$*" >> "$CALLS"
 case "$2" in
-  */pulls/42) printf '%s\\n' "$PR_BODY" ;;
+  */pulls/42/files) echo manifests/t/tnunamak/Clawmeter/1.2.2/tnunamak.Clawmeter.installer.yaml ;;
+  */contents/manifests/t/tnunamak/Clawmeter/1.2.2/*) printf 'PackageIdentifier: tnunamak.Clawmeter\\nPackageVersion: 1.2.2\\nManifestType: installer\\n' ;;
+  */pulls/42)
+    if [[ "$*" == *.head.sha* ]]; then echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; else printf '%s\\n' "$PR_BODY"; fi ;;
   */pulls)
     if [[ "$*" == *--paginate* ]]; then
       if [[ "$LISTED" == 1 ]]; then
-        printf '42\\tNew version: tnunamak.Clawmeter version 1.2.2\\thttps://example.invalid/pr/42\\tmanual-branch\\n'
+        printf '42\\tNew version: tnunamak.Clawmeter version 1.2.2\\thttps://example.invalid/pr/42\\tmanual-branch\\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n'
       fi
     else
       printf '42\\n'

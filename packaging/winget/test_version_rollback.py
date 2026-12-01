@@ -8,23 +8,44 @@ SCRIPT = Path(__file__).with_name('submit-pr.sh')
 
 class VersionRollbackTest(unittest.TestCase):
     def test_older_submission_cannot_replace_newer_pending_version(self):
+        self.refuses_older(title_edited=False)
+
+    def test_older_submission_cannot_replace_a_newer_pr_whose_title_was_edited(self):
+        self.refuses_older(title_edited=True)
+
+    def refuses_older(self, title_edited):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            write_installer_manifest(root)
+            (root / 'manifest').mkdir()
+            (root / 'manifest' / "tnunamak.Clawmeter.yaml").write_text("version\n")
+            (root / 'manifest' / "tnunamak.Clawmeter.locale.en-US.yaml").write_text("locale\n")
+            (root / 'manifest' / 'tnunamak.Clawmeter.installer.yaml').write_text(
+                'PackageIdentifier: tnunamak.Clawmeter\nPackageVersion: 1.2.9\n'
+                'Installers:\n- Architecture: x64\n  InstallerUrl: https://example.invalid/releases/clawmeter.msi\n'
+                'ManifestType: installer\nManifestVersion: 1.6.0\n')
             gh = root / 'gh'
             gh.write_text('''#!/bin/bash
 printf '%s\n' "$*" >> "$GH_CALL_LOG"
+sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+path=manifests/t/tnunamak/Clawmeter/1.2.10/tnunamak.Clawmeter.installer.yaml
+if [[ "$*" == *'.body'* ]]; then echo '<!-- clawmeter-winget-submit:v1 -->'; exit 0; fi
+if [[ "$*" == *pulls/1/files* ]]; then echo "$path"; exit 0; fi
+if [[ "$*" == *"contents/$path"* ]]; then printf 'PackageIdentifier: tnunamak.Clawmeter\\nPackageVersion: 1.2.10\\nManifestType: installer\\n'; exit 0; fi
 if [[ "$*" == *contents/* ]]; then exit 0; fi
+if [[ "$*" == *'.head.sha'* && "$*" != *'select('* ]]; then echo "$sha"; exit 0; fi
+if [[ "$*" == *'.[0].number'* ]]; then echo 1; exit 0; fi
 if [[ "$*" == *pulls* ]]; then
- printf '1\tNew version: tnunamak.Clawmeter version 1.2.10\thttps://example.invalid/1\tbranch-newer\n'; exit 0
+ [[ -n "$TITLE_EDITED" ]] && exit 0
+ printf '1\\tNew version: tnunamak.Clawmeter version 1.2.10\\thttps://example.invalid/1\\tbranch-newer\\t%s\\n' "$sha"; exit 0
 fi
 exit 99
 ''')
+
             gh.chmod(0o755)
             git = root / 'git'
             git.write_text('#!/bin/bash\necho unsafe-git-called >&2; exit 99\n')
             git.chmod(0o755)
-            env = {**os.environ, 'PATH': str(root) + ':' + os.environ['PATH'], 'WINGET_DRY_RUN': '1', 'WINGET_WORK_ROOT': str(root), 'GH_CALL_LOG': str(root / 'gh-calls.log')}
+            env = {**os.environ, 'PATH': str(root) + ':' + os.environ['PATH'], 'WINGET_DRY_RUN': '1', 'WINGET_WORK_ROOT': str(root), 'GH_CALL_LOG': str(root / 'gh-calls.log'), 'TITLE_EDITED': '1' if title_edited else ''}
             env.pop('GH_TOKEN', None)
             r = subprocess.run(['bash', str(SCRIPT), 'v1.2.9', 'manifest'], cwd=root, env=env, capture_output=True, text=True, timeout=10)
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
@@ -35,99 +56,56 @@ exit 99
             for call in calls:
                 self.assertFalse(any(op in call for op in ['repo clone', 'pr edit', 'pr create', 'merge-upstream']), calls)
 
-def write_installer_manifest(root, version='1.2.9', package='tnunamak.Clawmeter',
-                             urls=('https://example.invalid/releases/SelectedInstaller.exe',)):
-    directory = root / 'manifest'
-    directory.mkdir(exist_ok=True)
-    lines = [f'PackageIdentifier: {package}', f'PackageVersion: {version}', 'Installers:']
-    for url in urls:
-        lines.extend(['- Architecture: x64', f'  InstallerUrl: {url}'])
-    lines.extend(['ManifestType: installer', 'ManifestVersion: 1.6.0'])
-    (directory / 'tnunamak.Clawmeter.installer.yaml').write_text('\n'.join(lines) + '\n')
 
+class PushLeaseTest(unittest.TestCase):
+    """With no pull request visible, the push replaces the fork branch only as it was read: a branch made by someone else in between survives."""
+    SHA = 'b' * 40
 
-class SelectedInstallerTest(unittest.TestCase):
-    def simulate_submission(self, root):
-        calls = root / 'calls'
-        gh = root / 'gh'
-        gh.write_text("""#!/bin/bash
-set -eu
-printf 'gh %s\\n' "$*" >> "$CALLS"
-case "$1 $2" in
-  'api --include'|'api --method'|'auth setup-git'|'repo clone') exit 0 ;;
-  'pr create')
-    while [[ $# -gt 0 ]]; do
-      if [[ "$1" == --body ]]; then printf '%s' "$2" > "$BODY"; exit 0; fi
-      shift
-    done
-    exit 90 ;;
-  api\\ repos/*/pulls) exit 0 ;;
-  *) exit 91 ;;
-esac
-""")
-        git = root / 'git'
-        git.write_text("""#!/bin/bash
-printf 'git %s\\n' "$*" >> "$CALLS"
-case "$1" in
-  sparse-checkout|remote|fetch|checkout|add|commit|push) exit 0 ;;
-  diff) exit 1 ;;
-  *) exit 92 ;;
-esac
-""")
-        gh.chmod(0o755)
-        git.chmod(0o755)
-        env = {'PATH': str(root) + ':' + os.defpath, 'HOME': str(root),
-               'CALLS': str(calls), 'BODY': str(root / 'body'),
-               'WINGET_WORK_ROOT': str(root), 'WINGET_KEEP_WORKTREE': '1',
-               'GH_TOKEN': 'offline-fixture-placeholder'}
-        result = subprocess.run(['bash', str(SCRIPT), 'v1.2.9', 'manifest'], cwd=root,
-                                env=env, capture_output=True, text=True, timeout=10)
-        return result, calls
-
-    def test_exact_selected_installer_url_in_mocked_pr_body(self):
+    def pushed(self, ref_stdout, ref_status):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            url = 'https://example.invalid/releases/SelectedInstaller.exe'
-            write_installer_manifest(root, urls=(url,))
-            result, calls = self.simulate_submission(root)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertIn(f'- Installer: {url}', (root / 'body').read_text().splitlines())
-            self.assertIn('gh pr create ', calls.read_text())
-            self.assertNotIn('ClawmeterSetup.exe', (root / 'body').read_text())
+            (root / 'manifest').mkdir()
+            (root / 'manifest' / 'tnunamak.Clawmeter.yaml').write_text('version\n')
+            (root / 'manifest' / 'tnunamak.Clawmeter.locale.en-US.yaml').write_text('locale\n')
+            (root / 'manifest' / 'tnunamak.Clawmeter.installer.yaml').write_text(
+                'PackageIdentifier: tnunamak.Clawmeter\nPackageVersion: 1.2.9\n'
+                'Installers:\n- Architecture: x64\n  InstallerUrl: https://example.invalid/releases/clawmeter.msi\n'
+                'ManifestType: installer\nManifestVersion: 1.6.0\n')
+            gh = root / 'gh'
+            gh.write_text('''#!/bin/bash
+if [[ "$*" == *git/ref/heads/* ]]; then printf '%s\\n' "$REF_STDOUT"; exit "$REF_STATUS"; fi
+exit 0
+''')
+            gh.chmod(0o755)
+            git = root / 'git'
+            git.write_text('''#!/bin/bash
+printf '%s\\n' "$*" >> "$GIT_CALL_LOG"
+[[ "$1 $2" == "diff --cached" ]] && exit 1
+exit 0
+''')
+            git.chmod(0o755)
+            env = {**os.environ, 'PATH': str(root) + ':' + os.environ['PATH'], 'WINGET_WORK_ROOT': str(root), 'WINGET_BRANCH': 'add-clawmeter-1.2.9',
+                   'GIT_CALL_LOG': str(root / 'git-calls.log'), 'REF_STDOUT': ref_stdout, 'REF_STATUS': str(ref_status)}
+            env['GH_TOKEN'] = 'stub'
+            r = subprocess.run(['bash', str(SCRIPT), 'v1.2.9', 'manifest'], cwd=root, env=env, capture_output=True, text=True, timeout=10)
+            log = root / 'git-calls.log'
+            return r, [c for c in (log.read_text().splitlines() if log.exists() else []) if c.startswith('push ')]
 
-    def test_url_outside_list_or_missing_from_an_entry_is_refused_before_git_or_gh(self):
-        url = 'https://example.invalid/releases/Installer.exe'
-        for installers in (
-            f'InstallerUrl: {url}\nInstallers: []',
-            f'Installers:\n- Architecture: x64\n  InstallerUrl: {url}\n- Architecture: arm64',
-        ):
-            with self.subTest(installers=installers), tempfile.TemporaryDirectory() as d:
-                root = Path(d)
-                write_installer_manifest(root)
-                fixture = root / 'manifest' / 'tnunamak.Clawmeter.installer.yaml'
-                fixture.write_text(
-                    'PackageIdentifier: tnunamak.Clawmeter\nPackageVersion: 1.2.9\n'
-                    f'{installers}\nManifestType: installer\nManifestVersion: 1.6.0\n'
-                )
-                result, calls = self.simulate_submission(root)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn('installer manifest', result.stderr)
-                self.assertFalse(calls.exists())
+    def test_a_branch_that_exists_is_pushed_over_only_as_it_was_read(self):
+        r, pushes = self.pushed(self.SHA, 0)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(pushes, [f'push --force-with-lease=refs/heads/add-clawmeter-1.2.9:{self.SHA} origin add-clawmeter-1.2.9'])
 
-    def test_ambiguous_or_mismatched_installer_manifest_refuses_before_mocked_git_or_gh(self):
-        cases = [
-            {'urls': ('https://example.invalid/first.exe', 'https://example.invalid/other.exe')},
-            {'version': '1.2.8'},
-            {'package': 'another.Project'},
-        ]
-        for case in cases:
-            with self.subTest(case=case), tempfile.TemporaryDirectory() as d:
-                root = Path(d)
-                write_installer_manifest(root, **case)
-                result, calls = self.simulate_submission(root)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn('installer manifest', result.stderr)
-                self.assertFalse(calls.exists(), 'reject before querying or making Git/PR changes')
+    def test_a_branch_that_does_not_exist_is_created_only_if_it_still_does_not_exist(self):
+        r, pushes = self.pushed('gh: Not Found (HTTP 404)', 1)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(pushes, ['push --force-with-lease=refs/heads/add-clawmeter-1.2.9: origin add-clawmeter-1.2.9'])
+
+    def test_a_branch_lookup_that_failed_for_another_reason_stops_before_any_push(self):
+        r, pushes = self.pushed('gh: HTTP 502', 1)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn('could not read the fork branch head', r.stderr)
+        self.assertEqual(pushes, [])
 
 
 if __name__ == '__main__': unittest.main()

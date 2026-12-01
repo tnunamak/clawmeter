@@ -220,6 +220,11 @@ func agentWindowFields(acct *view.Account, w view.Window, seconds bool) []string
 	fields = append(fields, "status="+agentStatus(acct, w))
 	if w.Forecast.State == view.ForecastKnown {
 		fields = append(fields, "forecast_basis=average_since_reset")
+	} else if w.Forecast.Basis == "used_pct" {
+		fields = append(fields,
+			"estimate="+formatPrecisePct(w.Forecast.Pct),
+			"forecast_basis=used_pct",
+		)
 	}
 	if w.Forecast.Reason != "" {
 		fields = append(fields, "forecast_reason="+w.Forecast.Reason)
@@ -307,17 +312,25 @@ type JSONViewWindow struct {
 	Scope      string             `json:"scope,omitempty"`
 	Used       float64            `json:"used"`
 	Forecast   JSONViewForecast   `json:"forecast"`
+	Estimate   *JSONViewEstimate  `json:"estimate,omitempty"`
 	Exhaustion JSONViewExhaustion `json:"exhaustion"`
 	Reset      JSONViewReset      `json:"reset"`
 	Shown      bool               `json:"shown"`
 }
 
-// JSONViewForecast carries pct only when the state is known.
+// JSONViewForecast carries a pace projection only when the state is known.
 type JSONViewForecast struct {
 	State  string   `json:"state"`
 	Basis  string   `json:"basis,omitempty"`
 	Reason string   `json:"reason,omitempty"`
 	Pct    *float64 `json:"pct,omitempty"`
+}
+
+// JSONViewEstimate is a display hint that does not change forecast state. A
+// used-pct estimate is distinct from a pace projection in the stable contract.
+type JSONViewEstimate struct {
+	Pct   float64 `json:"pct"`
+	Basis string  `json:"basis"`
 }
 
 // JSONViewExhaustion carries the run-out figures only when they are known.
@@ -408,6 +421,8 @@ func jsonWindowView(w view.Window, shown bool) JSONViewWindow {
 		pct := roundPct(w.Forecast.Pct)
 		out.Forecast.Pct = &pct
 		out.Forecast.Basis = "average_since_reset"
+	} else if w.Forecast.Basis == "used_pct" {
+		out.Estimate = &JSONViewEstimate{Pct: roundPct(w.Forecast.Pct), Basis: "used_pct"}
 	}
 	if w.Reset.Known {
 		out.Reset.At = w.Reset.At.Format(time.RFC3339)

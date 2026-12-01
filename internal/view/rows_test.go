@@ -21,16 +21,20 @@ func TestRowStatesFollowTheSnapshot(t *testing.T) {
 		t.Fatalf("under-limit row = %+v", row)
 	}
 	early := provider.UsageWindow{Name: "7d", Length: 7 * 24 * time.Hour, Utilization: 1, ResetsAt: at.Add(7*24*time.Hour - time.Minute)}
-	if row := rowFor(t, early); row.Forecast != "" || row.ForecastState != "forecast soon" {
-		t.Fatalf("no forecast yet = %+v", row)
+	if row := rowFor(t, early); row.Forecast != "" || row.ForecastState != "est. 1% (from used so far)" {
+		t.Fatalf("warming estimate = %+v", row)
 	}
-	// Used up minutes into a window: no forecast yet, but out now.
+	// Used up minutes into a window: the estimate and out-now fact both remain.
 	spent := provider.UsageWindow{Name: "5h", Length: 5 * time.Hour, Utilization: 100, ResetsAt: at.Add(299 * time.Minute)}
-	if row := rowFor(t, spent); row.ForecastState != "forecast soon" || row.RunsOut != "now" {
+	if row := rowFor(t, spent); row.ForecastState != "est. 100% (from used so far)" || row.RunsOut != "now" {
 		t.Fatalf("exhausted without a forecast = %+v", row)
 	}
+	zero := provider.UsageWindow{Name: "7d", Length: 7 * 24 * time.Hour, Utilization: 0, ResetsAt: at.Add(7*24*time.Hour - time.Minute)}
+	if row := rowFor(t, zero); row.ForecastState != "est. 0% (from used so far)" {
+		t.Fatalf("zero-use estimate = %+v", row)
+	}
 	policy := provider.UsageWindow{Name: "daily", Utilization: 40, ResetPolicy: "resets daily"}
-	if row := rowFor(t, policy); !row.ResetPolicy || row.Resets != "resets daily" || row.Forecast != "" || row.ForecastState != "no forecast" || row.HasPace() {
+	if row := rowFor(t, policy); !row.ResetPolicy || row.Resets != "resets daily" || row.Forecast != "" || row.ForecastState != "est. 40% (from used so far)" || row.HasPace() {
 		t.Fatalf("policy row = %+v", row)
 	}
 	money := provider.UsageWindow{Name: "extra", DisplayName: "Extra usage", Utilization: 100, Limit: 2000, Used: 2004, Currency: "USD"}

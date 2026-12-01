@@ -19,9 +19,11 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
   const timestamp = value => typeof value === "string" && Number.isFinite(Date.parse(value));
   const request = async path => {
     const result = await getJSON(claudeOrigin + path);
-    if (result.status < 200 || result.status >= 300) {
+    const status = result !== null && typeof result === "object" && !Array.isArray(result) &&
+      Number.isFinite(result.status) ? result.status : undefined;
+    if (status === undefined || status < 200 || status >= 300) {
       const error = new Error("Claude request failed");
-      error.status = result.status;
+      error.status = status;
       throw error;
     }
     return result.body;
@@ -29,7 +31,7 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
   // The renewal date is extra: any failure or unexpected answer means none.
   const renewalOf = async (id, at) => {
     const cached = links.get(id);
-    if (cached && at - cached.at < linkStateTTL) return cached.next;
+    if (cached && Math.max(0, at - cached.at) < linkStateTTL) return cached.next;
     let next = null;
     try {
       const state = await request(`/api/quirky-lollipop/link-state?organization_uuid=${encodeURIComponent(id)}`);
@@ -77,7 +79,8 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
       const grants = [];
       for (const grant of offered) {
         if (!Number.isInteger(grant?.resets_left) || grant.resets_left < 0 || (grant.resets_left > 0 &&
-            (typeof grant.paused !== "boolean" || !timestamp(grant.starts_at) || !timestamp(grant.ends_at)))) changed();
+            (typeof grant.paused !== "boolean" || !timestamp(grant.starts_at) || !timestamp(grant.ends_at) ||
+              Date.parse(grant.starts_at) >= Date.parse(grant.ends_at)))) changed();
         grants.push({ resets_left: grant.resets_left, starts_at: grant.starts_at, ends_at: grant.ends_at, paused: grant.paused });
       }
       // Date each organization by its own read; a slow poll must not age later ones.

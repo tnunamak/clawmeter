@@ -13,11 +13,14 @@
 //     machine that runs no service.
 //
 // Neither secret is logged, placed in an error, or sent to a redirect target.
-// The monthly window and each budget have no published length, so each is
-// reported without one and is never projected.
+// Each budget has no published length, so it is reported without one and is
+// never projected. The monthly window is projected on an assumed one-month
+// length, marked as assumed (see monthLength), until two consecutive resets have
+// been seen; then the gap between them is the length (see resets.go).
 package opencode
 
 import (
+	"crypto/sha256"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -55,6 +58,7 @@ type Provider struct {
 	serviceFile string // "" means the default location
 	baseURL     string // "" means the url in the service file
 	apiKeyURL   string // "" means apiKeyUsageURL; tests point it at a local server
+	resetsFile  string // "" means the default file in the cache directory
 	homeDir     func() (string, error)
 	now         func() time.Time
 }
@@ -396,7 +400,7 @@ func readBody(resp *http.Response) ([]byte, error) {
 // usageData turns the Go plan and the account's budgets into windows. The key
 // route has no budgets, so it passes none.
 func (p *Provider) usageData(plan *goPlan, budgets []budget) (*provider.UsageData, error) {
-	windows, err := goWindows(plan)
+	windows, err := goWindows(plan, p.monthlyLength)
 	if err != nil {
 		return nil, err
 	}
@@ -410,7 +414,7 @@ func (p *Provider) usageData(plan *goPlan, budgets []budget) (*provider.UsageDat
 
 // goWindows turns the Go plan's meters into windows. An account without Go has
 // no plan, so it has none.
-func goWindows(plan *goPlan) ([]provider.UsageWindow, error) {
+func goWindows(plan *goPlan, monthlyLength func(time.Time) (time.Duration, bool)) ([]provider.UsageWindow, error) {
 	if plan == nil {
 		return nil, nil
 	}
@@ -422,8 +426,8 @@ func goWindows(plan *goPlan) ([]provider.UsageWindow, error) {
 	}{
 		{plan.Rolling, "5h", "5 hours", 5 * time.Hour},
 		{plan.Weekly, "7d", "7 days", 168 * time.Hour},
-		// OpenCode gives the monthly window only as its reset instant. A length
-		// worked out from that instant would be a guess, so none is claimed.
+		// OpenCode gives the monthly window only as its reset instant. Its length
+		// is set below, and marked assumed.
 		{plan.Monthly, "monthly", "1M", 0},
 	} {
 		if spec.m == nil {
@@ -442,14 +446,19 @@ func goWindows(plan *goPlan) ([]provider.UsageWindow, error) {
 		case util > 100:
 			util = 100
 		}
-		windows = append(windows, provider.UsageWindow{
+		w := provider.UsageWindow{
 			Name:          spec.name,
 			DisplayName:   spec.label,
 			Utilization:   util,
 			Length:        spec.length,
 			LengthUnknown: spec.length == 0,
 			ResetsAt:      reset,
-		})
+		}
+		if spec.name == "monthly" {
+			w.Length, w.AssumedLength = monthlyLength(reset)
+			w.LengthUnknown = false
+		}
+		windows = append(windows, w)
 	}
 	if len(windows) == 0 {
 		return nil, errors.New("opencode:usage response is missing Go plan usage windows")
@@ -457,16 +466,36 @@ func goWindows(plan *goPlan) ([]provider.UsageWindow, error) {
 	return windows, nil
 }
 
+// monthLength is the length of the monthly window: the real calendar month
+// before its reset, 28 to 31 days.
+//
+// This is an ASSUMPTION, not a measurement, and OpenCode does not state it.
+// OpenCode Go's terms give no period length for the monthly allowance. They say
+// only "Your monthly allowance resets when a new paid period starts."
+// (https://opencode.ai/docs/go/), and the plan is priced "$10 a month"
+// (https://opencode.ai/go). A one-month window is the plain reading of those two
+// statements, so the forecast uses it and says it assumes it.
+func monthLength(reset time.Time) time.Duration {
+	reset = reset.UTC()
+	return reset.Sub(reset.AddDate(0, -1, 0))
+}
+
 // budgetWindows turns each budget with a positive limit into a window in cents.
 // OpenCode publishes no length for a budget's period, as for the monthly window,
-// so a budget window has none and is never projected. Budgets are sorted by ID
-// and numbered by their place in that order, so a name never carries text from
-// an ID. A budget with no positive limit is skipped but keeps its number.
+// so a budget window has none and is never projected. Sort by ID for display,
+// but name budgets by a stable opaque hash of the ID. Pins saved under older
+// position-based names need to be selected again.
 func budgetWindows(budgets []budget) ([]provider.UsageWindow, error) {
 	sorted := slices.Clone(budgets)
 	slices.SortFunc(sorted, func(a, b budget) int { return strings.Compare(a.ID, b.ID) })
 	var windows []provider.UsageWindow
-	for i, b := range sorted {
+	seenIDs := make(map[string]bool, len(sorted))
+	seenNames := make(map[string]bool, len(sorted))
+	for _, b := range sorted {
+		if b.ID == "" || seenIDs[b.ID] {
+			return nil, errors.New("opencode:malformed usage response (budget ID empty or duplicated)")
+		}
+		seenIDs[b.ID] = true
 		if b.Limit == nil || b.Spent == nil {
 			return nil, errors.New("opencode:malformed usage response (budget missing limit or spent)")
 		}
@@ -479,8 +508,14 @@ func budgetWindows(budgets []budget) ([]provider.UsageWindow, error) {
 			return nil, errors.New("opencode:malformed usage response (budget missing reset)")
 		}
 		used := usdCents(*b.Spent)
+		digest := sha256.Sum256([]byte(b.ID))
+		name := fmt.Sprintf("budget-%x", digest[:4])
+		if seenNames[name] {
+			return nil, errors.New("opencode:malformed usage response (budget names collide)")
+		}
+		seenNames[name] = true
 		windows = append(windows, provider.UsageWindow{
-			Name:          fmt.Sprintf("budget-%d", i+1),
+			Name:          name,
 			DisplayName:   budgetLabel(b),
 			Scope:         budgetScope(b),
 			Description:   budgetDescription(b),

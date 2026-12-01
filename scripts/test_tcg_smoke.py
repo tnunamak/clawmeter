@@ -60,7 +60,9 @@ class ExtensionPackagingErrorsTest(unittest.TestCase):
             (extension / "manifest.json").write_text(
                 '{"version":"0.0.0","icons":{"16":"shared.png","32":"shared.png"}}'
             )
-            for name in ("background.js", "console.js", "resets.js", "popup.html", "popup.js", "shared.png"):
+            (extension / "icons").mkdir()
+            for name in ("background.js", "console.js", "openai.js", "openai-observer.js", "openai-relay.js", "resets.js",
+                         "popup.html", "popup.js", "icons/icon-16-off.png", "icons/icon-32-off.png", "shared.png"):
                 (extension / name).write_bytes(b"fixture")
             out = root / "archive.zip"
             result = subprocess.run(
@@ -80,12 +82,13 @@ class TCGSmokeTest(unittest.TestCase):
             library = root / 'functions.sh'
             library.write_text(script.rsplit('main "$@"', 1)[0])
             (root / 'guest').mkdir()
-            (root / 'guest/guest.sh').write_text(':')
+            (root / 'guest/guest.sh').write_text(': -machine q35,accel=kvm\n')
             harness = '''library=$1; fixture=$2; shift 2
 source "$library"
 TCG_FALLBACK=1; BOOT_WAIT=2; PROBE_INTERVAL=1
 vm_paths() { VM_BASE="$fixture"; VM_DIR="$fixture/guest"; VM_NAME=guest; }
 cleanup_vm_runtime_files() { :; }
+kill_vm_processes() { :; }
 capture_screen() { :; }
 probe_ssh_ready() { return 0; }
 run_guest_cli_smoke() { echo application-smoke >> "$fixture/events"; return 0; }
@@ -197,7 +200,9 @@ class ExtensionPackageTest(unittest.TestCase):
         self.manifest.write_text(json.dumps({
             'version': '0.0.1', 'key': 'synthetic-fixture-marker', 'icons': {'16': 'icon.png'},
         }))
-        for name in ('background.js', 'console.js', 'resets.js', 'popup.html', 'popup.js', 'icon.png', 'README.md'):
+        (self.extension / 'icons').mkdir()
+        for name in ('background.js', 'console.js', 'openai.js', 'openai-observer.js', 'openai-relay.js', 'resets.js',
+                     'popup.html', 'popup.js', 'icon.png', 'icons/icon-16-off.png', 'icons/icon-32-off.png', 'README.md'):
             (self.extension / name).write_bytes(b'synthetic fixture')
 
     def package(self, name):
@@ -219,7 +224,8 @@ class ExtensionPackageTest(unittest.TestCase):
         self.assertEqual(first_path.read_bytes(), second_path.read_bytes())
         with zipfile.ZipFile(first_path) as archive:
             self.assertEqual(set(archive.namelist()), {
-                'manifest.json', 'background.js', 'console.js', 'resets.js', 'popup.html', 'popup.js', 'icon.png',
+                'manifest.json', 'background.js', 'console.js', 'openai.js', 'openai-observer.js', 'openai-relay.js',
+                'resets.js', 'popup.html', 'popup.js', 'icon.png', 'icons/icon-16-off.png', 'icons/icon-32-off.png',
             })
             self.assertNotIn('key', json.loads(archive.read('manifest.json')))
         self.assertIn('key', json.loads(self.manifest.read_text()))
@@ -248,7 +254,6 @@ class ExtensionPackageTest(unittest.TestCase):
         import json
         import zipfile
         icons_dir = self.extension / 'icons'
-        icons_dir.mkdir()
         (icons_dir / 'large.png').write_bytes(b'large fixture bytes')
         manifest = json.loads(self.manifest.read_text())
         manifest['icons']['128'] = 'icons/large.png'

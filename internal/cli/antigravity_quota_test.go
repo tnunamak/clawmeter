@@ -18,7 +18,7 @@ func TestDynamicQuotaAndForecastReasonAgreeAcrossSurfaces(t *testing.T) {
 	m := &MultiProviderOutput{Providers: []ProviderFormatter{{Name: "antigravity", DisplayName: "Antigravity", Data: data}}}
 	v := m.buildView(at)
 	for name, text := range map[string]string{"plain": v.plainLine(0), "table": strings.Join(v.colorTable(), "\n"), "tray": strings.Join(tray.MenuRows(v.snap, 8)["antigravity"], "\n")} {
-		if !strings.Contains(text, "no usage yet") || strings.Contains(text, "forecast soon") {
+		if !strings.Contains(text, "est. 0% (from used so far)") || strings.Contains(text, "forecast soon") {
 			t.Fatalf("%s=%s", name, text)
 		}
 	}

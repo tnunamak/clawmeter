@@ -7,7 +7,9 @@ stay out of the package.
 """
 
 import json
+import os
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -16,7 +18,17 @@ manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
 manifest.pop("key", None)
 
 # Different manifest sizes may legitimately point to the same icon file.
-files = list(dict.fromkeys(["background.js", "console.js", "resets.js", "popup.html", "popup.js", *manifest["icons"].values()]))
+# background.js registers the OpenAI page scripts and swaps to the "-off" toolbar icons at run time, so the manifest alone does not name them.
+# The service worker and the popup page are named by the manifest, so a rename there cannot ship a zip without them.
+worker = manifest.get("background", {}).get("service_worker", "background.js")
+popup = manifest.get("action", {}).get("default_popup", "popup.html")
+files = list(dict.fromkeys([
+    worker, "console.js", "openai.js", "openai-observer.js", "openai-relay.js", "resets.js", popup, "popup.js",
+    "icons/icon-16-off.png", "icons/icon-32-off.png", *manifest["icons"].values(),
+]))
+unsafe = [name for name in files if Path(name).is_absolute() or ".." in Path(name).parts]
+if unsafe:
+    sys.exit(f"manifest names a path outside extension/: {', '.join(unsafe)}")
 missing = [name for name in files if not (root / name).is_file()]
 if missing:
     sys.exit(f"missing from extension/: {', '.join(missing)}")
@@ -24,8 +36,25 @@ if missing:
 out = Path(sys.argv[1] if len(sys.argv) > 1 else f"clawmeter-extension-{manifest['version']}.zip")
 # Fixed timestamps keep the archive identical across builds.
 stamp = (2026, 1, 1, 0, 0, 0)
-with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
-    archive.writestr(zipfile.ZipInfo("manifest.json", stamp), json.dumps(manifest, indent=2) + "\n")
-    for name in files:
-        archive.writestr(zipfile.ZipInfo(name, stamp), (root / name).read_bytes())
+def write_entry(archive, name, data):
+    entry = zipfile.ZipInfo(name, stamp)
+    entry.compress_type = zipfile.ZIP_DEFLATED
+    archive.writestr(entry, data)
+
+
+# Never replace a usable output until the archive has been fully written and closed.
+temporary = tempfile.NamedTemporaryFile(dir=out.parent, prefix=f".{out.name}.", suffix=".tmp", delete=False)
+staged = Path(temporary.name)
+try:
+    with temporary, zipfile.ZipFile(temporary, "w") as archive:
+        write_entry(archive, "manifest.json", json.dumps(manifest, indent=2) + "\n")
+        for name in files:
+            write_entry(archive, name, (root / name).read_bytes())
+    # NamedTemporaryFile creates 0600; the output gets the mode a plain open() would give it.
+    umask = os.umask(0)
+    os.umask(umask)
+    os.chmod(staged, 0o666 & ~umask)
+    staged.replace(out)
+finally:
+    staged.unlink(missing_ok=True)
 print(out)

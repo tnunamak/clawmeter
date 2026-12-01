@@ -118,7 +118,7 @@ func TestMenuMoreCountsOnlyShownWindowsPastTheLimit(t *testing.T) {
 func TestForecastWordsKeepResetColumnsAligned(t *testing.T) {
 	rows := []meter.Row{
 		{Forecast: "99%", Resets: "1h"},
-		{ForecastState: "forecast soon", Resets: "1h"},
+		{ForecastState: "est. 1% (from used so far)", Resets: "1h"},
 		{ForecastState: "forecast stale", Resets: "1h"},
 		{ForecastState: "no forecast", Resets: "1h"},
 	}

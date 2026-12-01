@@ -82,6 +82,8 @@ func resolveVersion(stamped string, readBuildInfo func() (*debug.BuildInfo, bool
 // "(devel)", so a marker list alone would let a dirty tree claim to be a
 // release and try to self-update.
 func releaseVersionOrDev(v string) string {
+	// The Go tool adds this suffix to tags without a matching module major path.
+	v = strings.TrimSuffix(v, "+incompatible")
 	if !strings.HasPrefix(v, "v") {
 		return defaultVersion
 	}
@@ -545,8 +547,8 @@ func configSetCmd(args []string) int {
 			}
 			cfg.Settings.PollInterval = seconds
 		case "warning_threshold":
-			var pct float64
-			if _, err := fmt.Sscanf(value, "%f", &pct); err != nil {
+			pct, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil {
 				return fmt.Errorf("invalid value %q", value)
 			}
 			if math.IsNaN(pct) || math.IsInf(pct, 0) || pct < 0 || pct > 100 {
@@ -557,8 +559,8 @@ func configSetCmd(args []string) int {
 			}
 			cfg.Settings.NotificationThresholds.Warning = pct
 		case "critical_threshold":
-			var pct float64
-			if _, err := fmt.Sscanf(value, "%f", &pct); err != nil {
+			pct, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil {
 				return fmt.Errorf("invalid value %q", value)
 			}
 			if math.IsNaN(pct) || math.IsInf(pct, 0) || pct < 0 || pct > 100 {
@@ -569,8 +571,8 @@ func configSetCmd(args []string) int {
 			}
 			cfg.Settings.NotificationThresholds.Critical = pct
 		case "check_for_updates":
-			var enabled bool
-			if _, err := fmt.Sscanf(value, "%t", &enabled); err != nil {
+			enabled, err := strconv.ParseBool(strings.TrimSpace(value))
+			if err != nil {
 				return fmt.Errorf("invalid value %q", value)
 			}
 			cfg.Settings.CheckForUpdates = &enabled
@@ -901,7 +903,11 @@ func providerSourceAddCmd(args []string) int {
 	}
 	label := ""
 	for i := nextArg; i < len(args); i++ {
-		if args[i] == "--label" && i+1 < len(args) {
+		if args[i] == "--label" {
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "--") {
+				fmt.Fprintln(os.Stderr, "clawmeter: --label requires a value")
+				return 1
+			}
 			label = strings.TrimSpace(args[i+1])
 			i++
 			continue
@@ -987,7 +993,7 @@ func providerSourceRemoveCmd(args []string) int {
 		}
 		pc, ok := cfg.Providers[family]
 		if !ok {
-			return errors.New("source not found")
+			return fmt.Errorf("source %q not found for provider %q", id, family)
 		}
 		found := false
 		kept := pc.Sources[:0]
@@ -999,7 +1005,7 @@ func providerSourceRemoveCmd(args []string) int {
 			kept = append(kept, source)
 		}
 		if !found {
-			return errors.New("source not found")
+			return fmt.Errorf("source %q not found for provider %q", id, family)
 		}
 		pc.Sources = kept
 		if len(kept) == 0 {
@@ -1204,20 +1210,27 @@ func providerPollingState(p provider.Provider, cfg *config.Config) string {
 	if p == nil {
 		return "unavailable"
 	}
-	pc, hasEntry := cfg.Providers[p.Name()]
 	setup := provider.GetSetupStatus(p)
+	return providerPollingStateForSetup(p, cfg, setup.IsReady(), setup.State == provider.SetupNeedsAuth)
+}
+
+func providerPollingStateForSetup(p provider.Provider, cfg *config.Config, ready, needsAuth bool) string {
+	if p == nil {
+		return "unavailable"
+	}
+	pc, hasEntry := cfg.Providers[p.Name()]
 	switch {
 	case hasEntry && !pc.Enabled:
 		return "disabled"
-	case hasEntry && pc.Enabled && setup.IsReady():
+	case hasEntry && pc.Enabled && ready:
 		return "enabled"
 	case hasEntry && pc.Enabled:
 		return "setup_needed"
-	case setup.IsReady() && provider.SafeForAutoPolling(p):
+	case ready && provider.SafeForAutoPolling(p):
 		return "detected"
-	case setup.IsReady():
+	case ready:
 		return "available"
-	case setup.State == provider.SetupNeedsAuth:
+	case needsAuth:
 		return "setup_needed"
 	default:
 		return "unavailable"
@@ -1228,7 +1241,7 @@ func providerPollingState(p provider.Provider, cfg *config.Config) string {
 // be treated by default polling and explicit config.
 func describeProviderState(p provider.Provider, cfg *config.Config) string {
 	setup := provider.GetSetupStatus(p)
-	switch providerPollingState(p, cfg) {
+	switch providerPollingStateForSetup(p, cfg, setup.IsReady(), setup.State == provider.SetupNeedsAuth) {
 	case "disabled":
 		return "disabled"
 	case "enabled":

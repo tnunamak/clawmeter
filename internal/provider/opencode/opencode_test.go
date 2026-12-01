@@ -32,6 +32,7 @@ func newTestProvider(t *testing.T, url string) *Provider {
 	}
 	p := New()
 	p.serviceFile = path
+	p.resetsFile = filepath.Join(t.TempDir(), "resets.json")
 	p.homeDir = func() (string, error) { return "/home/fake", nil }
 	return p
 }
@@ -123,6 +124,7 @@ func newKeyProvider(t *testing.T, key, usageURL string) *Provider {
 	p.serviceFile = filepath.Join(t.TempDir(), "nope", "service.json")
 	p.homeDir = func() (string, error) { return "/home/fake", nil }
 	p.apiKeyURL = usageURL
+	p.resetsFile = filepath.Join(t.TempDir(), "resets.json")
 	return p
 }
 
@@ -163,7 +165,7 @@ func TestFetchUsageSuccess(t *testing.T) {
 	if data.Provider != "opencode" || len(data.Windows) != 3 {
 		t.Fatalf("unexpected data: %+v", data)
 	}
-	// The monthly window has no published length, so it claims none.
+	// The monthly window's length is an assumed calendar month (see monthLength).
 	want := []struct {
 		name, display string
 		util          float64
@@ -172,11 +174,11 @@ func TestFetchUsageSuccess(t *testing.T) {
 	}{
 		{"5h", "5 hours", 42.5, 5 * time.Hour, 1800000000000},
 		{"7d", "7 days", 100, 168 * time.Hour, 1800100000000},
-		{"monthly", "1M", 100, 0, 1800200000000},
+		{"monthly", "1M", 100, monthLength(time.UnixMilli(1800200000000)), 1800200000000},
 	}
 	for i, w := range want {
 		g := data.Windows[i]
-		if g.Name != w.name || g.DisplayName != w.display || g.Utilization != w.util || g.Length != w.length || g.LengthUnknown != (w.length == 0) || !g.ResetsAt.Equal(time.UnixMilli(w.reset)) {
+		if g.Name != w.name || g.DisplayName != w.display || g.Utilization != w.util || g.Length != w.length || g.LengthUnknown || g.AssumedLength != (w.name == "monthly") || !g.ResetsAt.Equal(time.UnixMilli(w.reset)) {
 			t.Errorf("window %d = %+v, want %+v", i, g, w)
 		}
 	}
@@ -394,7 +396,7 @@ func TestAPIKeyRouteReadsTheSameWindows(t *testing.T) {
 		{"5h", 19, time.Date(2026, 11, 19, 15, 53, 47, 0, time.UTC), true},
 		// A rate-limited window reads as full, whatever its percent says.
 		{"7d", 100, time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC), true},
-		{"monthly", 41, time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC), false},
+		{"monthly", 41, time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC), true},
 	}
 	if len(data.Windows) != len(want) {
 		t.Fatalf("windows = %+v", data.Windows)
@@ -427,6 +429,7 @@ func TestAPIKeyRouteUsesOpenCodeUsageURL(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir()) // no service.json, so only the key route can answer
 	t.Setenv(apiKeyEnv, fakeKey)
 	p := New()
+	p.resetsFile = filepath.Join(t.TempDir(), "resets.json")
 	var sent *http.Request
 	p.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		sent = r
