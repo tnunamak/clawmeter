@@ -182,6 +182,24 @@ func TestReadAPICreditBenefitsNeedsAChatGPTLogin(t *testing.T) {
 	}
 }
 
+func TestReadAPICreditBenefitsAcceptsNumericMillisecondExpiry(t *testing.T) {
+	routes := map[string]string{
+		"/discovery": discoveryTwoOrgs,
+		"/accounts/acct-1" + apiCreditBenefitPath: strings.Replace(eligibleOffer, `"2026-12-10T08:00:00Z"`, `1796889600000`, 1),
+		"/organizations/org-personal":             `{"link":null,"can_link":true}`,
+		"/organizations/org-team":                 `{"link":null,"can_link":true}`,
+	}
+	benefitServer(t, routes)
+	got, err := codexLogin(t, chatGPTLogin).ReadAPICreditBenefits(context.Background())
+	if err != nil {
+		t.Fatalf("ReadAPICreditBenefits() error = %v", err)
+	}
+	want := time.UnixMilli(1796889600000).UTC()
+	if len(got) != 2 || !got[0].ExpiresAt.Equal(want) {
+		t.Fatalf("benefits = %+v; expiry = %v, want %v", got, got[0].ExpiresAt, want)
+	}
+}
+
 func TestUSDCentsRoundsHalfAwayFromZeroWithoutFloats(t *testing.T) {
 	for in, want := range map[string]int64{"0": 0, "200": 20000, "200.00": 20000, "0.004": 0, "0.005": 1, "123.455": 12346,
 		"99.999": 10000, "1000000000": 100000000000, "0000000000200.00": 20000} {
