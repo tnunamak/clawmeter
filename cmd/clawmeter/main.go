@@ -365,7 +365,7 @@ func trayCmd(args []string) int {
 
 func setupCmd(args []string) int {
 	fs := flag.NewFlagSet("setup", flag.ExitOnError)
-	allFlag := fs.Bool("all", false, "install supported local integrations")
+	allFlag := fs.Bool("all", false, "install the Claude statusline only; use --tmux and --browser-extension separately")
 	tmuxFlag := fs.Bool("tmux", false, "install tmux status-right integration")
 	claudeFlag := fs.Bool("claude-statusline", false, "install Claude Code statusline integration")
 	extensionFlag := fs.Bool("browser-extension", false, "install the browser extension that reads Claude resets and API credits")
@@ -400,6 +400,9 @@ func setupCmd(args []string) int {
 			printResult(setupBrowserExtension(*dryRun))
 		}
 		fmt.Println()
+		if *allFlag {
+			fmt.Println("--all selects the Claude statusline; for other integrations, run `clawmeter setup --tmux` or `clawmeter setup --browser-extension`.")
+		}
 		fmt.Println("Agent pull command: clawmeter status --agent")
 		fmt.Println("Run `clawmeter doctor` to verify provider auth and integrations.")
 		return exitCode
@@ -407,8 +410,8 @@ func setupCmd(args []string) int {
 
 	fmt.Println("Clawmeter setup")
 	fmt.Println()
-	fmt.Println("Install supported local integrations:")
-	fmt.Println("  clawmeter setup --all")
+	fmt.Println("Install the Claude statusline:")
+	fmt.Println("  clawmeter setup --all  (Claude statusline only)")
 	fmt.Println()
 	fmt.Println("Install individual or advanced integrations:")
 	fmt.Println("  clawmeter setup --claude-statusline")
