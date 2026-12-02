@@ -130,6 +130,18 @@ chmod 755 "$VM_BASE/clawmeter-test"
         self.assertIn("START_STATUS=1", result.stdout, result.stderr)
         self.assertFalse((self.root / "launched").exists())
 
+    def test_existing_vm_is_rejected_before_shared_artifacts_are_replaced(self):
+        result = self.run_shell("""
+vm_paths; mkdir -p "$VM_DIR"; touch "$VM_DIR/.lock"
+have() { return 0; }; vm_memory_preflight() { :; }; prepare_safe_vm_conf() { :; }
+copy_artifacts_to_vm_share() { touch "$root/copied"; }
+die() { echo "$*" >&2; exit 17; }
+start_quickemu_vm
+""")
+        self.assertEqual(result.returncode, 17, result.stderr)
+        self.assertIn("runtime state already exists", result.stderr)
+        self.assertFalse((self.root / "copied").exists())
+
     def test_successful_copy_replaces_a_stale_exe(self):
         result = self.run_shell("""
 vm_paths

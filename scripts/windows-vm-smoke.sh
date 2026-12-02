@@ -485,12 +485,12 @@ start_quickemu_vm() {
   admit_vm
   vm_memory_preflight || return 1
   prepare_safe_vm_conf || return 1
-  copy_artifacts_to_vm_share || { warn "could not copy artifacts to the VM share"; return 1; }
-  maybe_set_ignore_msrs
-
   # Never kill a pre-existing VM as a startup preflight.
   [[ ! -e "${VM_DIR}/.lock" && ! -e "${VM_DIR}/${VM_NAME}.pid" ]] ||
     die "VM runtime state already exists; inspect the disposable worker"
+
+  copy_artifacts_to_vm_share || { warn "could not copy artifacts to the VM share"; return 1; }
+  maybe_set_ignore_msrs
 
   local log_file="${OUT_DIR}/quickemu.log"
   log "Starting Quickemu VM: ${VM_CONF}"
