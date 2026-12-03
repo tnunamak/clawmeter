@@ -139,6 +139,11 @@ def guest_exec(socket_path: Path, args: list[str], timeout: int) -> int:
             exit_code = status.get("exitcode")
             if type(exit_code) is not int:
                 raise RuntimeError(f"guest process reported no numeric exit code; guest pid {pid}")
+            # Terminal decoding/printing shares the same total budget: a
+            # command that only finishes processing after the deadline must
+            # not return late success.
+            if time.monotonic() >= deadline:
+                raise TimeoutError(timed_out)
             return exit_code
         time_left = deadline - time.monotonic()
         if time_left <= 0:
