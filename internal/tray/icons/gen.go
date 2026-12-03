@@ -330,12 +330,14 @@ func drawMeterLabel(dst *image.RGBA, label string) {
 
 func normalizeMeterLabel(label string) string {
 	var b strings.Builder
+	accepted := 0
 	for _, r := range strings.ToUpper(strings.TrimSpace(label)) {
 		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
 			continue
 		}
 		b.WriteRune(r)
-		if b.Len() >= 2 {
+		accepted++
+		if accepted == 2 {
 			break
 		}
 	}

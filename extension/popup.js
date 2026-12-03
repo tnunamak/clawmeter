@@ -89,6 +89,12 @@ function untracked(accounts) {
     : [];
 }
 
+function claudeAccountWarning(error) {
+  if (error === "Claude reset data changed format") return "Claude changed its format. Update Clawmeter.";
+  if (error === "Claude request failed") return "Couldn't read. Refresh to try again.";
+  return "couldn't read";
+}
+
 function claude(status) {
   if (!status) return [paragraph("Not read yet.", "muted")];
   switch (status.state) {
@@ -96,7 +102,7 @@ function claude(status) {
       if (!status.accounts?.length) {
         return status.unchecked ? unchecked(status) : [paragraph("No Claude plan in this browser.", "muted")];
       }
-      return [...status.accounts.map(account => account.error ? row(account.name, "couldn't read", "warn") : account.delivery === "ignored"
+      return [...status.accounts.map(account => account.error ? row(account.name, claudeAccountWarning(account.error), "warn") : account.delivery === "ignored"
         ? row(account.name, "not in Clawmeter", "muted")
         : row(account.name, account.resets ? `${account.resets} reset${account.resets === 1 ? "" : "s"}` : "no resets")),
         ...unchecked(status), ...untracked(status.accounts)];
