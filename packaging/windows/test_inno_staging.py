@@ -58,15 +58,29 @@ class InnoTemplateTest(unittest.TestCase):
         return start.split('\n[', 1)[0].splitlines()
 
     def test_start_menu_shortcut_starts_the_installed_tray(self):
-        shortcut = next(line for line in self.section('Icons') if 'Parameters: "tray"' in line)
-        self.assertIn(r'Filename: "{app}\clawmeter.exe"', shortcut)
-        self.assertIn(r'IconFilename: "{app}\clawmeter.ico"', shortcut)
+        icons = [line.strip() for line in self.section('Icons') if line.strip() and not line.lstrip().startswith(';')]
+        self.assertEqual(icons, [
+            r'Name: "{group}\Clawmeter"; Filename: "{app}\clawmeter.exe"; Parameters: "tray"; IconFilename: "{app}\clawmeter.ico"',
+            r'Name: "{group}\Uninstall Clawmeter"; Filename: "{uninstallexe}"',
+        ])
 
     def test_postinstall_tray_launch_is_optional_and_skipped_in_silent_setup(self):
-        launch = next(line for line in self.section('Run') if 'Parameters: "tray"' in line)
-        flags = launch.split('Flags: ', 1)[1].split()
-        self.assertIn('postinstall', flags)
-        self.assertIn('skipifsilent', flags)
+        launches = [
+            line.strip() for line in self.section('Run')
+            if not line.lstrip().startswith(';') and any(
+                marker in line.lower() for marker in ('tray', 'postinstall', 'launch clawmeter')
+            )
+        ]
+        self.assertEqual(len(launches), 1)
+        fields = [field.strip() for field in launches[0].split(';')]
+        self.assertEqual(fields[:3], [
+            r'Filename: "{app}\clawmeter.exe"',
+            'Parameters: "tray"',
+            'Description: "Launch Clawmeter"',
+        ])
+        self.assertEqual(len(fields), 4)
+        self.assertTrue(fields[3].startswith('Flags: '))
+        self.assertCountEqual(fields[3].removeprefix('Flags: ').split(), ['nowait', 'postinstall', 'skipifsilent'])
 
 
 class InnoArtifactContractTest(unittest.TestCase):

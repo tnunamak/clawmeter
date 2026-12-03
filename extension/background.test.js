@@ -660,7 +660,9 @@ test("the icon greys while Clawmeter is down and badges only refusals that persi
   assert.deepEqual(JSON.parse(JSON.stringify(context.signal({ delivery: [] }, { off: true }))),
     { off: true, problem: "The Clawmeter app isn't running" });
   status.delivery = ["ignored"];
-  assert.deepEqual(JSON.parse(JSON.stringify(context.signal(status, { refusals: 3, refused: "failed" }))), quiet);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.signal(status, { off: "unreachable", refusals: 3, refused: "failed" }))), quiet);
+  assert.equal(status.off, "");
+  assert.equal(status.refused, undefined);
   assert.equal(status.refusals, 0);
 });
 
@@ -926,5 +928,6 @@ test("a successful local delivery clears both a prior outage and a refusal strea
   const result = JSON.parse(JSON.stringify(context.signal(status, previous)));
   assert.deepEqual(result, { off: false, problem: "" });
   assert.equal(status.off, "");
+  assert.equal(status.refused, undefined);
   assert.equal(status.refusals, 0);
 });
