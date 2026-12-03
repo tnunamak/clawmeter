@@ -292,4 +292,29 @@ function net { $global:LASTEXITCODE = 5 }
             reply = agent.qga_call(Path('unused'), {'execute': 'guest-exec-status', 'arguments': {'pid': 42}}, timeout=1)
         self.assertEqual(reply['return']['exitcode'], 0)
 
+    def test_terminal_output_decoding_crossing_deadline_does_not_return_late_success(self):
+        from io import StringIO
+        for crossed, want in ((True, None), (False, 0)):
+            with self.subTest(crossed=crossed):
+                now = 0.0
+                replies = [{'return': {'pid': 42}},
+                           {'return': {'exited': True, 'exitcode': 0, 'out-data': 'b3V0Cg==', 'err-data': 'ZXJy'}}]
+                decode = agent.base64.b64decode
+                def decode_crossing(value, validate=False):
+                    nonlocal now
+                    now = 1.01 if crossed else 0.5
+                    return decode(value, validate=validate)
+                with patch.object(agent, 'qga_call', side_effect=replies), \
+                        patch.object(agent.time, 'monotonic', lambda: now), \
+                        patch.object(agent.base64, 'b64decode', decode_crossing), \
+                        patch.object(agent.sys, 'stdout', new_callable=StringIO) as stdout, \
+                        patch.object(agent.sys, 'stderr', new_callable=StringIO) as stderr:
+                    if crossed:
+                        with self.assertRaisesRegex(TimeoutError, 'guest command timed out after 1s; guest pid 42'):
+                            agent.guest_exec(Path('unused'), ['fixture.exe'], 1)
+                    else:
+                        self.assertEqual(agent.guest_exec(Path('unused'), ['fixture.exe'], 1), want)
+                self.assertEqual(stdout.getvalue(), 'out\n')
+                self.assertEqual(stderr.getvalue(), 'err\n')
+
 if __name__ == '__main__': unittest.main()
