@@ -340,8 +340,19 @@ cleanup_run() {
   exit "$status"
 }
 
+require_no_vm_runtime_marker() {
+  local marker
+  for marker in "${VM_DIR}/.lock" "${VM_DIR}/${VM_NAME}.pid"; do
+    if [[ -e "$marker" || -L "$marker" ]]; then
+      die "VM runtime state already exists: $marker; inspect the disposable worker"
+    fi
+  done
+}
+
 prepare_safe_vm_conf() {
   vm_paths
+  # Check the original VM identity before creating the temporary config.
+  require_no_vm_runtime_marker
   local source_conf="$VM_CONF"
   local safe_conf="${VM_BASE}/${VM_NAME}-clawmeter-smoke.conf"
 
@@ -485,12 +496,10 @@ start_quickemu_vm() {
   admit_vm
   vm_memory_preflight || return 1
   prepare_safe_vm_conf || return 1
+  # Recheck under the temporary name before replacing shared artifacts.
+  require_no_vm_runtime_marker
   copy_artifacts_to_vm_share || { warn "could not copy artifacts to the VM share"; return 1; }
   maybe_set_ignore_msrs
-
-  # Never kill a pre-existing VM as a startup preflight.
-  [[ ! -e "${VM_DIR}/.lock" && ! -e "${VM_DIR}/${VM_NAME}.pid" ]] ||
-    die "VM runtime state already exists; inspect the disposable worker"
 
   local log_file="${OUT_DIR}/quickemu.log"
   log "Starting Quickemu VM: ${VM_CONF}"
