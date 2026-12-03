@@ -54,7 +54,7 @@ open_package_prs() {
     -f state=open \
     -f per_page=100 \
     --paginate \
-    --jq '.[] | select(.head.repo.full_name == "'"${fork_repo}"'") | select((.title | startswith("New package: '"${package_id}"' version ")) or (.title | startswith("New version: '"${package_id}"' version "))) | [.number, .title, .html_url, .head.ref, .head.sha] | @tsv'
+    --jq '.[] | select(.head.repo.full_name == "'"${fork_repo}"'") | select((.title | startswith("New package: '"${package_id}"' version ")) or (.title | startswith("New version: '"${package_id}"' version ")) or (((.body // "") | split("\n") | index("'"${ownership_marker}"'")) != null)) | [.number, .title, .html_url, .head.ref, .head.sha] | @tsv'
 }
 
 pending_package_version() {
@@ -287,7 +287,7 @@ if [[ -n "${existing_number:-}" && "$existing_pr" != "$existing_number" ]]; then
   exit 1
 fi
 if [[ -n "$existing_pr" && -z "${existing_number:-}" ]]; then
-  # A script-owned PR whose title was edited is not in the title listing. It gets the same version check and head lease.
+  # The listing now includes marked PRs even after title edits; retain the selected-head fallback for races.
   require_owned_pr "$existing_pr"
   if ! existing_head="$(gh api "repos/${upstream_repo}/pulls/${existing_pr}" --jq '.head.sha')" ||
       [[ ! "$existing_head" =~ ^[a-f0-9]{40}$ ]]; then
