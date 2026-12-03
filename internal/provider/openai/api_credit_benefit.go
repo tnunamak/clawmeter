@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -171,11 +173,11 @@ func getProductLinks(ctx context.Context, token, accountID, path string, query u
 type benefitOffer struct {
 	Eligible *bool `json:"eligible"`
 	Offer    *struct {
-		Currency  string `json:"currency"`
-		Cadence   string `json:"cadence"`
-		Period    string `json:"period_credit_amount_usd"`
-		Claimable string `json:"claimable_credit_amount_usd"`
-		ExpiresAt string `json:"expires_at"`
+		Currency  string          `json:"currency"`
+		Cadence   string          `json:"cadence"`
+		Period    string          `json:"period_credit_amount_usd"`
+		Claimable string          `json:"claimable_credit_amount_usd"`
+		ExpiresAt json.RawMessage `json:"expires_at"`
 	} `json:"offer"`
 }
 
@@ -195,13 +197,30 @@ func (o benefitOffer) benefit(observed time.Time) (provider.UsageCreditBenefit, 
 	}
 	period, okPeriod := usdCents(offer.Period)
 	claimable, okClaimable := usdCents(offer.Claimable)
-	expires, err := time.Parse(time.RFC3339Nano, offer.ExpiresAt)
+	expires, err := benefitExpiry(offer.ExpiresAt)
 	if !okPeriod || !okClaimable || err != nil || period <= 0 || claimable > period {
 		return b, errMalformedAPIBenefit
 	}
 	b.Eligibility, b.Currency, b.Cadence = "eligible", "USD", offer.Cadence
 	b.PeriodCredit, b.Claimable, b.ExpiresAt = &period, &claimable, expires.UTC()
 	return b, nil
+}
+
+func benefitExpiry(raw json.RawMessage) (time.Time, error) {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return time.Parse(time.RFC3339Nano, text)
+	}
+	var number json.Number
+	if json.Unmarshal(raw, &number) != nil {
+		return time.Time{}, errMalformedAPIBenefit
+	}
+	millis, err := strconv.ParseFloat(number.String(), 64)
+	if err != nil || math.IsNaN(millis) || math.IsInf(millis, 0) || math.Abs(millis) > 8.64e15 {
+		return time.Time{}, errMalformedAPIBenefit
+	}
+	seconds, fraction := math.Modf(millis / 1000)
+	return time.Unix(int64(seconds), int64(fraction*1e9)).UTC(), nil
 }
 
 // usdCents converts a non-negative decimal dollar string to cents, rounding
