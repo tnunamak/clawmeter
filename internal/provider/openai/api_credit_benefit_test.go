@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -197,6 +198,29 @@ func TestReadAPICreditBenefitsAcceptsNumericMillisecondExpiry(t *testing.T) {
 	want := time.UnixMilli(1796889600000).UTC()
 	if len(got) != 2 || !got[0].ExpiresAt.Equal(want) {
 		t.Fatalf("benefits = %+v; expiry = %v, want %v", got, got[0].ExpiresAt, want)
+	}
+}
+
+func TestBenefitExpiryRejectsYearsStatusJSONCannotRepresent(t *testing.T) {
+	for _, raw := range []string{
+		`253402300800000`,                    // numeric milliseconds in year 10000 UTC
+		`"9999-12-31T23:30:00-01:00"`,        // year 10000 after UTC normalization
+		`-62167219200001`,                    // before year 0000 UTC
+	} {
+		if _, err := benefitExpiry(json.RawMessage(raw)); err == nil {
+			t.Errorf("benefitExpiry(%s) accepted an unrepresentable year", raw)
+		}
+	}
+	for raw, want := range map[string]time.Time{
+		`1796889600000`:                 time.UnixMilli(1796889600000).UTC(),
+		`"2026-12-10T08:00:00Z"`:       time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC),
+		`"9999-12-31T23:59:59Z"`:       time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC),
+		`"0000-01-01T00:00:00Z"`:       time.Date(0, 1, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		got, err := benefitExpiry(json.RawMessage(raw))
+		if err != nil || !got.Equal(want) {
+			t.Errorf("benefitExpiry(%s) = %v, %v; want %v", raw, got, err, want)
+		}
 	}
 }
 
