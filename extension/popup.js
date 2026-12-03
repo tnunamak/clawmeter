@@ -135,9 +135,12 @@ function render(status) {
     : "";
 }
 
+let statusGeneration = 0;
+
 async function load() {
+  const generation = ++statusGeneration;
   const { status } = await chrome.storage.session.get("status");
-  render(status);
+  if (generation === statusGeneration) render(status);
 }
 
 const refreshButton = element("refresh");
@@ -162,7 +165,9 @@ refreshButton.addEventListener("click", async () => {
 
 // A check that was already running when the popup opened lands here.
 chrome.storage.session.onChanged.addListener(changes => {
-  if (changes.status) render(changes.status.newValue);
+  if (!changes.status) return;
+  ++statusGeneration;
+  render(changes.status.newValue);
 });
 
 void load();
