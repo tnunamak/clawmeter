@@ -1,3 +1,4 @@
+from collections import Counter
 from pathlib import Path
 import os
 import subprocess
@@ -61,6 +62,21 @@ class InnoTemplateTest(unittest.TestCase):
         shortcut = next(line for line in self.section('Icons') if 'Parameters: "tray"' in line)
         self.assertIn(r'Filename: "{app}\clawmeter.exe"', shortcut)
         self.assertIn(r'IconFilename: "{app}\clawmeter.ico"', shortcut)
+
+    def test_every_tray_launch_line_is_exactly_the_intended_three(self):
+        # Whole file, exact multiset: a duplicate [Icons]/[Run] section, an
+        # extra Registry startup entry, or a changed target/flags/Tasks on
+        # any tray launch changes this counter and fails.
+        template = SCRIPT.with_name('clawmeter.iss').read_text(encoding='utf-8')
+        launches = Counter(
+            line for line in template.splitlines()
+            if 'tray' in line
+        )
+        self.assertEqual(launches, Counter([
+            r'Name: "{group}\Clawmeter"; Filename: "{app}\clawmeter.exe"; Parameters: "tray"; IconFilename: "{app}\clawmeter.ico"',
+            r'Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Clawmeter"; ValueData: """{app}\clawmeter.exe"" tray"; Flags: uninsdeletevalue; Tasks: startup',
+            r'Filename: "{app}\clawmeter.exe"; Parameters: "tray"; Description: "Launch Clawmeter"; Flags: nowait postinstall skipifsilent',
+        ]))
 
     def test_postinstall_tray_launch_is_optional_and_skipped_in_silent_setup(self):
         launch = next(line for line in self.section('Run') if 'Parameters: "tray"' in line)
