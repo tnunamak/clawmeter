@@ -2692,7 +2692,7 @@ const extensionMenuTitle = "Connect your browser for Claude resets and API credi
 // setup, which writes the folder. Someone who chose not to install it is not
 // asked again; Settings keeps the way back.
 func offerExtension(folderExists bool, lastContact, now time.Time) bool {
-	return !folderExists && (lastContact.IsZero() || now.Sub(lastContact) > 7*24*time.Hour)
+	return !folderExists && (lastContact.IsZero() || lastContact.After(now) || now.Sub(lastContact) > 7*24*time.Hour)
 }
 
 func extensionFolderExists() bool {
