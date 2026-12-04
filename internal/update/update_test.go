@@ -531,3 +531,52 @@ func TestHomebrewStandaloneUpdateStillReachesDownload(t *testing.T) {
 		t.Fatalf("standalone download requests = %d, want 2", requests)
 	}
 }
+
+// TestUpdateSemVerPrecedence exercises release tags without a release host.
+func TestUpdateSemVerPrecedence(t *testing.T) {
+	t.Run("parse", func(t *testing.T) {
+		for _, tc := range []struct {
+			tag   string
+			valid bool
+		}{
+			{"v1.2.3", true},
+			{"1.2.3-01a.alpha-1+build.001", true},
+			{"01.2.3", false},
+			{"1.2.3-alpha.01", false},
+			{"1.2.3-alpha..1", false},
+			{"1.2.3+build.", false},
+			{"1.2.3-", false},
+		} {
+			t.Run(tc.tag, func(t *testing.T) {
+				_, err := parseVersion(tc.tag)
+				if (err == nil) != tc.valid {
+					t.Fatalf("parseVersion(%q) error = %v, want valid %t", tc.tag, err, tc.valid)
+				}
+			})
+		}
+	})
+	for _, tc := range []struct {
+		name, current, next string
+		want, invalid       bool
+	}{
+		{"optional-v", "v1.2.3", "1.2.3", false, false},
+		{"release-wins", "1.2.3-rc.1", "1.2.3", true, false},
+		{"release-wins-reversed", "1.2.3", "1.2.3-rc.1", false, false},
+		{"numbers-compare-numerically", "1.2.3-beta.2", "1.2.3-beta.10", true, false},
+		{"nonnumeric-outranks-numeric", "1.2.3-999", "1.2.3-alpha", true, false},
+		{"nonnumeric-outranks-numeric-reversed", "1.2.3-alpha", "1.2.3-999", false, false},
+		{"letters-compare-lexically", "1.2.3-alpha", "1.2.3-beta", true, false},
+		{"longer-prefix-wins", "1.2.3-alpha", "1.2.3-alpha.1", true, false},
+		{"builds-do-not-rank", "1.2.3+a", "1.2.3+z", false, false},
+		{"huge-core", "18446744073709551615.2.3", "18446744073709551616.2.3", true, false},
+		{"invalid-current", "1.02.3", "1.2.3", false, true},
+		{"invalid-next", "1.2.3", "1.2.3-alpha.01", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := newerVersion(tc.current, tc.next)
+			if got != tc.want || (err != nil) != tc.invalid {
+				t.Fatalf("newerVersion(%q, %q) = (%t, %v), want (%t, invalid=%t)", tc.current, tc.next, got, err, tc.want, tc.invalid)
+			}
+		})
+	}
+}
