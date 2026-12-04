@@ -38,6 +38,11 @@ func PollInterval(seconds int) time.Duration {
 	if seconds < MinimumPollIntervalSeconds {
 		seconds = MinimumPollIntervalSeconds
 	}
+	// Leave room for two intervals and the slack in ReadingMaxAge.
+	const maxSeconds = (((1 << 63) - 1) - int64(ReadingSlack)) / 2 / int64(time.Second)
+	if int64(seconds) > maxSeconds {
+		return time.Duration(maxSeconds) * time.Second
+	}
 	return time.Duration(seconds) * time.Second
 }
 
