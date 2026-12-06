@@ -50,7 +50,8 @@ function oaDate(v, seconds = false) {
   } else oaFail();
   if (!Number.isFinite(ms) || Math.abs(ms) > 8640000000000000) oaFail();
   const date = new Date(ms);
-  if (!Number.isFinite(date.getTime())) oaFail();
+  const year = date.getUTCFullYear();
+  if (!Number.isFinite(date.getTime()) || year < 1 || year > 9999) oaFail();
   return date.toISOString();
 }
 function normalizeOpenAICredits(body, observedAt) {

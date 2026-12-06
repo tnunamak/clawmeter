@@ -197,8 +197,13 @@ func claudeSettingsPath() (string, error) {
 func mergeClaudeStatusLine(data []byte, force bool) ([]byte, bool, error) {
 	settings := map[string]any{}
 	if len(bytes.TrimSpace(data)) > 0 {
-		if err := json.Unmarshal(data, &settings); err != nil {
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.UseNumber()
+		if err := decoder.Decode(&settings); err != nil {
 			return nil, false, fmt.Errorf("parse Claude settings: %w", err)
+		}
+		if err := decoder.Decode(new(any)); err != io.EOF {
+			return nil, false, fmt.Errorf("parse Claude settings: trailing data")
 		}
 	}
 
