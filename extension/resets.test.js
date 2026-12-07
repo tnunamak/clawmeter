@@ -103,8 +103,8 @@ test("names each organization and what Clawmeter did with its reading", async ()
   });
   const result = await readResets(getJSON, now, async payload => payload.organization === "org-max" ? "saved" : "ignored");
   assert.deepEqual(result.accounts, [
-    { name: "Tim's Max", resets: 2, delivery: "saved" },
-    { name: "Other", resets: 0, delivery: "ignored" },
+    { name: "Tim's Max", resets: 2, fableResets: 0, delivery: "saved" },
+    { name: "Other", resets: 0, fableResets: 0, delivery: "ignored" },
   ]);
 });
 
@@ -122,8 +122,31 @@ test("the popup count holds only resets usable now, and one failing organization
   assert.deepEqual(posts.map(payload => payload.grants.length), [4]);
   assert.deepEqual(result.accounts, [
     { name: "Bad", error: "Claude request failed" },
-    { name: "Max", resets: 2, delivery: "saved" },
+    { name: "Max", resets: 2, fableResets: 0, delivery: "saved" },
   ]);
+});
+
+// The Usage page lists weekly and Fable resets together; a Fable reset
+// refills only the Fable allowance, so the two are counted apart.
+test("weekly and Fable resets are forwarded with their kind and counted apart", async () => {
+  const weekly = { ...grant, type: "weekly", label: "Weekly reset" };
+  const fable = { ...grant, resets_left: 3, type: "full", gives_back_weekly: true, clears: ["seven_day_overage_included"] };
+  const { getJSON } = fixture({
+    "/api/organizations": [{ uuid: "org-max", name: "Max" }],
+    "/api/organizations/org-max/usage?at_wall=1&skip_spend=1": { cedar_ember: { eligible: true, grants: [weekly, fable] } },
+  });
+  const posts = [];
+  const result = await readResets(getJSON, now, async payload => { posts.push(payload); return "saved"; });
+  assert.deepEqual(posts[0].grants.map(g => [g.type, g.resets_left, Object.keys(g).length]), [["weekly", 2, 5], ["full", 3, 5]]);
+  assert.deepEqual(result.accounts, [{ name: "Max", resets: 2, fableResets: 3, delivery: "saved" }]);
+});
+
+test("a grant kind that is not text is a format change", async () => {
+  const { getJSON } = fixture({
+    "/api/organizations": [{ uuid: "org-max" }],
+    "/api/organizations/org-max/usage?at_wall=1&skip_spend=1": { cedar_ember: { grants: [{ ...grant, type: 7 }] } },
+  });
+  await assert.rejects(readResets(getJSON, now), /changed format/);
 });
 
 test("an organization one session cannot read is read by the next", async () => {

@@ -948,6 +948,7 @@ func TestResetCreditsSummaryStrings(t *testing.T) {
 		return credits
 	}
 	oct22 := time.Date(2026, time.October, 22, 9, 0, 0, 0, time.Local)
+	mar9 := time.Date(2027, time.March, 9, 1, 59, 0, 0, time.Local)
 	checkedToday := time.Date(2026, time.October, 7, 11, 30, 0, 0, time.Local)
 	for _, tc := range []struct {
 		name    string
@@ -965,6 +966,14 @@ func TestResetCreditsSummaryStrings(t *testing.T) {
 		{"expires today", &UsageResetCredits{Snapshot: true, Credits: available(time.Date(2026, time.October, 7, 18, 45, 0, 0, time.Local)), FetchedAt: checkedToday}, "Resets: 1 · expires 18:45 · not updated since 11:30 · open claude.ai signed in to this account"},
 		{"expires next year", &UsageResetCredits{AvailableCount: 1, Credits: available(time.Date(2027, time.January, 3, 9, 0, 0, 0, time.Local))}, "Resets: 1 · expires Jan 3, 2027"},
 		{"all expired", &UsageResetCredits{Snapshot: true, Credits: available(now.Add(-time.Minute)), FetchedAt: checkedToday}, ""},
+		// A Fable reset refills only the Fable allowance, so it is never
+		// counted with the weekly resets.
+		{"weekly and Fable", &UsageResetCredits{Snapshot: true, Credits: available(oct22, oct22.Add(48*time.Hour)), FetchedAt: now.Add(-time.Minute),
+			FableResets: []time.Time{mar9, mar9, mar9}}, "Resets: 2 · expire Oct 22, Oct 24 · Fable resets: 3 · expire Mar 9, 2027 ×3"},
+		{"Fable only", &UsageResetCredits{Snapshot: true, FetchedAt: now.Add(-time.Minute), FableResets: []time.Time{mar9}}, "Fable resets: 1 · expires Mar 9, 2027"},
+		{"Fable expired", &UsageResetCredits{Snapshot: true, FetchedAt: now.Add(-time.Minute), FableResets: []time.Time{now.Add(-time.Minute)}}, ""},
+		{"Fable stale", &UsageResetCredits{Snapshot: true, FetchedAt: checkedToday, FableResets: []time.Time{mar9}},
+			"Fable resets: 1 · expires Mar 9, 2027 · not updated since 11:30 · open claude.ai signed in to this account"},
 	} {
 		if got := tc.credits.Summary(now); got != tc.want {
 			t.Errorf("%s: Summary() = %q, want %q", tc.name, got, tc.want)

@@ -867,7 +867,7 @@ test("explicitly ineligible reset offers publish a known zero", async () => {
   const result = await readResets(get, Date.parse("2026-11-01T12:00:00Z"),
     async reading => { posted.push(reading); return "saved"; });
   assert.deepEqual(posted.map(reading => reading.grants), [[]]);
-  assert.deepEqual(result.accounts, [{ name: "Fixture team", resets: 0, delivery: "saved" }]);
+  assert.deepEqual(result.accounts, [{ name: "Fixture team", resets: 0, fableResets: 0, delivery: "saved" }]);
 });
 
 test("a restarted worker keeps the hourly renewal lookup", async () => {

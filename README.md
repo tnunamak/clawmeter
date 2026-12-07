@@ -83,7 +83,7 @@ refuses requests that do not come from its own pages, so keep a claude.ai tab
 open; the extension also tries without one, but claude.ai usually refuses that.
 
 The extension sends each organization's ID and grants (remaining count, start,
-expiry, and paused state) to Clawmeter on this computer. Clawmeter keeps only
+expiry, paused state, and kind) to Clawmeter on this computer. Clawmeter keeps only
 the organization a Claude source is signed in to, files the grants under that
 source, and stores a salted hash of the organization ID, never the ID itself.
 Only grants usable now count. Clawmeter stores no cookies or raw responses. If
@@ -93,6 +93,14 @@ dropped.
 The result shows under its Claude source as `Resets: 1 · expires Oct 22`. A
 reading more than five minutes old adds when it was read and
 `open claude.ai signed in to this account`.
+
+Claude's Usage page lists weekly resets and Fable resets together, but they do
+different things. A weekly reset clears the whole week. A Fable reset refills
+the Fable allowance and gives back what Fable used of the week, but does not
+reset the week. Clawmeter counts them apart:
+`Resets: 2 · expire Dec 10, Dec 15 · Fable resets: 3 · expire Mar 9, 2027 ×3`.
+JSON lists Fable resets in `reset_credits.fable_resets`, never in
+`available_count`.
 
 Multiple banked resets show their expiry dates together, for example
 `Resets: 3 · expire Nov 6 ×2, Nov 7`. Different times on the same day stay

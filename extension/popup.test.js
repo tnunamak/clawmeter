@@ -113,6 +113,14 @@ test("an account Clawmeter does not track says how to add it", () => {
   assert.doesNotMatch(rendered({ name: "Max", resets: 1, delivery: "saved" }), /providers source/);
 });
 
+test("Fable resets are shown apart from weekly resets", () => {
+  const { context, text } = popup();
+  const rendered = account => context.claude({ state: "ok", accounts: [account] }).map(text).join("\n");
+  assert.match(rendered({ name: "Max", resets: 2, fableResets: 3, delivery: "saved" }), /2 resets, 3 Fable resets/);
+  assert.match(rendered({ name: "Max", resets: 0, fableResets: 1, delivery: "saved" }), /1 Fable reset/);
+  assert.match(rendered({ name: "Max", resets: 0, fableResets: 0, delivery: "saved" }), /no resets/);
+});
+
 test("the connection line names each way a reading can fail", () => {
   const { context } = popup();
   assert.match(context.connection(undefined).text, /Waiting for the first reading/);

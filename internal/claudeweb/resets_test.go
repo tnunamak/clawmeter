@@ -24,7 +24,7 @@ var testAccounts = []Account{
 func TestGrantInventoryCountsOnlyStartedUnpausedUnexpiredCredits(t *testing.T) {
 	now := time.Now().UTC()
 	paused, active := true, false
-	credits, err := activeGrantExpiries([]grantPayload{
+	credits, _, err := activeGrantExpiries([]grantPayload{
 		{ResetsLeft: new(2), StartsAt: now.Add(-time.Hour).Format(time.RFC3339Nano), EndsAt: now.Add(24 * time.Hour).Format(time.RFC3339Nano), Paused: &active},
 		{ResetsLeft: new(1), StartsAt: now.Add(time.Hour).Format(time.RFC3339Nano), EndsAt: now.Add(48 * time.Hour).Format(time.RFC3339Nano), Paused: &active},
 		{ResetsLeft: new(3), StartsAt: now.Add(-time.Hour).Format(time.RFC3339Nano), EndsAt: now.Add(48 * time.Hour).Format(time.RFC3339Nano), Paused: &paused},
@@ -35,13 +35,41 @@ func TestGrantInventoryCountsOnlyStartedUnpausedUnexpiredCredits(t *testing.T) {
 	}
 }
 
+// claude.ai's Usage page lists weekly resets and Fable resets together, but
+// a Fable reset refills only the Fable allowance. Grants as read on
+// 2026-12-07: two weekly, three Fable.
+func TestGrantInventorySeparatesWeeklyAndFableResets(t *testing.T) {
+	now := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
+	active := false
+	grant := func(kind *string, left int, ends string) grantPayload {
+		return grantPayload{ResetsLeft: new(left), StartsAt: "2026-11-20T00:00:00Z", EndsAt: ends, Paused: &active, Type: kind}
+	}
+	weekly, full, other := "weekly", "full", "monthly"
+	got, fable, err := activeGrantExpiries([]grantPayload{
+		grant(&weekly, 1, "2026-12-10T22:00:00Z"),
+		grant(&weekly, 1, "2026-12-16T04:59:00Z"),
+		grant(&full, 3, "2027-03-09T07:59:00Z"),
+		grant(&other, 4, "2027-03-09T07:59:00Z"),
+		grant(nil, 1, "2026-12-20T00:00:00Z"),
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Errorf("weekly = %v; want the 2 weekly grants and the untyped one", got)
+	}
+	if len(fable) != 3 || !fable[0].Equal(time.Date(2027, 3, 9, 7, 59, 0, 0, time.UTC)) {
+		t.Errorf("fable = %v; want 3 expiring Mar 9", fable)
+	}
+}
+
 func TestGrantInventoryRejectsUnknownPauseOrSchedule(t *testing.T) {
 	now := time.Now().UTC()
-	if _, err := activeGrantExpiries([]grantPayload{{ResetsLeft: new(1), StartsAt: now.Format(time.RFC3339Nano), EndsAt: now.Add(time.Hour).Format(time.RFC3339Nano)}}, now); err == nil {
+	if _, _, err := activeGrantExpiries([]grantPayload{{ResetsLeft: new(1), StartsAt: now.Format(time.RFC3339Nano), EndsAt: now.Add(time.Hour).Format(time.RFC3339Nano)}}, now); err == nil {
 		t.Fatal("missing paused state accepted")
 	}
 	paused := false
-	if _, err := activeGrantExpiries([]grantPayload{{ResetsLeft: new(1), EndsAt: now.Add(time.Hour).Format(time.RFC3339Nano), Paused: &paused}}, now); err == nil {
+	if _, _, err := activeGrantExpiries([]grantPayload{{ResetsLeft: new(1), EndsAt: now.Add(time.Hour).Format(time.RFC3339Nano), Paused: &paused}}, now); err == nil {
 		t.Fatal("missing start time accepted")
 	}
 }

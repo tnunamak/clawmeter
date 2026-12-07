@@ -95,6 +95,17 @@ function claudeAccountWarning(error) {
   return "couldn't read";
 }
 
+// resetText says how many weekly and Fable resets an account has. A Fable
+// reset refills only the Fable allowance, so it is never counted as a reset
+// of the week.
+function resetText(account) {
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const parts = [];
+  if (account.resets) parts.push(plural(account.resets, "reset"));
+  if (account.fableResets) parts.push(plural(account.fableResets, "Fable reset"));
+  return parts.length ? parts.join(", ") : "no resets";
+}
+
 function claude(status) {
   if (!status) return [paragraph("Not read yet.", "muted")];
   switch (status.state) {
@@ -104,7 +115,7 @@ function claude(status) {
       }
       return [...status.accounts.map(account => account.error ? row(account.name, claudeAccountWarning(account.error), "warn") : account.delivery === "ignored"
         ? row(account.name, "not in Clawmeter", "muted")
-        : row(account.name, account.resets ? `${account.resets} reset${account.resets === 1 ? "" : "s"}` : "no resets")),
+        : row(account.name, resetText(account))),
         ...unchecked(status), ...untracked(status.accounts)];
     case "no_tab":
       return [fix("Resets are read while a claude.ai tab is open.", openClaude(), "muted")];

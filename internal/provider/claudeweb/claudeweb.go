@@ -53,7 +53,7 @@ func (p *Provider) SourceRevision() string {
 
 func (p *Provider) IsConfigured() bool {
 	summary, ok := p.snapshot()
-	return ok && availableCount(summary, time.Now()) > 0
+	return ok && (availableCount(summary.Credits, time.Now()) > 0 || availableCount(summary.FableCredits, time.Now()) > 0)
 }
 
 func (p *Provider) SetupStatus() provider.SetupStatus {
@@ -87,11 +87,12 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 		ResetCreditsTarget: p.targetKey,
 		FetchedAt:          summary.ObservedAt,
 		ResetCredits: &provider.UsageResetCredits{
-			AvailableCount:    availableCount(summary, now),
+			AvailableCount:    availableCount(summary.Credits, now),
 			EarliestExpiresAt: earliest,
 			Credits:           credits,
 			FetchedAt:         summary.ObservedAt,
 			Snapshot:          true,
+			FableResets:       append([]time.Time(nil), summary.FableCredits...),
 		},
 	}, nil
 }
@@ -134,9 +135,9 @@ func Accounts(sources []provider.Provider) []claudeweb.Account {
 	return accounts
 }
 
-func availableCount(summary claudeweb.GrantSummary, now time.Time) int {
+func availableCount(expiries []time.Time, now time.Time) int {
 	count := 0
-	for _, expiresAt := range summary.Credits {
+	for _, expiresAt := range expiries {
 		if expiresAt.After(now) {
 			count++
 		}

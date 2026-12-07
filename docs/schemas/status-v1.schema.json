@@ -152,7 +152,12 @@
             "warning": { "type": "string" },
             "snapshot": { "type": "boolean" },
             "earliest_expires_at": { "type": "string", "format": "date-time" },
-            "credits": { "type": "array", "items": { "$ref": "#/$defs/reset_credit" } }
+            "credits": { "type": "array", "items": { "$ref": "#/$defs/reset_credit" } },
+            "fable_resets": {
+              "description": "Added in v1 as an optional field. One expiry per Claude Fable reset. A Fable reset refills the Fable allowance and gives back what Fable used of the week; it does not reset the week, so it is not in available_count or credits.",
+              "type": "array",
+              "items": { "type": "string", "format": "date-time" }
+            }
           },
           "additionalProperties": true
         }
