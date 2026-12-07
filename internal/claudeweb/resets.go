@@ -123,32 +123,39 @@ func admit(w http.ResponseWriter, r *http.Request, method string, origins ...str
 	return true
 }
 
-// activeGrantExpiries returns one expiry per usable reset: weekly resets,
-// then Fable resets.
-func activeGrantExpiries(grants []grantPayload, now time.Time) (weekly, fable []time.Time, err error) {
+// grantInventory holds one expiry per usable reset.
+type grantInventory struct {
+	Weekly, Fable []time.Time
+	// Untyped is true when a usable grant came without its kind, so Weekly
+	// may hold Fable resets.
+	Untyped bool
+}
+
+// activeGrantExpiries returns the usable resets among grants.
+func activeGrantExpiries(grants []grantPayload, now time.Time) (grantInventory, error) {
 	if len(grants) > 100 {
-		return nil, nil, fmt.Errorf("too many grants")
+		return grantInventory{}, fmt.Errorf("too many grants")
 	}
-	weekly, fable = make([]time.Time, 0), make([]time.Time, 0)
+	weekly, fable, untyped := make([]time.Time, 0), make([]time.Time, 0), false
 	for _, grant := range grants {
 		// A missing count must not read as zero and erase saved resets.
 		if grant.ResetsLeft == nil || *grant.ResetsLeft < 0 || *grant.ResetsLeft > 100 {
-			return nil, nil, fmt.Errorf("invalid remaining reset count")
+			return grantInventory{}, fmt.Errorf("invalid remaining reset count")
 		}
 		left := *grant.ResetsLeft
 		if left == 0 || (grant.Paused != nil && *grant.Paused) {
 			continue
 		}
 		if grant.Paused == nil {
-			return nil, nil, fmt.Errorf("missing grant pause status")
+			return grantInventory{}, fmt.Errorf("missing grant pause status")
 		}
 		startsAt, err := time.Parse(time.RFC3339Nano, grant.StartsAt)
 		if err != nil {
-			return nil, nil, fmt.Errorf("invalid grant start")
+			return grantInventory{}, fmt.Errorf("invalid grant start")
 		}
 		expiresAt, err := time.Parse(time.RFC3339Nano, grant.EndsAt)
 		if err != nil {
-			return nil, nil, fmt.Errorf("invalid grant expiry")
+			return grantInventory{}, fmt.Errorf("invalid grant expiry")
 		}
 		if !expiresAt.After(now) || startsAt.After(now) {
 			continue
@@ -156,6 +163,8 @@ func activeGrantExpiries(grants []grantPayload, now time.Time) (weekly, fable []
 		kind := grantWeekly
 		if grant.Type != nil {
 			kind = *grant.Type
+		} else {
+			untyped = true
 		}
 		var credits *[]time.Time
 		switch kind {
@@ -167,11 +176,11 @@ func activeGrantExpiries(grants []grantPayload, now time.Time) (weekly, fable []
 			continue
 		}
 		if len(weekly)+len(fable)+left > 100 {
-			return nil, nil, fmt.Errorf("too many active grants")
+			return grantInventory{}, fmt.Errorf("too many active grants")
 		}
 		for range left {
 			*credits = append(*credits, expiresAt)
 		}
 	}
-	return weekly, fable, nil
+	return grantInventory{Weekly: weekly, Fable: fable, Untyped: untyped}, nil
 }

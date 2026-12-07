@@ -970,6 +970,8 @@ func TestResetCreditsSummaryStrings(t *testing.T) {
 		// counted with the weekly resets.
 		{"weekly and Fable", &UsageResetCredits{Snapshot: true, Credits: available(oct22, oct22.Add(48*time.Hour)), FetchedAt: now.Add(-time.Minute),
 			FableResets: []time.Time{mar9, mar9, mar9}}, "Resets: 2 · expire Oct 22, Oct 24 · Fable resets: 3 · expire Mar 9, 2027 ×3"},
+		{"kinds unknown", &UsageResetCredits{Snapshot: true, Credits: available(oct22, oct22), FetchedAt: now.Add(-time.Minute), KindsUnknown: true},
+			"Resets: 2 · expire Oct 22 ×2 · may include Fable resets"},
 		{"Fable only", &UsageResetCredits{Snapshot: true, FetchedAt: now.Add(-time.Minute), FableResets: []time.Time{mar9}}, "Fable resets: 1 · expires Mar 9, 2027"},
 		{"Fable expired", &UsageResetCredits{Snapshot: true, FetchedAt: now.Add(-time.Minute), FableResets: []time.Time{now.Add(-time.Minute)}}, ""},
 		{"Fable stale", &UsageResetCredits{Snapshot: true, FetchedAt: checkedToday, FableResets: []time.Time{mar9}},
