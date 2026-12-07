@@ -62,6 +62,14 @@ test("false eligibility drops arbitrary reason, true requires an offer and eligi
   assert.deepEqual(benefit({eligible:false,ineligibility_reason:"private",offer:null},now),{eligible:false,observed_at:"2026-10-29T00:00:00.000Z"});
   for(const x of [{},{eligible:"true"},{eligible:true,offer:null}]) assert.throws(()=>benefit(x,now));
 });
+test("ineligible linked benefit retains its normalized recurring terms", () => {
+  const body={eligible:false,ineligibility_reason:"already_linked",offer:null,
+    benefit:{currency:"USD",cadence:"monthly",period_credit_amount_usd:"200.00",expires_at:"2026-12-15T17:40:08Z",account_id:"private"}};
+  assert.deepEqual(benefit(body,now),{eligible:false,currency:"USD",cadence:"monthly",period_credit:20000,
+    expires_at:"2026-12-15T17:40:08.000Z",observed_at:"2026-10-29T00:00:00.000Z"});
+  body.benefit.currency="EUR";
+  assert.throws(()=>benefit(body,now));
+});
 test("benefit decimal strings round once and reject other numeric syntaxes", () => {
   const f=offer();f.offer.claimable_credit_amount_usd="1.005";assert.equal(benefit(f,now).claimable_credit,101);
   for(const value of ["$2","1e2","NaN","Infinity"," 2","2 ","-1","1000000000000",2,""]) {

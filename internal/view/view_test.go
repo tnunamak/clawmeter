@@ -2,6 +2,7 @@ package view
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +60,26 @@ func findWindow(t *testing.T, a Account, name string) Window {
 	}
 	t.Fatalf("no window %q in account %q", name, a.Key)
 	return Window{}
+}
+
+func TestOpenAICreditRowsUseOneOrganizationNameAndDistinctLabels(t *testing.T) {
+	period := int64(20000)
+	pool := "same-organization"
+	data := &provider.UsageData{Provider: "openai_api", FetchedAt: at,
+		APICreditBalances: []provider.UsageAPICreditBalance{{Pool: pool, Name: "OpenAI organization", Currency: "USD", Balance: 9306, ObservedAt: at}},
+		CreditBenefits: []provider.UsageCreditBenefit{{Pool: pool, Name: "Personal", LinkState: "linked", LinkObservedAt: at,
+			Currency: "USD", PeriodCredit: &period, Cadence: "monthly", ObservedAt: at, ExpiresAt: at.Add(24 * time.Hour)}},
+	}
+	a := account(t, Build(inputs(map[string]*provider.UsageData{"openai_api": data}), at), "openai_api")
+	if got := a.APICreditBalances[0].Name; got != "Personal" {
+		t.Fatalf("balance organization name = %q, want Personal", got)
+	}
+	if got := a.APICreditBalances[0].Text; !strings.Contains(got, "Personal · API balance:") {
+		t.Fatalf("balance label = %q", got)
+	}
+	if got := a.CreditBenefits[0].Text; !strings.Contains(got, "Personal · subscription benefit:") {
+		t.Fatalf("benefit label = %q", got)
+	}
 }
 
 func TestReadingStates(t *testing.T) {

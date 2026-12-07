@@ -1014,7 +1014,7 @@ func createProviderMenuItems(p provider.Provider, explicitlyEnabled bool, connec
 	resetItem.Hide()
 	resetState := menuItemState{visible: false, enabled: false, initialized: true}
 	// Plasma imports submenu capability only on the first export.
-	resetScheduleItem := systray.AddMenuItem("Expiry schedule", "Exact banked reset expiration dates and times")
+	resetScheduleItem := systray.AddMenuItem("Expiry schedule", "Exact observed credit and reset expiration dates and times")
 	resetPlaceholder := resetScheduleItem.AddSubMenuItem("", "")
 	resetPlaceholder.Disable()
 	resetPlaceholder.Hide()
@@ -1169,7 +1169,7 @@ func hideProviderMenu(menu *providerMenuItems) {
 	setMenuItemVisible(menu.headerItem, &menu.headerState, false)
 	setMenuItemVisible(menu.statusItem, &menu.statusState, false)
 	setMenuItemVisible(menu.resetItem, &menu.resetState, false)
-	updateResetExpiryRows(menu, nil, time.Time{})
+	updateResetExpiryRows(menu, nil, nil, time.Time{})
 	setMenuItemVisible(menu.announceItem, &menu.announceState, false)
 	updateDuetRow(menu, nil)
 	setMenuItemVisible(menu.hideItem, &menu.hideState, false)
@@ -1190,8 +1190,38 @@ func showBalanceRows(menu *providerMenuItems, acct *view.Account, balances []pro
 			more++
 		}
 	}
-	// Keep offers visible before the balances they have not funded yet.
-	if acct != nil {
+	if acct != nil && acct.Provider == "openai_api" {
+		groups := openAICreditGroups(acct)
+		orgName := ""
+		if len(groups) == 1 {
+			orgName = groups[0].name
+		}
+		header := menu.displayName
+		if orgName != "" {
+			header += " · " + orgName
+		}
+		if menu.headerAction != "" {
+			header += " · " + menu.headerAction
+		}
+		setMenuItemTitle(menu.headerItem, &menu.headerState, header)
+		for _, group := range groups {
+			if group.benefit != nil && group.benefit.Text != "" {
+				title := openAICreditDetail(group.name, group.benefit.Text)
+				if len(groups) > 1 {
+					title = group.name + " · " + title
+				}
+				show(title, group.benefit.ActionURL)
+			}
+			if group.balance != nil {
+				title := openAICreditDetail(group.name, group.balance.Text)
+				if len(groups) > 1 {
+					title = group.name + " · " + title
+				}
+				show(title, group.balance.ActionURL)
+			}
+		}
+	} else if acct != nil {
+		// Keep offers visible before the balances they have not funded yet.
 		for _, benefit := range acct.CreditBenefits {
 			if benefit.Text != "" {
 				show(benefit.Text, benefit.ActionURL)
@@ -1207,8 +1237,10 @@ func showBalanceRows(menu *providerMenuItems, acct *view.Account, balances []pro
 	}
 	localRows := 0
 	if acct != nil {
-		for _, balance := range acct.APICreditBalances {
-			show(balance.Text, balance.ActionURL)
+		if acct.Provider != "openai_api" {
+			for _, balance := range acct.APICreditBalances {
+				show(balance.Text, balance.ActionURL)
+			}
 		}
 		for _, grant := range acct.CreditGrants {
 			show(grant.Summary(), "")
@@ -1244,6 +1276,51 @@ func showBalanceRows(menu *providerMenuItems, acct *view.Account, balances []pro
 		setMenuItemVisible(menu.balanceMoreItem, &menu.balanceMoreState, more > 0)
 	}
 	return rows + localRows
+}
+
+type openAICreditGroup struct {
+	name    string
+	benefit *view.CreditBenefit
+	balance *view.APIBalance
+}
+
+func openAICreditGroups(acct *view.Account) []openAICreditGroup {
+	groups := make([]openAICreditGroup, 0, len(acct.CreditBenefits)+len(acct.APICreditBalances))
+	byPool := make(map[string]int, cap(groups))
+	add := func(pool, name, unique string) *openAICreditGroup {
+		key := pool
+		if key == "" {
+			key = unique
+		}
+		if i, ok := byPool[key]; ok {
+			if (groups[i].name == "" || groups[i].name == "OpenAI organization") && name != "" && name != "OpenAI organization" {
+				groups[i].name = name
+			}
+			return &groups[i]
+		}
+		if name == "" {
+			name = "OpenAI organization"
+		}
+		byPool[key] = len(groups)
+		groups = append(groups, openAICreditGroup{name: name})
+		return &groups[len(groups)-1]
+	}
+	for i := range acct.CreditBenefits {
+		benefit := &acct.CreditBenefits[i]
+		group := add(benefit.Pool, benefit.Name, fmt.Sprintf("benefit:%d", i))
+		group.benefit = benefit
+	}
+	for i := range acct.APICreditBalances {
+		balance := &acct.APICreditBalances[i]
+		group := add(balance.Pool, balance.Name, fmt.Sprintf("balance:%d", i))
+		group.balance = balance
+	}
+	return groups
+}
+
+func openAICreditDetail(name, text string) string {
+	text = strings.TrimPrefix(text, name+" · ")
+	return strings.TrimPrefix(text, "OpenAI organization · ")
 }
 
 // showLocalModelRows lists the models the view reports and returns how many rows
@@ -1748,10 +1825,14 @@ func updateResetCreditRow(menu *providerMenuItems, data *provider.UsageData, now
 		}
 	}
 	var credits *provider.UsageResetCredits
+	var balances []provider.UsageAPICreditBalance
+	if data != nil {
+		balances = data.APICreditBalances
+	}
 	if title != "" {
 		credits = data.ResetCredits
 	}
-	updateResetExpiryRows(menu, credits, now)
+	updateResetExpiryRows(menu, credits, balances, now)
 	setMenuItemEnabled(menu.resetItem, &menu.resetState, menu.resetURL != "")
 	if title == "" {
 		setMenuItemVisible(menu.resetItem, &menu.resetState, false)
@@ -1761,7 +1842,7 @@ func updateResetCreditRow(menu *providerMenuItems, data *provider.UsageData, now
 	setMenuItemVisible(menu.resetItem, &menu.resetState, true)
 }
 
-func updateResetExpiryRows(menu *providerMenuItems, credits *provider.UsageResetCredits, now time.Time) {
+func updateResetExpiryRows(menu *providerMenuItems, credits *provider.UsageResetCredits, balances []provider.UsageAPICreditBalance, now time.Time) {
 	if menu.resetScheduleItem == nil {
 		return
 	}
@@ -1777,6 +1858,28 @@ func updateResetExpiryRows(menu *providerMenuItems, credits *provider.UsageReset
 			lines = append(lines, "Saved observation; resets may have been spent since")
 		}
 		lines = append(lines, credits.ExpirySchedule(now).Details(time.Local)...)
+	}
+	for _, balance := range balances {
+		schedule := balance.ExpirySchedule(now)
+		details := schedule.Details(time.Local)
+		if len(details) == 0 {
+			continue
+		}
+		name := balance.Name
+		if name == "" {
+			name = "OpenAI organization"
+		}
+		lines = append(lines, name)
+		if !balance.ObservedAt.IsZero() {
+			lines = append(lines, "Observed "+balance.ObservedAt.Local().Format("Jan 2, 2006 15:04 MST (UTC-07:00)"))
+		}
+		switch balance.State(now) {
+		case "stale":
+			lines = append(lines, "Grant amounts are from a stale balance reading")
+		case "expired_since_check":
+			lines = append(lines, "One or more grants expired since this balance reading")
+		}
+		lines = append(lines, details...)
 	}
 	setMenuItemVisible(menu.resetScheduleItem, &menu.resetScheduleState, len(lines) > 0)
 	for len(menu.resetScheduleItems) < len(lines) {

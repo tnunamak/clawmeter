@@ -295,7 +295,18 @@ func buildAccount(in Inputs, key string, data *provider.UsageData, at time.Time)
 	}
 	account.Provider = data.Provider
 	account.Reading = reading(data)
+	creditNames := make(map[string]string, len(data.CreditBenefits))
+	for _, benefit := range data.CreditBenefits {
+		if benefit.Pool != "" && benefit.Name != "" && benefit.Name != "OpenAI organization" {
+			creditNames[benefit.Pool] = benefit.Name
+		}
+	}
 	for _, balance := range data.APICreditBalances {
+		if (balance.Name == "" || balance.Name == "OpenAI organization") && balance.Pool != "" {
+			if name := creditNames[balance.Pool]; name != "" {
+				balance.Name = name
+			}
+		}
 		account.APICreditBalances = append(account.APICreditBalances, buildAPIBalance(balance, at))
 	}
 	for _, benefit := range data.CreditBenefits {

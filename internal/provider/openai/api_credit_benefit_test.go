@@ -25,6 +25,7 @@ const (
 		`{"destination_type":"api_org","destination_account_id":"bad/id","display_name":"Bad"}]}`
 	eligibleOffer   = `{"eligible":true,"ineligibility_reason":null,"offer":{"currency":"USD","cadence":"monthly","period_credit_amount_usd":"200.00","expires_at":"2026-12-10T08:00:00Z","claimable_credit_amount_usd":"123.455"}}`
 	ineligibleOffer = `{"eligible":false,"ineligibility_reason":"program_unavailable","offer":null}`
+	activeBenefit   = `{"eligible":false,"ineligibility_reason":"already_linked","offer":null,"benefit":{"currency":"USD","cadence":"monthly","period_credit_amount_usd":"200.00","expires_at":"2026-12-15T17:40:08Z"}}`
 )
 
 func benefitServer(t *testing.T, routes map[string]string) {
@@ -144,15 +145,63 @@ func TestReadAPICreditBenefitsKeepsIneligibilityWithoutAmounts(t *testing.T) {
 	}
 }
 
+func TestReadAPICreditBenefitsReportsTermsForTheLinkedActiveBenefit(t *testing.T) {
+	benefitServer(t, map[string]string{
+		"/discovery": discoveryTwoOrgs,
+		"/accounts/acct-1" + apiCreditBenefitPath: activeBenefit,
+		"/organizations/org-personal":             `{"link":{"source_account_id":"acct-1"},"can_link":false}`,
+		"/organizations/org-team":                 `{"link":null,"can_link":true}`,
+	})
+	got, err := codexLogin(t, chatGPTLogin).ReadAPICreditBenefits(context.Background())
+	if err != nil || len(got) != 2 {
+		t.Fatalf("benefits = %+v, %v", got, err)
+	}
+	personal, team := got[0], got[1]
+	if personal.Eligibility != "ineligible" || personal.LinkState != "linked" || personal.PeriodCredit == nil ||
+		*personal.PeriodCredit != 20000 || personal.Cadence != "monthly" ||
+		!personal.ExpiresAt.Equal(time.Date(2026, 12, 15, 17, 40, 8, 0, time.UTC)) {
+		t.Fatalf("active benefit = %+v", personal)
+	}
+	now := time.Now()
+	// The linked grant renews at the subscription boundary if still eligible.
+	if !strings.HasPrefix(personal.Summary(now), "Personal · subscription benefit: linked · $200.00/month · next cycle's $200.00 credit expected at renewal ") {
+		t.Fatalf("summary = %q", personal.Summary(now))
+	}
+	if team.State(now) != "ineligible" || team.Summary(now) != "" || team.PeriodCredit != nil || !team.ExpiresAt.IsZero() {
+		t.Fatalf("unlinked org inherited active benefit terms: %+v", team)
+	}
+}
+
+func TestReadAPICreditBenefitsKeepsTermsOffAnOrganizationLinkedToAnotherAccount(t *testing.T) {
+	benefitServer(t, map[string]string{
+		"/discovery": discoveryTwoOrgs,
+		"/accounts/acct-1" + apiCreditBenefitPath: activeBenefit,
+		"/organizations/org-personal":             `{"link":{"source_account_id":"acct-1"},"can_link":false}`,
+		"/organizations/org-team":                 `{"link":{"source_account_id":"acct-2"},"can_link":false}`,
+	})
+	got, err := codexLogin(t, chatGPTLogin).ReadAPICreditBenefits(context.Background())
+	if err != nil || len(got) != 2 {
+		t.Fatalf("benefits = %+v, %v", got, err)
+	}
+	team := got[1]
+	if team.LinkState != "linked" || team.PeriodCredit != nil || team.Cadence != "" || !team.ExpiresAt.IsZero() {
+		t.Fatalf("org linked to another account carries this account's terms: %+v", team)
+	}
+	if got := team.Summary(time.Now()); got != "Team · subscription benefit: linked" {
+		t.Fatalf("summary = %q", got)
+	}
+}
+
 func TestReadAPICreditBenefitsRejectsIncompleteOrBlockedReads(t *testing.T) {
 	for name, routes := range map[string]map[string]string{
-		"cloudflare challenge": {"/discovery": "<html>challenge</html>"},
-		"offer missing amount": {"/discovery": discoveryTwoOrgs, "/accounts/acct-1" + apiCreditBenefitPath: strings.Replace(eligibleOffer, `"200.00"`, `""`, 1)},
-		"claim above period":   {"/discovery": discoveryTwoOrgs, "/accounts/acct-1" + apiCreditBenefitPath: strings.Replace(eligibleOffer, `"123.455"`, `"200.01"`, 1)},
-		"float amount":         {"/discovery": discoveryTwoOrgs, "/accounts/acct-1" + apiCreditBenefitPath: strings.Replace(eligibleOffer, `"200.00"`, `200`, 1)},
-		"no eligibility":       {"/discovery": discoveryTwoOrgs, "/accounts/acct-1" + apiCreditBenefitPath: `{"offer":null}`},
-		"unknown cadence":      {"/discovery": discoveryTwoOrgs, "/accounts/acct-1" + apiCreditBenefitPath: strings.Replace(eligibleOffer, "monthly", "weekly", 1)},
-		"link read fails":      {"/discovery": discoveryTwoOrgs, "/accounts/acct-1" + apiCreditBenefitPath: eligibleOffer},
+		"cloudflare challenge":          {"/discovery": "<html>challenge</html>"},
+		"offer missing amount":          {"/discovery": discoveryTwoOrgs, "/accounts/acct-1" + apiCreditBenefitPath: strings.Replace(eligibleOffer, `"200.00"`, `""`, 1)},
+		"claim above period":            {"/discovery": discoveryTwoOrgs, "/accounts/acct-1" + apiCreditBenefitPath: strings.Replace(eligibleOffer, `"123.455"`, `"200.01"`, 1)},
+		"float amount":                  {"/discovery": discoveryTwoOrgs, "/accounts/acct-1" + apiCreditBenefitPath: strings.Replace(eligibleOffer, `"200.00"`, `200`, 1)},
+		"active benefit missing amount": {"/discovery": discoveryTwoOrgs, "/accounts/acct-1" + apiCreditBenefitPath: strings.Replace(activeBenefit, `"200.00"`, `""`, 1)},
+		"no eligibility":                {"/discovery": discoveryTwoOrgs, "/accounts/acct-1" + apiCreditBenefitPath: `{"offer":null}`},
+		"unknown cadence":               {"/discovery": discoveryTwoOrgs, "/accounts/acct-1" + apiCreditBenefitPath: strings.Replace(eligibleOffer, "monthly", "weekly", 1)},
+		"link read fails":               {"/discovery": discoveryTwoOrgs, "/accounts/acct-1" + apiCreditBenefitPath: eligibleOffer},
 	} {
 		t.Run(name, func(t *testing.T) {
 			benefitServer(t, routes)

@@ -382,6 +382,34 @@
       },
       "additionalProperties": true
     },
+    "api_credit_expiry_schedule": {
+      "type": "object",
+      "properties": {
+        "state": { "type": "string", "enum": ["expired_since_check", "stale", "current"] },
+        "observed_at": { "type": "string", "format": "date-time" },
+        "currency": { "type": "string" },
+        "groups": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/api_credit_expiry_group" }
+        },
+        "expired_groups": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/api_credit_expiry_group" }
+        },
+        "unknown_count": { "type": "integer" },
+        "unknown_remaining": { "type": "integer" }
+      },
+      "additionalProperties": true
+    },
+    "api_credit_expiry_group": {
+      "type": "object",
+      "properties": {
+        "expires_at": { "type": "string", "format": "date-time" },
+        "remaining": { "type": "integer" },
+        "count": { "type": "integer" }
+      },
+      "additionalProperties": true
+    },
     "credit_pool": {
       "type": "object",
       "properties": {
@@ -451,7 +479,8 @@
             "state": { "type": "string", "enum": ["expired_since_check", "stale", "current"] },
             "available": { "type": "integer" },
             "text": { "type": "string" },
-            "action_url": { "type": "string" }
+            "action_url": { "type": "string" },
+            "expiry_schedule": { "$ref": "#/$defs/api_credit_expiry_schedule" }
           },
           "additionalProperties": true
         }

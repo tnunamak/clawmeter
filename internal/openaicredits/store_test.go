@@ -143,9 +143,14 @@ func TestOfferIsNotBalanceAndExpiredOfferIsValid(t *testing.T) {
 	if r.Validate() != nil {
 		t.Fatal("false eligible rejected")
 	}
-	r.Benefit.Currency = "USD"
+	r.Benefit = &Benefit{Eligible: &no, Currency: "USD", Cadence: "monthly", PeriodCredit: 20000,
+		ExpiresAt: clock().Add(time.Hour), ObservedAt: clock(), LinkState: "linked"}
+	if r.Validate() != nil {
+		t.Fatal("linked active benefit terms rejected")
+	}
+	r.Benefit.LinkState = "unlinked"
 	if r.Validate() == nil {
-		t.Fatal("false eligible with misleading money fields accepted")
+		t.Fatal("active terms on an unlinked organization accepted")
 	}
 }
 func TestHistoricalReadsMalformedAndPoolMismatch(t *testing.T) {
@@ -286,5 +291,30 @@ func TestStoreSaveReplacesCorruptExisting(t *testing.T) {
 	}
 	if got := one(t, s); got.Credits == nil || got.Credits.Balance != 1000 {
 		t.Fatalf("replacement not stored: %+v", got.Credits)
+	}
+}
+
+func TestHolderOnlyNamesALinkedOrganization(t *testing.T) {
+	now := time.Now().UTC()
+	no := false
+	holder := HolderID("acct-1")
+	pool := PoolID("org-1")
+	for _, s := range []Snapshot{
+		{Pool: pool, Name: "Org", Link: &Link{State: "unlinked", ObservedAt: now, Holder: holder}},
+		{Pool: pool, Name: "Org", Link: &Link{State: "linked", ObservedAt: now, Holder: "acct-1"}},
+		{Pool: pool, Name: "Org", Benefit: &Benefit{Eligible: &no, ObservedAt: now, LinkState: "unknown", Holder: holder}},
+	} {
+		if s.Validate() == nil {
+			t.Fatalf("accepted %+v", s)
+		}
+	}
+	ok := Snapshot{Pool: pool, Name: "Org", Link: &Link{State: "linked", ObservedAt: now, Holder: holder},
+		Benefit: &Benefit{Eligible: &no, ObservedAt: now, LinkState: "linked", Holder: holder}}
+	if ok.Validate() != nil || !ok.BoundTerms() {
+		t.Fatal("rejected a bound linked receipt")
+	}
+	ok.Link.Holder = HolderID("acct-2")
+	if ok.BoundTerms() {
+		t.Fatal("terms bound to a link naming another account")
 	}
 }

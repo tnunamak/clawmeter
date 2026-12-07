@@ -121,6 +121,14 @@ func (p *Provider) ReadAPICreditBenefits(ctx context.Context) ([]provider.UsageC
 		benefit.Name = organizationName(d.DisplayName)
 		benefit.LinkState = linkState(link.Link, link.CanLink)
 		benefit.LinkObservedAt = linkedAt
+		if source := linkSource(link.Link); source != "" && benefit.LinkState == "linked" {
+			benefit.LinkHolder = openaicredits.HolderID(source)
+		}
+		// The active subscription's terms belong only to the organization
+		// linked to this account, as the extension's observer requires.
+		if benefit.Eligibility != "eligible" && (benefit.LinkState != "linked" || linkSource(link.Link) != accountID) {
+			benefit.Currency, benefit.Cadence, benefit.PeriodCredit, benefit.ExpiresAt = "", "", nil, time.Time{}
+		}
 		result = append(result, benefit)
 	}
 	return result, nil
@@ -170,15 +178,18 @@ func getProductLinks(ctx context.Context, token, accountID, path string, query u
 	return at, nil
 }
 
+type benefitTerms struct {
+	Currency  string          `json:"currency"`
+	Cadence   string          `json:"cadence"`
+	Period    string          `json:"period_credit_amount_usd"`
+	Claimable string          `json:"claimable_credit_amount_usd"`
+	ExpiresAt json.RawMessage `json:"expires_at"`
+}
+
 type benefitOffer struct {
-	Eligible *bool `json:"eligible"`
-	Offer    *struct {
-		Currency  string          `json:"currency"`
-		Cadence   string          `json:"cadence"`
-		Period    string          `json:"period_credit_amount_usd"`
-		Claimable string          `json:"claimable_credit_amount_usd"`
-		ExpiresAt json.RawMessage `json:"expires_at"`
-	} `json:"offer"`
+	Eligible *bool         `json:"eligible"`
+	Offer    *benefitTerms `json:"offer"`
+	Benefit  *benefitTerms `json:"benefit"`
 }
 
 // benefit applies the extension's rules (extension/openai.js): an eligible
@@ -189,6 +200,26 @@ func (o benefitOffer) benefit(observed time.Time) (provider.UsageCreditBenefit, 
 	}
 	b := provider.UsageCreditBenefit{Eligibility: "ineligible", LinkState: "unknown", ObservedAt: observed}
 	if !*o.Eligible {
+		active := o.Benefit
+		if active == nil {
+			return b, nil
+		}
+		if active.Currency != "USD" || (active.Cadence != "monthly" && active.Cadence != "annual") {
+			return b, errMalformedAPIBenefit
+		}
+		period, okPeriod := usdCents(active.Period)
+		if !okPeriod || period <= 0 {
+			return b, errMalformedAPIBenefit
+		}
+		b.Currency, b.Cadence = "USD", active.Cadence
+		b.PeriodCredit = &period
+		if len(active.ExpiresAt) > 0 && strings.TrimSpace(string(active.ExpiresAt)) != "null" {
+			expires, err := benefitExpiry(active.ExpiresAt)
+			if err != nil {
+				return b, errMalformedAPIBenefit
+			}
+			b.ExpiresAt = expires.UTC()
+		}
 		return b, nil
 	}
 	offer := o.Offer
@@ -257,6 +288,17 @@ func linkState(link json.RawMessage, canLink *bool) string {
 	default:
 		return "unknown"
 	}
+}
+
+// linkSource is the ChatGPT account a link object names, or "".
+func linkSource(link json.RawMessage) string {
+	var parsed struct {
+		Source string `json:"source_account_id"`
+	}
+	if json.Unmarshal(link, &parsed) != nil || !openAIIDPattern.MatchString(parsed.Source) {
+		return ""
+	}
+	return parsed.Source
 }
 
 func organizationName(s string) string {

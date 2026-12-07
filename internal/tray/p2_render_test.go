@@ -377,7 +377,7 @@ func TestOpenAITrayPreservesBenefitAfterEightBalances(t *testing.T) {
 	menu := createProviderMenuItems(sourceMenuTestProvider{name: "openai_api"}, false, nil, false)
 	rows := showBalanceRows(menu, accountNamed(snap, "openai_api"), nil, now)
 	if !menu.balanceStates[0].visible || !menu.balanceStates[0].enabled ||
-		!strings.HasPrefix(menu.balanceStates[0].title, "Claim ") ||
+		!strings.Contains(menu.balanceStates[0].title, "subscription benefit: Claim ") ||
 		menu.balanceActions[0] != provider.OpenAIAPIBillingURL {
 		t.Errorf("claim offer was crowded out by balances: state=%+v action=%q", menu.balanceStates[0], menu.balanceActions[0])
 	}
@@ -388,7 +388,7 @@ func TestOpenAITrayPreservesBenefitAfterEightBalances(t *testing.T) {
 		t.Errorf("missing disabled balance overflow row: %+v", menu.balanceMoreState)
 	}
 	for i := 1; i < 8; i++ {
-		if !menu.balanceStates[i].visible || menu.balanceStates[i].title != data.APICreditBalances[i-1].Summary(now) {
+		if !menu.balanceStates[i].visible || !strings.Contains(menu.balanceStates[i].title, "API balance:") {
 			t.Errorf("balance row %d = %+v", i, menu.balanceStates[i])
 		}
 	}

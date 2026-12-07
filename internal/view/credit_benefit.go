@@ -18,15 +18,17 @@ type CreditBenefit struct {
 // APIBalance separates the historical receipt from currently usable money.
 type APIBalance struct {
 	provider.UsageAPICreditBalance
-	State     string `json:"state"`
-	Available *int64 `json:"available,omitempty"`
-	Text      string `json:"text"`
-	ActionURL string `json:"action_url"`
+	State          string                           `json:"state"`
+	Available      *int64                           `json:"available,omitempty"`
+	Text           string                           `json:"text"`
+	ActionURL      string                           `json:"action_url"`
+	ExpirySchedule provider.APICreditExpirySchedule `json:"expiry_schedule"`
 }
 
 func buildAPIBalance(raw provider.UsageAPICreditBalance, at time.Time) APIBalance {
 	raw.Grants = append([]provider.APICreditExpiry(nil), raw.Grants...)
-	b := APIBalance{UsageAPICreditBalance: raw, State: raw.State(at), Text: raw.Summary(at), ActionURL: provider.OpenAIAPIBillingURL}
+	b := APIBalance{UsageAPICreditBalance: raw, State: raw.State(at), Text: raw.Summary(at), ActionURL: provider.OpenAIAPIBillingURL,
+		ExpirySchedule: raw.ExpirySchedule(at)}
 	if b.State == "current" {
 		n := raw.Balance
 		b.Available = &n

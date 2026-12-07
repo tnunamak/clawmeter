@@ -97,7 +97,19 @@ function normalizeOpenAIBenefit(body, observedAt) {
   oaObject(body);
   const observed = oaDate(observedAt);
   if (typeof body.eligible !== "boolean") oaFail();
-  if (!body.eligible) return {eligible: false, observed_at: observed};
+  if (!body.eligible) {
+    const result = {eligible: false, observed_at: observed};
+    if (body.benefit === undefined || body.benefit === null) return result;
+    const active = oaObject(body.benefit);
+    if (active.currency !== "USD" || !["monthly", "annual"].includes(active.cadence)) oaFail();
+    const period = oaMoney(active.period_credit_amount_usd, true);
+    if (period <= 0) oaFail();
+    result.currency = "USD";
+    result.cadence = active.cadence;
+    result.period_credit = period;
+    if (active.expires_at !== undefined && active.expires_at !== null) result.expires_at = oaDate(active.expires_at);
+    return result;
+  }
   const offer = oaObject(body.offer);
   if (offer.currency !== "USD" || !["monthly", "annual"].includes(offer.cadence)) oaFail();
   const period = oaMoney(offer.period_credit_amount_usd, true);
