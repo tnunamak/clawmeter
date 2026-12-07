@@ -34,7 +34,7 @@
         "live": { "type": "boolean" },
         "signed_out": { "type": "boolean" },
         "duet_dispatch_allowed": { "type": "boolean" },
-        "reason": { "enum": ["ok", "no_reading", "signed_out", "stale", "week_reset", "reset_unknown", "promotion_ending", "unavailable", "below_margin"] },
+        "reason": { "enum": ["ok", "no_reading", "signed_out", "stale", "week_reset", "reset_unknown", "promotion_ending", "promotion_ended", "unavailable", "below_margin"] },
         "max_age_seconds": { "type": "integer" },
         "margin_usd": { "type": "number" }
       },

@@ -114,6 +114,7 @@ func TestEvaluateDuet(t *testing.T) {
 		{"reset unknown", with(func(m map[string]any) { m["resets_at"] = nil }), time.Time{}, fresh, DuetResetUnknown, true},
 		{"end unknown", with(func(m map[string]any) { m["ends_at"] = nil }), time.Time{}, fresh, DuetEnding, true},
 		{"inside the last exposure window", with(func(m map[string]any) { m["ends_at"] = fresh.Add(DuetExposure).Format(time.RFC3339) }), time.Time{}, fresh, DuetEnding, true},
+		{"promotion over", with(func(m map[string]any) { m["ends_at"] = "2026-12-07T18:00:30Z" }), time.Time{}, fresh, DuetEnded, false},
 		{"just before the last exposure window", with(func(m map[string]any) {
 			m["ends_at"] = fresh.Add(DuetExposure + time.Second).Format(time.RFC3339)
 		}), time.Time{}, fresh, DuetOK, true},
@@ -232,8 +233,46 @@ func TestExtensionSavesDuetForATrackedOrganization(t *testing.T) {
 		t.Fatalf("after sign-out = %+v", got)
 	}
 
+	// A later usage read with no bonus revokes the saved reading at once.
+	writeLive := func() {
+		t.Helper()
+		if code := post(duetBody(t, time.Now(), "org-2", trimmed())); code != 204 {
+			t.Fatalf("save = %d", code)
+		}
+		if got := DuetBonusFor("claude:dondo", "org-2", time.Now()); !got.DispatchAllowed {
+			t.Fatalf("fresh reading not allowed: %+v", got)
+		}
+	}
+	writeLive()
+	if code := post(duetBody(t, time.Now(), "org-2", nil)); code != 204 {
+		t.Fatalf("no-bonus post = %d", code)
+	}
+	if got := DuetBonusFor("claude:dondo", "org-2", time.Now()); got.Known || got.DispatchAllowed || got.Balance != nil {
+		t.Fatalf("after a read with no bonus = %+v", got)
+	}
+	// So does one Clawmeter can't read, which is also refused.
+	writeLive()
+	if code := post(duetBody(t, time.Now(), "org-2", map[string]any{"state": "available"})); code != 400 {
+		t.Fatalf("unreadable post = %d", code)
+	}
+	if got := DuetBonusFor("claude:dondo", "org-2", time.Now()); got.Known || got.DispatchAllowed {
+		t.Fatalf("after an unreadable bonus = %+v", got)
+	}
+	// A delayed post with no bonus does not revoke a newer reading.
+	writeLive()
+	if code := post(duetBody(t, time.Now().Add(-time.Minute), "org-2", nil)); code != 204 {
+		t.Fatalf("delayed no-bonus post = %d", code)
+	}
+	if got := DuetBonusFor("claude:dondo", "org-2", time.Now()); !got.DispatchAllowed {
+		t.Fatalf("a delayed no-bonus post revoked a newer reading: %+v", got)
+	}
+	// A read with no bonus for an untracked organization is ignored.
+	response = extensionRequest(handler, "POST", "/v1/duet-bonus", extensionAddress, ExtensionOrigins[0], duetBody(t, now, "org-9", nil))
+	if response.Code != 204 || response.Header().Get("Clawmeter-Reading") != "ignored" {
+		t.Fatalf("untracked no-bonus = %d %q", response.Code, response.Header().Get("Clawmeter-Reading"))
+	}
+
 	for name, body := range map[string]string{
-		"no bonus":           duetBody(t, now, "org-2", nil),
 		"no organization":    duetBody(t, now, "", trimmed()),
 		"unknown field":      `{"observed_at":"` + now.Format(time.RFC3339Nano) + `","organization":"org-2","bonus":{},"cookie":"x"}`,
 		"bad bonus":          duetBody(t, now, "org-2", map[string]any{"state": "available"}),

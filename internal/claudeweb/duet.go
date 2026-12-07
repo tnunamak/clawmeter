@@ -57,6 +57,7 @@ const (
 	DuetWeekReset     = "week_reset"
 	DuetResetUnknown  = "reset_unknown"
 	DuetEnding        = "promotion_ending"
+	DuetEnded         = "promotion_ended"
 	DuetUnavailable   = "unavailable"
 	DuetBelowMargin   = "below_margin"
 	duetAvailable     = "available"
@@ -181,6 +182,10 @@ func EvaluateDuet(reading *DuetReading, signedOut, now time.Time) DuetBonus {
 		// The week this reading describes has ended; its balance is gone.
 		out.Reason = DuetWeekReset
 		return out
+	case reading.EndsAt != nil && !now.Before(*reading.EndsAt):
+		// The promotion is over; no balance is left to spend.
+		out.Reason = DuetEnded
+		return out
 	}
 	balance, weekly := reading.Balance, reading.WeeklyCredit
 	out.Live, out.Balance, out.WeeklyCredit, out.WeekResetsAt = true, &balance, &weekly, reading.ResetsAt
@@ -297,8 +302,9 @@ func writeDuetSignedOut(at time.Time) error {
 	return writePrivateFile(path, data)
 }
 
-// extensionDuetPayload is what the extension posts to /v1/duet-bonus: either
-// one organization's bonus, or that claude.ai is signed out.
+// extensionDuetPayload is what the extension posts to /v1/duet-bonus: one
+// organization's bonus, that organization's usage with no bonus in it (Bonus
+// nil), or that claude.ai is signed out.
 type extensionDuetPayload struct {
 	ObservedAt   string            `json:"observed_at"`
 	Organization string            `json:"organization"`
@@ -309,6 +315,7 @@ type extensionDuetPayload struct {
 var (
 	errDuetIgnored = errors.New("Duet reading for an untracked organization")
 	errDuetInvalid = errors.New("unreadable Duet reading")
+	errDuetAbsent  = errors.New("no Duet bonus in the usage read")
 )
 
 // saveDuet stores one extension post, judged on the receiver's clock now.
@@ -330,7 +337,7 @@ func saveDuet(payload extensionDuetPayload, accounts func() []Account, now time.
 		}
 		return writeDuetSignedOut(observedAt)
 	}
-	if payload.Organization == "" || payload.Bonus == nil {
+	if payload.Organization == "" {
 		return errDuetInvalid
 	}
 	var matches []Account
@@ -341,20 +348,58 @@ func saveDuet(payload extensionDuetPayload, accounts func() []Account, now time.
 			}
 		}
 	}
-	reading, err := payload.Bonus.reading("", payload.Organization, observedAt)
-	if err != nil {
-		return fmt.Errorf("%w: %v", errDuetInvalid, err)
+	target := ""
+	if len(matches) == 1 {
+		target = matches[0].Key
 	}
-	if len(matches) != 1 {
+	var reading DuetReading
+	if payload.Bonus == nil {
+		err = errDuetAbsent
+	} else if reading, err = payload.Bonus.reading(target, payload.Organization, observedAt); err != nil {
+		err = fmt.Errorf("%w: %v", errDuetInvalid, err)
+	}
+	// A delayed post, for example from another browser profile, must not
+	// replace or revoke a newer reading.
+	newer := false
+	if saved, savedErr := ReadDuetFor(target); savedErr == nil && saved.ObservedAt.After(observedAt) {
+		newer = true
+	}
+	switch {
+	case target == "" && err != nil && !errors.Is(err, errDuetAbsent):
+		return err
+	case target == "":
 		return errDuetIgnored
-	}
-	reading.Target = matches[0].Key
-	// A delayed reading, for example from another browser profile, must not
-	// replace a newer one.
-	if saved, err := ReadDuetFor(reading.Target); err == nil && saved.ObservedAt.After(observedAt) {
+	case newer:
+		// The post is still refused if Clawmeter can't read it.
+		if errors.Is(err, errDuetInvalid) {
+			return err
+		}
 		return nil
+	case err != nil:
+		// A usage read with no bonus, or one Clawmeter can't read, revokes
+		// the saved reading at once rather than letting it count until it
+		// is stale.
+		if removeErr := removeDuet(target); removeErr != nil {
+			return removeErr
+		}
+		if errors.Is(err, errDuetAbsent) {
+			return nil
+		}
+		return err
 	}
 	return writeDuet(reading)
+}
+
+// removeDuet deletes a source's saved reading, if there is one.
+func removeDuet(target string) error {
+	path, err := duetPathFor(target)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // Summary is the one line the plain output and the tray show for a Duet

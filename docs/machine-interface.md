@@ -101,11 +101,14 @@ within a minute of the flag turning `false`. Clawmeter can't stop running work;
 its margin holds only under this contract.
 
 The browser extension reads the bonus from claude.ai's usage response, in an
-open claude.ai tab, once a minute. Clawmeter keeps no other copy and judges the
-saved reading's age each time it prints. The flag is `false`, and `balance`,
-`weekly_credit` and `week_resets_at` are left out, when the reading is missing,
-3 minutes old or older (`max_age_seconds`), from before a weekly reset, or
-followed by a claude.ai sign-out. It is also `false` on a live reading when the
+open claude.ai tab, once a minute. Each reading is dated from before its
+request, so a slow request never makes it look newer, and a browser clock ahead
+of this computer's is clamped. Clawmeter keeps no other copy and judges the
+saved reading's age each time it prints. A usage read that has no bonus, or a
+bonus Clawmeter can't read, deletes the saved reading at once. The flag is
+`false`, and `balance`, `weekly_credit` and `week_resets_at` are left out, when
+the reading is missing, 3 minutes old or older (`max_age_seconds`), from before
+a weekly reset or the promotion's end, or followed by a claude.ai sign-out. It is also `false` on a live reading when the
 weekly reset time is unknown, within 5 minutes of the promotion's end, when
 claude.ai marks the bonus unavailable, or when the spendable balance (the weekly
 remainder, or the daily remainder if smaller) is $50 (`margin_usd`) or less.
@@ -120,6 +123,12 @@ sessions. $5 a minute is an uncached 200k-token Claude Opus 5.5 prompt every
 When the browser closes, no claude.ai tab is open, or the Clawmeter app stops,
 no new reading arrives. Within 3 minutes the flag turns `false` and stays
 `false` until a claude.ai tab answers again.
+
+The flag says only that the bonus has room. It does not say that a given piece
+of work is paid by the bonus. Claude's terms leave some modes out of the bonus,
+such as Cowork, Claude Code launched from Duet, fast mode, Fable and long
+context. Work in those modes spends plan limits whatever the flag says, so a
+Duet runner must not use them. Clawmeter can't see which mode work runs in.
 
 ## Provider diagnostics
 

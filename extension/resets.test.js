@@ -227,6 +227,9 @@ test("each organization's Duet bonus is posted with only the fields Clawmeter re
     observed_at: "2026-10-13T12:00:00.000Z", organization: "org-max",
     bonus: { limit_dollars: 500, remaining_dollars: 500, resets_at: "2026-12-11T02:00:00+00:00", ends_at: "2027-01-09T07:59:59+00:00",
       state: "available", locked_reason: null, daily_remaining_dollars: null },
+  }, {
+    // A usage read with no bonus says so, which revokes any earlier one.
+    observed_at: "2026-10-13T12:00:00.000Z", organization: "org-other", bonus: null,
   }]);
   // Reset grants are unchanged by the Duet read.
   assert.deepEqual(posts.map(payload => payload.organization), ["org-other"]);
@@ -247,14 +250,26 @@ test("a Duet bonus is read again on every poll, with no copy kept", async () => 
   assert.equal(calls.filter(path => path.includes("/usage")).length, 2);
 });
 
-test("a malformed Duet bonus is not posted", async () => {
-  for (const bad of ["500", [duet], 0]) {
+test("a missing or malformed Duet bonus posts a null bonus, which revokes the last one", async () => {
+  for (const bad of [undefined, "500", [duet], 0]) {
     const { getJSON } = fixture({
       "/api/organizations": [{ uuid: "org-max" }],
-      "/api/organizations/org-max/usage?at_wall=1&skip_spend=1": { maple_sundial: bad },
+      "/api/organizations/org-max/usage?at_wall=1&skip_spend=1": bad === undefined ? {} : { maple_sundial: bad },
     });
     const duets = [];
     await readResets(getJSON, now, async () => {}, new Set(), new Map(), async payload => duets.push(payload));
-    assert.deepEqual(duets, []);
+    assert.deepEqual(duets, [{ observed_at: new Date(now).toISOString(), organization: "org-max", bonus: null }]);
   }
+});
+
+test("a Duet bonus is dated from before its request, so a slow read never looks newer", async () => {
+  const { getJSON } = fixture({
+    "/api/organizations": [{ uuid: "org-max" }],
+    "/api/organizations/org-max/usage?at_wall=1&skip_spend=1": { maple_sundial: duet },
+  });
+  let clock = now;
+  const slow = async url => { const reply = await getJSON(url); if (url.includes("/usage")) clock += 15000; return reply; };
+  const duets = [];
+  await readResets(slow, () => clock, async () => {}, new Set(), new Map(), async payload => duets.push(payload));
+  assert.equal(duets[0].observed_at, new Date(now).toISOString());
 });
