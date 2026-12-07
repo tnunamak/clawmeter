@@ -19,6 +19,10 @@ type GrantSummary struct {
 	// resets, which refill only the Fable allowance.
 	Credits            []time.Time `json:"credits,omitempty"`
 	FableCredits       []time.Time `json:"fable_credits,omitempty"`
+	// Typed is true when every grant was read with its kind. A reading
+	// from an older extension, or saved before Clawmeter told the kinds
+	// apart, has Fable resets mixed into Credits.
+	Typed bool `json:"typed,omitempty"`
 	ObservedAt         time.Time   `json:"observed_at"`
 	ResetCreditsTarget string      `json:"reset_credits_target"`
 	MatchSalt          string      `json:"match_salt"`

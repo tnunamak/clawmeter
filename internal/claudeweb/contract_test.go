@@ -82,7 +82,7 @@ const getJSON = async url => {
 		}
 	}
 	summary, err := ReadSummaryFor("claude:odl")
-	if err != nil || len(summary.Credits) != 1 || len(summary.FableCredits) != 3 {
+	if err != nil || len(summary.Credits) != 1 || len(summary.FableCredits) != 3 || !summary.Typed {
 		t.Fatalf("resets summary = %+v, %v; want 1 weekly and 3 Fable resets", summary, err)
 	}
 	pools, err := ReadAPICreditPools()

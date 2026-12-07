@@ -280,6 +280,11 @@ func TestExtensionJudgesGrantsOnTheReceiverClock(t *testing.T) {
 	if summary, err := ReadSummaryFor("claude:odl"); err != nil || len(summary.Credits) != 1 {
 		t.Fatalf("summary = %+v, %v", summary, err)
 	}
+	// These grants came without a kind, as from an older extension, so the
+	// count may include Fable resets.
+	if summary, _ := ReadSummaryFor("claude:odl"); summary.Typed {
+		t.Fatal("untyped grants saved as typed")
+	}
 }
 
 func TestExtensionContactIsRecordedForAdmittedRequestsOnly(t *testing.T) {

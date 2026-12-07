@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,6 +150,10 @@ func TestFetchUsageExposesResetOnlySnapshot(t *testing.T) {
 	if data.Provider != "claude_web" || data.SourceID != "default" || data.ResetCreditsTarget != "claude" || !data.FetchedAt.Equal(observedAt) {
 		t.Fatalf("source identity/timestamp = %+v", data)
 	}
+	// A snapshot saved without kinds may count Fable resets as weekly.
+	if !data.ResetCredits.KindsUnknown || !strings.Contains(data.ResetCredits.Summary(time.Now()), "may include Fable resets") {
+		t.Errorf("legacy snapshot summary = %q", data.ResetCredits.Summary(time.Now()))
+	}
 	if data.Windows != nil || !data.ResetCredits.Snapshot || data.ResetCredits.DisplayCount(time.Now()) != 2 {
 		t.Fatalf("data = %+v, want reset-only snapshot with two credits", data)
 	}
@@ -177,7 +182,7 @@ func TestFableResetsAreShownApartFromWeeklyResets(t *testing.T) {
 	isolateUserCache(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	fable := []time.Time{now.Add(90 * 24 * time.Hour), now.Add(90 * 24 * time.Hour), now.Add(-time.Minute)}
-	if err := claudeweb.WriteSummary(claudeweb.GrantSummary{FableCredits: fable, ObservedAt: now, ResetCreditsTarget: "claude",
+	if err := claudeweb.WriteSummary(claudeweb.GrantSummary{FableCredits: fable, Typed: true, ObservedAt: now, ResetCreditsTarget: "claude",
 		MatchSalt: "salt", MatchHash: claudeweb.AccountHash("salt", "org-a")}); err != nil {
 		t.Fatal(err)
 	}
@@ -189,8 +194,8 @@ func TestFableResetsAreShownApartFromWeeklyResets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := data.ResetCredits.DisplayCount(time.Now()); got != 0 {
-		t.Errorf("weekly count = %d; want 0", got)
+	if got := data.ResetCredits.DisplayCount(time.Now()); got != 0 || data.ResetCredits.KindsUnknown {
+		t.Errorf("weekly count = %d, kinds unknown = %t; want 0, false", got, data.ResetCredits.KindsUnknown)
 	}
 	if got := len(data.ResetCredits.FableAvailable(time.Now())); got != 2 || !data.HasPresentableUsage() {
 		t.Errorf("Fable resets = %d, presentable = %t; want 2, true", got, data.HasPresentableUsage())

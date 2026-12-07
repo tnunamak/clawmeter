@@ -296,7 +296,11 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 				http.Error(w, msgSaveFailed, http.StatusInternalServerError)
 				return
 			}
-			summary := GrantSummary{Credits: credits, FableCredits: fable, ObservedAt: observedAt, ResetCreditsTarget: matches[0].Key, MatchSalt: salt, MatchHash: AccountHash(salt, payload.Organization),
+			typed := true
+			for _, grant := range payload.Grants {
+				typed = typed && grant.Type != nil
+			}
+			summary := GrantSummary{Credits: credits, FableCredits: fable, Typed: typed, ObservedAt: observedAt, ResetCreditsTarget: matches[0].Key, MatchSalt: salt, MatchHash: AccountHash(salt, payload.Organization),
 				NextCreditAt: parseNextCreditAt(payload.NextCreditAt)}
 			if WriteSummary(summary) != nil {
 				http.Error(w, msgSaveFailed, http.StatusInternalServerError)

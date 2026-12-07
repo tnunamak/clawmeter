@@ -100,7 +100,9 @@ the Fable allowance and gives back what Fable used of the week, but does not
 reset the week. Clawmeter counts them apart:
 `Resets: 2 · expire Dec 10, Dec 15 · Fable resets: 3 · expire Mar 9, 2027 ×3`.
 JSON lists Fable resets in `reset_credits.fable_resets`, never in
-`available_count`.
+`available_count`. A reading that could not tell them apart, saved before
+this split or sent by an older extension, adds `may include Fable resets`
+until claude.ai is read again.
 
 Multiple banked resets show their expiry dates together, for example
 `Resets: 3 · expire Nov 6 ×2, Nov 7`. Different times on the same day stay

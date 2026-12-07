@@ -465,6 +465,9 @@ type UsageResetCredits struct {
 	// week; it does not reset the week, so it is not in AvailableCount or
 	// Credits.
 	FableResets []time.Time `json:"fable_resets,omitempty"`
+	// KindsUnknown is true when the reading could not tell Fable resets
+	// from weekly ones, so the count may include Fable resets.
+	KindsUnknown bool `json:"kinds_unknown,omitempty"`
 }
 
 // FableAvailable returns the expiries of unexpired Fable resets, soonest first.
@@ -567,6 +570,9 @@ func (r *UsageResetCredits) Summary(now time.Time) string {
 	var parts []string
 	if count > 0 {
 		parts = append(parts, fmt.Sprintf("Resets: %d", count), r.ExpirySchedule(now).Summary(now, time.Local))
+		if r.KindsUnknown {
+			parts = append(parts, "may include Fable resets")
+		}
 	}
 	if len(fable) > 0 {
 		// The weekly schedule's wording, applied to the Fable resets alone.
