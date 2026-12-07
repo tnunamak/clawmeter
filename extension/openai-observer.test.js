@@ -54,7 +54,14 @@ test("active recurring terms are sent only to the organization linked to that ac
   assert.equal(receipt.benefit.link_state,"linked");
   assert.equal(receipt.benefit.period_credit,20000);
   assert.equal(receipt.benefit.currency,"USD");
+  const holder=Buffer.from(await webcrypto.subtle.digest("SHA-256",new TextEncoder().encode("clawmeter:openai-account:v1:account-a"))).toString("hex");
+  assert.equal(receipt.benefit.holder,holder);
+  assert.equal(s.receipts.findLast(r=>r.link).link.holder,holder);
   assert.doesNotMatch(JSON.stringify(s.receipts),/account-a|org-a|already_linked/);
+  // A relink to another account names a different holder on the link.
+  s.advance(1);
+  await s.read(base+"organizations/org-a",{link:{source_account_id:"account-b"},can_link:false});
+  assert.notEqual(s.receipts.findLast(r=>r.link).link.holder,holder);
 });
 test("link changes have their own observation time and never freshen the offer", async () => {
   const s=setup();

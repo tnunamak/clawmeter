@@ -155,18 +155,18 @@ func mergeReadings(kept, other provider.UsageCreditBenefit) provider.UsageCredit
 	if newerLink {
 		link = other
 	}
-	merged.LinkState, merged.LinkObservedAt = link.LinkState, link.LinkObservedAt
+	merged.LinkState, merged.LinkObservedAt, merged.LinkHolder = link.LinkState, link.LinkObservedAt, link.LinkHolder
 	return merged.Clone()
 }
 
 // withSavedTerms fills a polled linked reading that carries no terms with the
-// terms a browser receipt bound to the same link. The terms keep their own
-// observation time and the browser's five-minute rule, so old terms show as
-// last checked, never as current.
+// terms a browser receipt read for the account this link names. The terms
+// keep their own observation time and the browser's five-minute rule, so old
+// terms show as last checked, never as current.
 func withSavedTerms(polled provider.UsageCreditBenefit, receipt openaicredits.Snapshot) provider.UsageCreditBenefit {
 	b := receipt.Benefit
-	if polled.LinkState != "linked" || polled.Eligibility == "eligible" || polled.PeriodCredit != nil ||
-		b == nil || *b.Eligible || b.PeriodCredit <= 0 || receipt.Link == nil || receipt.Link.State != "linked" {
+	if polled.LinkState != "linked" || polled.Eligibility == "eligible" || polled.PeriodCredit != nil || polled.LinkHolder == "" ||
+		b == nil || *b.Eligible || b.PeriodCredit <= 0 || b.Holder != polled.LinkHolder {
 		return polled
 	}
 	amount := b.PeriodCredit
@@ -231,6 +231,11 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 			if receipt.Link != nil {
 				benefit.LinkState = receipt.Link.State
 				benefit.LinkObservedAt = receipt.Link.ObservedAt
+			}
+			// Active terms read for another account than the one the latest
+			// link names are not this organization's.
+			if !*b.Eligible && !receipt.BoundTerms() {
+				benefit.Currency, benefit.Cadence, benefit.PeriodCredit, benefit.ExpiresAt = "", "", nil, time.Time{}
 			}
 			data.CreditBenefits = append(data.CreditBenefits, benefit.Clone())
 			if b.ObservedAt.After(data.FetchedAt) {

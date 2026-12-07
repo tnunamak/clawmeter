@@ -22,6 +22,9 @@ type UsageCreditBenefit struct {
 	Cadence        string    `json:"cadence,omitempty"`
 	ExpiresAt      time.Time `json:"expires_at,omitzero"`
 	ObservedAt     time.Time `json:"observed_at"`
+	// LinkHolder is the opaque account a linked organization names, used only
+	// to match a browser receipt's terms to this link within one fetch.
+	LinkHolder string `json:"-"`
 	// FreshUntil is when a reading taken on every poll stops being current.
 	// It covers the offer and link observations of that one read. Zero means
 	// a one-off browser snapshot: each observation is current for five minutes.

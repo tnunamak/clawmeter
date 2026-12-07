@@ -53,8 +53,8 @@ func TestReceiptCarriesRecurringTermsForALinkedBenefit(t *testing.T) {
 	store := &openaicredits.Store{Dir: t.TempDir()}
 	receipt := openaicredits.Snapshot{Pool: strings.Repeat("9", 64), Name: "Synthetic org",
 		Benefit: &openaicredits.Benefit{Eligible: &no, Currency: "USD", Cadence: "monthly", PeriodCredit: 20000,
-			ObservedAt: now, LinkState: "linked"},
-		Link: &openaicredits.Link{State: "linked", ObservedAt: now}}
+			ObservedAt: now, LinkState: "linked", Holder: openaicredits.HolderID("acct-1")},
+		Link: &openaicredits.Link{State: "linked", ObservedAt: now, Holder: openaicredits.HolderID("acct-1")}}
 	if err := store.Save(receipt, now); err != nil {
 		t.Fatal(err)
 	}
@@ -293,12 +293,13 @@ func TestPolledLinkWithoutTermsShowsSavedTermsAsLastChecked(t *testing.T) {
 	store := &openaicredits.Store{Dir: t.TempDir()}
 	receipt := openaicredits.Snapshot{Pool: pool, Name: "Personal",
 		Benefit: &openaicredits.Benefit{Eligible: &no, Currency: "USD", Cadence: "monthly", PeriodCredit: 20000,
-			ExpiresAt: now.Add(8 * 24 * time.Hour), ObservedAt: termsAt, LinkState: "linked"},
-		Link: &openaicredits.Link{State: "linked", ObservedAt: termsAt}}
+			ExpiresAt: now.Add(8 * 24 * time.Hour), ObservedAt: termsAt, LinkState: "linked", Holder: openaicredits.HolderID("acct-2")},
+		Link: &openaicredits.Link{State: "linked", ObservedAt: termsAt, Holder: openaicredits.HolderID("acct-2")}}
 	if err := store.Save(receipt, termsAt); err != nil {
 		t.Fatal(err)
 	}
-	polled := provider.UsageCreditBenefit{Name: "Personal", Pool: pool, Eligibility: "ineligible", LinkState: "linked", ObservedAt: now, LinkObservedAt: now}
+	polled := provider.UsageCreditBenefit{Name: "Personal", Pool: pool, Eligibility: "ineligible", LinkState: "linked", ObservedAt: now, LinkObservedAt: now,
+		LinkHolder: openaicredits.HolderID("acct-2")}
 	p := New([]provider.Provider{&fakeCodex{key: "a", benefits: []provider.UsageCreditBenefit{polled}}}, 11*time.Minute)
 	p.Store = store
 	data, err := p.FetchUsage(context.Background())
@@ -309,5 +310,43 @@ func TestPolledLinkWithoutTermsShowsSavedTermsAsLastChecked(t *testing.T) {
 	text := b.Summary(now)
 	if b.State(now) != "unknown" || !strings.Contains(text, "$200.00/month") || strings.Contains(text, "next cycle's") {
 		t.Fatalf("saved terms under a polled link = %q", text)
+	}
+}
+
+// Fresh terms for account A must not show under a link to account B, whether
+// the new link arrives from the browser or from a poll.
+func TestFreshTermsDoNotFollowARelinkToAnotherAccount(t *testing.T) {
+	now := time.Now().UTC()
+	no := false
+	pool := strings.Repeat("4", 64)
+	a, b := openaicredits.HolderID("acct-a"), openaicredits.HolderID("acct-b")
+	store := &openaicredits.Store{Dir: t.TempDir()}
+	receipt := openaicredits.Snapshot{Pool: pool, Name: "Personal",
+		Benefit: &openaicredits.Benefit{Eligible: &no, Currency: "USD", Cadence: "monthly", PeriodCredit: 20000,
+			ExpiresAt: now.Add(8 * 24 * time.Hour), ObservedAt: now, LinkState: "linked", Holder: a},
+		Link: &openaicredits.Link{State: "linked", ObservedAt: now, Holder: a}}
+	if err := store.Save(receipt, now); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(time.Minute)
+
+	polled := provider.UsageCreditBenefit{Name: "Personal", Pool: pool, Eligibility: "ineligible", LinkState: "linked",
+		ObservedAt: later, LinkObservedAt: later, LinkHolder: b}
+	p := New([]provider.Provider{&fakeCodex{key: "a", benefits: []provider.UsageCreditBenefit{polled}}}, 11*time.Minute)
+	p.Store = store
+	data, err := p.FetchUsage(context.Background())
+	if err != nil || len(data.CreditBenefits) != 1 || data.CreditBenefits[0].PeriodCredit != nil {
+		t.Fatalf("polled relink took another account's terms: %+v, %v", data, err)
+	}
+
+	if err := store.Save(openaicredits.Snapshot{Pool: pool, Name: "Personal", Link: &openaicredits.Link{State: "linked", ObservedAt: later, Holder: b}}, later); err != nil {
+		t.Fatal(err)
+	}
+	data, err = (&Provider{Store: store}).FetchUsage(context.Background())
+	if err != nil || len(data.CreditBenefits) != 1 {
+		t.Fatalf("benefits = %+v, %v", data, err)
+	}
+	if got := data.CreditBenefits[0]; got.PeriodCredit != nil || strings.Contains(got.Summary(later), "$") {
+		t.Fatalf("browser relink showed another account's terms: %q", got.Summary(later))
 	}
 }

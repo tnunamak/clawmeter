@@ -51,6 +51,9 @@ function createOpenAICollector({ emit, hash, now = Date.now }) {
         delete benefit.expires_at;
       }
       benefit.link_state = destination.linkState;
+      // Name the account the terms belong to, so a later link to another
+      // account can't show them as its own.
+      if (destination.linkState === "linked") benefit.holder = await hash("clawmeter:openai-account:v1:" + accountID);
       await send(org, { benefit });
     }
   }
@@ -77,6 +80,7 @@ function createOpenAICollector({ emit, hash, now = Date.now }) {
       state.sourceAccountID = linked && id(body.link.source_account_id) ? body.link.source_account_id : "";
       state.linkAt = at;
       const link = { state: state.linkState, observed_at: new Date(at).toISOString() };
+      if (state.sourceAccountID) link.holder = await hash("clawmeter:openai-account:v1:" + state.sourceAccountID);
       await send(match[1], { link });
       for (const accountID of new Set([previousAccountID, state.sourceAccountID])) {
         if (accountID) await offer(accountID, record(accounts, accountID));

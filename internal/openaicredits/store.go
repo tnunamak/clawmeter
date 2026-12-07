@@ -36,6 +36,14 @@ func PoolID(organization string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// HolderID is the opaque ChatGPT account a link names, derived the same way
+// by the browser extension. Subscription terms are shown for a link only when
+// both were read for the same holder.
+func HolderID(account string) string {
+	sum := sha256.Sum256([]byte("clawmeter:openai-account:v1:" + account))
+	return hex.EncodeToString(sum[:])
+}
+
 type Snapshot struct {
 	Pool    string   `json:"pool"`
 	Name    string   `json:"name"`
@@ -49,6 +57,8 @@ type Snapshot struct {
 type Link struct {
 	State      string    `json:"state"`
 	ObservedAt time.Time `json:"observed_at"`
+	// Holder is the HolderID of the account a linked organization names.
+	Holder string `json:"holder,omitempty"`
 }
 type Credits struct {
 	Currency    string    `json:"currency"`
@@ -119,7 +129,21 @@ type Benefit struct {
 	ExpiresAt       time.Time `json:"expires_at,omitzero"`
 	ObservedAt      time.Time `json:"observed_at"`
 	LinkState       string    `json:"link_state"`
+	// Holder is the HolderID of the account whose active terms these are,
+	// set only for an organization linked to that account.
+	Holder string `json:"holder,omitempty"`
 }
+
+// BoundTerms reports whether a receipt's active subscription terms belong to
+// the organization's latest link: both were read for the same holder.
+func (s Snapshot) BoundTerms() bool {
+	b := s.Benefit
+	if b == nil || b.Holder == "" || b.LinkState != "linked" {
+		return false
+	}
+	return s.Link == nil || (s.Link.State == "linked" && s.Link.Holder == b.Holder)
+}
+
 type Store struct {
 	Dir string
 	mu  sync.Mutex
@@ -143,7 +167,8 @@ func (s Snapshot) Validate() error {
 		return errReceipt
 	}
 	if l := s.Link; l != nil {
-		if (l.State != "unknown" && l.State != "unlinked" && l.State != "linked") || !validTime(l.ObservedAt) {
+		if (l.State != "unknown" && l.State != "unlinked" && l.State != "linked") || !validTime(l.ObservedAt) ||
+			(l.Holder != "" && (l.State != "linked" || !poolPattern.MatchString(l.Holder))) {
 			return errReceipt
 		}
 	}
@@ -164,7 +189,8 @@ func (s Snapshot) Validate() error {
 		}
 	}
 	if b := s.Benefit; b != nil {
-		if b.Eligible == nil || !validTime(b.ObservedAt) || (b.LinkState != "unknown" && b.LinkState != "unlinked" && b.LinkState != "linked") {
+		if b.Eligible == nil || !validTime(b.ObservedAt) || (b.LinkState != "unknown" && b.LinkState != "unlinked" && b.LinkState != "linked") ||
+			(b.Holder != "" && (b.LinkState != "linked" || !poolPattern.MatchString(b.Holder))) {
 			return errReceipt
 		}
 		if *b.Eligible {

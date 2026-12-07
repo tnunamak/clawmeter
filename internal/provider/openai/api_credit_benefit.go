@@ -121,6 +121,9 @@ func (p *Provider) ReadAPICreditBenefits(ctx context.Context) ([]provider.UsageC
 		benefit.Name = organizationName(d.DisplayName)
 		benefit.LinkState = linkState(link.Link, link.CanLink)
 		benefit.LinkObservedAt = linkedAt
+		if source := linkSource(link.Link); source != "" && benefit.LinkState == "linked" {
+			benefit.LinkHolder = openaicredits.HolderID(source)
+		}
 		// The active subscription's terms belong only to the organization
 		// linked to this account, as the extension's observer requires.
 		if benefit.Eligibility != "eligible" && (benefit.LinkState != "linked" || linkSource(link.Link) != accountID) {
