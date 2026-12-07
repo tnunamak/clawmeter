@@ -330,6 +330,9 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 	req.Header.Set("anthropic-beta", betaHeader)
 
 	client := &http.Client{Timeout: timeout}
+	// A Duet reading is dated from before its request, as the extension's
+	// are, so a slow response never makes it look newer.
+	requestedAt := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
@@ -366,7 +369,7 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 	// Once Anthropic fills in the Duet bonus here, it counts like a browser
 	// reading, so Duet work no longer needs an open claude.ai tab.
 	if org := p.ClaudeOrganizationUUID(); org != "" {
-		if err := claudeweb.SaveOAuthDuet(provider.SourceKey(p), org, apiResp.MapleSundial, data.FetchedAt, time.Now()); err != nil {
+		if err := claudeweb.SaveOAuthDuet(provider.SourceKey(p), org, apiResp.MapleSundial, requestedAt, time.Now()); err != nil {
 			data.Warning = "Claude Code reports a Duet bonus Clawmeter can't read"
 		}
 	}
