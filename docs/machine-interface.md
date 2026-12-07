@@ -104,10 +104,13 @@ The browser extension reads the bonus from claude.ai's usage response, in an
 open claude.ai tab, once a minute. Each reading is dated from before its
 request, so a slow request never makes it look newer. The extension runs on
 this computer, so a reading dated after it arrives is refused. Clawmeter keeps
-no other copy and judges the saved reading's age each time it prints. A usage
-read that has no bonus, a bonus Clawmeter can't read, or a refused reading
-replaces the saved reading at once with one that has no balance, even if it
-arrives late. Only a reading strictly later than that can bring a balance back. The flag is
+no other copy and judges the saved reading's age each time it prints. For a
+tracked organization, a usage read that has no bonus, a bonus Clawmeter can't
+read, or a reading with a time it can't accept replaces the saved reading at
+once with one that has no balance, even if it arrives late. Only a reading
+strictly later than that can bring a balance back. A post that names no
+organization, or that Clawmeter can't parse at all, changes nothing; the last
+reading then stops counting when it is 3 minutes old. The flag is
 `false`, and `balance`, `weekly_credit` and `week_resets_at` are left out, when
 the reading is missing, 3 minutes old or older (`max_age_seconds`), from before
 a weekly reset or the promotion's end, or followed by a claude.ai sign-out. It is also `false` on a live reading when the

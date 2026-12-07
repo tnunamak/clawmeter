@@ -368,4 +368,36 @@ func TestExtensionDuetRefusesAReadingDatedInTheFuture(t *testing.T) {
 	if got := DuetBonusFor("claude", "org-1", time.Now()); got.DispatchAllowed || got.Balance != nil {
 		t.Fatalf("after a future reading = %+v", got)
 	}
+	// A time outside what the receiver accepts, or one it can't read, is
+	// refused and revokes too, but only for the organization it names.
+	for name, observed := range map[string]string{
+		"two minutes ahead": time.Now().Add(2 * time.Minute).Format(time.RFC3339Nano),
+		"ten minutes old":   time.Now().Add(-10 * time.Minute).Format(time.RFC3339Nano),
+		"unreadable":        "soon",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if code := post(time.Now()); code != 204 {
+				t.Fatalf("save = %d", code)
+			}
+			envelope := func(org string) string {
+				data, err := json.Marshal(map[string]any{"observed_at": observed, "organization": org, "bonus": raw})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(data)
+			}
+			if code := extensionRequest(handler, "POST", "/v1/duet-bonus", extensionAddress, ExtensionOrigins[0], envelope("org-9")).Code; code != 400 {
+				t.Fatalf("untracked = %d, want 400", code)
+			}
+			if got := DuetBonusFor("claude", "org-1", time.Now()); !got.DispatchAllowed {
+				t.Fatalf("another organization's post revoked this one: %+v", got)
+			}
+			if code := extensionRequest(handler, "POST", "/v1/duet-bonus", extensionAddress, ExtensionOrigins[0], envelope("org-1")).Code; code != 400 {
+				t.Fatalf("status = %d, want 400", code)
+			}
+			if got := DuetBonusFor("claude", "org-1", time.Now()); got.DispatchAllowed || got.Balance != nil {
+				t.Fatalf("after a post with time %q = %+v", observed, got)
+			}
+		})
+	}
 }

@@ -355,12 +355,9 @@ var (
 // errDuetInvalid for a post it can't read, and any other error for a failed
 // write.
 func saveDuet(payload extensionDuetPayload, accounts func() []Account, now time.Time) error {
-	observedAt, err := extensionObservedAt(payload.ObservedAt, now)
-	if err != nil {
-		return errDuetInvalid
-	}
+	observedAt, timeErr := extensionObservedAt(payload.ObservedAt, now)
 	if payload.SignedOut {
-		if payload.Organization != "" || !payload.absent() {
+		if timeErr != nil || payload.Organization != "" || !payload.absent() {
 			return errDuetInvalid
 		}
 		return writeDuetSignedOut(earlier(observedAt, now))
@@ -381,7 +378,12 @@ func saveDuet(payload extensionDuetPayload, accounts func() []Account, now time.
 		target = matches[0].Key
 	}
 	var reading DuetReading
+	var err error
 	switch {
+	case timeErr != nil:
+		// A reading with a time Clawmeter can't read or accept still comes
+		// from a usage read of this organization; it revokes as of now.
+		observedAt, err = now, fmt.Errorf("%w: %v", errDuetInvalid, timeErr)
 	case payload.absent():
 		err = errDuetAbsent
 	case observedAt.After(now):
