@@ -100,8 +100,10 @@ runs, the tool must read the flag at least once a minute and stop the work
 within a minute of the flag turning `false`. Clawmeter can't stop running work;
 its margin holds only under this contract.
 
-The browser extension reads the bonus from claude.ai's usage response, in an
-open claude.ai tab, once a minute. Each reading is dated from before its
+The browser extension reads the bonus from claude.ai's usage response once a
+minute, with the browser's claude.ai sign-in and no HTTP cache. It reads from
+inside an open claude.ai tab; without one it tries a direct request, which
+claude.ai usually refuses. Each reading is dated from before its
 request, so a slow request never makes it look newer. The extension runs on
 this computer, so a reading dated after it arrives is refused. Clawmeter keeps
 no other copy and judges the saved reading's age each time it prints. For a
@@ -110,10 +112,12 @@ read, or a reading with a time it can't accept replaces the saved reading at
 once with one that has no balance, even if it arrives late. Only a reading
 strictly later than that can bring a balance back. A post that names no
 organization, or that Clawmeter can't parse at all, changes nothing; the last
-reading then stops counting when it is 3 minutes old. The flag is
-`false`, and `balance`, `weekly_credit` and `week_resets_at` are left out, when
-the reading is missing, 3 minutes old or older (`max_age_seconds`), from before
-a weekly reset or the promotion's end, or followed by a claude.ai sign-out. It is also `false` on a live reading when the
+reading then stops counting when it is 3 minutes old.
+
+The flag is `false`, and `balance`, `weekly_credit` and `week_resets_at` are
+left out, when the reading is missing, 3 minutes old or older
+(`max_age_seconds`), from before a weekly reset or the promotion's end, or
+followed by a claude.ai sign-out. It is also `false` on a live reading when the
 weekly reset time is unknown, within 5 minutes of the promotion's end, when
 claude.ai marks the bonus unavailable, or when the spendable balance (the weekly
 remainder, or the daily remainder if smaller) is $50 (`margin_usd`) or less.
@@ -125,9 +129,9 @@ run on one reading: 3 minutes of reading age, plus 1 minute to recheck, plus
 sessions. $5 a minute is an uncached 200k-token Claude Opus 5.5 prompt every
 12 seconds.
 
-When the browser closes, no claude.ai tab is open, or the Clawmeter app stops,
-no new reading arrives. Within 3 minutes the flag turns `false` and stays
-`false` until a claude.ai tab answers again.
+When the browser closes, claude.ai stops answering, or the Clawmeter app
+stops, no new reading arrives. Within 3 minutes the flag turns `false` and
+stays `false` until claude.ai answers again.
 
 The flag says only that the bonus has room. It does not say that a given piece
 of work is paid by the bonus. Claude's terms leave some modes out of the bonus,
