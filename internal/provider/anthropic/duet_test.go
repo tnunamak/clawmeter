@@ -15,7 +15,7 @@ import (
 	"github.com/tnunamak/clawmeter/internal/provider"
 )
 
-func TestOAuthUsageDuetBonusBecomesAReading(t *testing.T) {
+func TestOAuthUsageDuetBonusIsRecorded(t *testing.T) {
 	root := t.TempDir()
 	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA", "XDG_STATE_HOME"} {
 		t.Setenv(key, root)
@@ -51,37 +51,25 @@ func TestOAuthUsageDuetBonusBecomesAReading(t *testing.T) {
 		return usage
 	}
 
-	if usage := fetch(nil); usage.Warning != "" || claudeweb.DuetBonusFor(key, "org-1", time.Now()).Known {
-		t.Fatalf("a null bonus made a reading or a warning: %+v", usage)
+	if fetch(nil); claudeweb.DuetBonusFor(key, "org-1", time.Now()).OAuthReportedAt != nil {
+		t.Fatal("a null bonus was recorded")
 	}
-	if usage := fetch(bonus); usage.Warning != "" {
-		t.Fatalf("warning = %q", usage.Warning)
-	}
+	fetch(bonus)
 	got := claudeweb.DuetBonusFor(key, "org-1", time.Now())
-	if !got.DispatchAllowed || got.Balance == nil || *got.Balance != 400 {
+	if got.OAuthReportedAt == nil || got.DispatchAllowed {
 		t.Fatalf("OAuth Duet bonus = %+v", got)
 	}
-	if usage := fetch(map[string]any{"remaining": "lots"}); !strings.Contains(usage.Warning, "Duet bonus") {
-		t.Fatalf("an unreadable bonus gave no warning: %q", usage.Warning)
-	}
-	if !claudeweb.DuetBonusFor(key, "org-1", time.Now()).DispatchAllowed {
-		t.Fatal("an unreadable OAuth bonus revoked the reading")
-	}
 
-	// A profile that switches organization during the request saves nothing
-	// for either organization.
-	switched := false
+	// A profile that switches organization during the request records
+	// nothing for the new one.
 	http.DefaultTransport = renewalTransport(func(r *http.Request) (*http.Response, error) {
-		if !switched {
-			switched = true
-			if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"oauthAccount":{"organizationUuid":"org-2"}}`), 0o600); err != nil {
-				t.Error(err)
-			}
+		if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"oauthAccount":{"organizationUuid":"org-2"}}`), 0o600); err != nil {
+			t.Error(err)
 		}
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	fetch(bonus)
-	if got := claudeweb.DuetBonusFor(key, "org-2", time.Now()); got.Known {
-		t.Fatalf("a reading taken for org-1 was filed under org-2: %+v", got)
+	if got := claudeweb.DuetBonusFor(key, "org-2", time.Now()); got.OAuthReportedAt != nil {
+		t.Fatalf("a report read for org-1 was filed under org-2: %+v", got)
 	}
 }

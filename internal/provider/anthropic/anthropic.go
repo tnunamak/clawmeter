@@ -330,10 +330,6 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 	req.Header.Set("anthropic-beta", betaHeader)
 
 	client := &http.Client{Timeout: timeout}
-	// A Duet reading is dated from before its request, as the extension's
-	// are, so a slow response never makes it look newer.
-	// The bonus belongs to the account this login and profile named before
-	// the request; it is saved only if both still name it afterwards.
 	duetOrg, duetLogin := p.ClaudeOrganizationUUID(), p.SourceRevision()
 	requestedAt := time.Now()
 	resp, err := client.Do(req)
@@ -369,12 +365,11 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 		Windows:   make([]provider.UsageWindow, 0),
 	}
 
-	// Once Anthropic fills in the Duet bonus here, it counts like a browser
-	// reading, so Duet work no longer needs an open claude.ai tab.
+	// Note when Anthropic fills in the Duet bonus here, for the account this
+	// login and profile named on both sides of the request. It is shown,
+	// never used to allow Duet work.
 	if duetOrg != "" && p.ClaudeOrganizationUUID() == duetOrg && p.SourceRevision() == duetLogin {
-		if err := claudeweb.SaveOAuthDuet(provider.SourceKey(p), duetOrg, apiResp.MapleSundial, requestedAt, time.Now()); err != nil {
-			data.Warning = "Claude Code reports a Duet bonus Clawmeter can't read"
-		}
+		_ = claudeweb.RecordOAuthDuet(provider.SourceKey(p), duetOrg, apiResp.MapleSundial, requestedAt)
 	}
 
 	if grant := apiResp.IguanaNecktie; grant != nil {
@@ -654,7 +649,7 @@ type usageResponse struct {
 	ExtraUsage        *extraUsageWindow `json:"extra_usage,omitempty"`
 	Limits            []usageLimit      `json:"limits,omitempty"`
 	// MapleSundial is the Claude Duet weekly bonus. It is null for every
-	// account as of 2026-12-07; see claudeweb.SaveOAuthDuet.
+	// account as of 2026-12-07; see claudeweb.RecordOAuthDuet.
 	MapleSundial json.RawMessage `json:"maple_sundial,omitempty"`
 }
 

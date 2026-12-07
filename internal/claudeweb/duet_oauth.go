@@ -4,68 +4,84 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 )
 
-// SaveOAuthDuet records the Duet bonus from the Claude Code login's own usage
-// read (/api/oauth/usage), which has a "maple_sundial" field of the same
-// shape as claude.ai's. As of 2026-12-07 that field is null for every
-// account, so the bonus is read only through the browser extension. When
-// Anthropic fills it in, a readable bonus becomes a reading for target
-// without a browser.
-//
-// OAuth readings are kept in their own file, apart from the extension's, so
-// the two writers never replace each other's evidence. DuetBonusFor takes the
-// newer of the two, and the extension's reading wins a tie, so a browser read
-// with no bonus still stops Duet work unless a strictly later OAuth read has
-// one.
-//
-// A null or missing field says nothing about the bonus claude.ai reports, so
-// it writes nothing. A field or time Clawmeter can't read returns an error
-// and writes nothing: a shape Anthropic changed must not keep stopping Duet
-// work that the extension sees is allowed.
-func SaveOAuthDuet(target, orgUUID string, raw json.RawMessage, observedAt, now time.Time) error {
+// Claude Code's own usage response (/api/oauth/usage) has a "maple_sundial"
+// field for the Duet bonus. As of 2026-12-07 it is null for every account, so
+// the bonus is read only through the browser extension. Clawmeter records
+// when that field starts holding something, and shows it, so we can see the
+// real data before letting it allow Duet work. It never opens the gate: an
+// OAuth reading's account binding and ordering against the browser's
+// readings are unproven until then.
+
+// oauthDuetReport is the last time a Claude source's OAuth usage read held a
+// Duet bonus, for the organization it was read for.
+type oauthDuetReport struct {
+	Version    int       `json:"version"`
+	Target     string    `json:"target"`
+	MatchSalt  string    `json:"match_salt"`
+	MatchHash  string    `json:"match_hash"`
+	ReportedAt time.Time `json:"reported_at"`
+	// Readable says whether the bonus had the shape claude.ai's has.
+	Readable bool `json:"readable"`
+}
+
+// RecordOAuthDuet notes that target's OAuth usage read, for organization
+// orgUUID, held a Duet bonus. A null or missing field records nothing.
+func RecordOAuthDuet(target, orgUUID string, raw json.RawMessage, at time.Time) error {
 	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "null" {
 		return nil
 	}
-	if orgUUID == "" || !validResetCreditsTarget(target) {
+	if orgUUID == "" || !validResetCreditsTarget(target) || at.IsZero() {
 		return errDuetIgnored
 	}
-	if observedAt.IsZero() || observedAt.After(now) || now.Sub(observedAt) >= DuetMaxAge {
-		return fmt.Errorf("%w: observation time", errDuetInvalid)
-	}
-	// The usage read carries more fields than the bonus needs; keep those
-	// the extension forwards.
 	var bonus DuetBonusPayload
-	if err := json.Unmarshal(raw, &bonus); err != nil {
-		return fmt.Errorf("%w: %v", errDuetInvalid, err)
+	readable := json.Unmarshal(raw, &bonus) == nil
+	if readable {
+		_, err := bonus.reading(target, orgUUID, at)
+		readable = err == nil
 	}
-	reading, err := bonus.reading(target, orgUUID, observedAt)
-	if err != nil {
-		return fmt.Errorf("%w: %v", errDuetInvalid, err)
-	}
-	path, err := duetOAuthPathFor(target)
+	salt, err := randomHex()
 	if err != nil {
 		return err
 	}
-	// Two pollers can race; a delayed older reading must not replace a newer
-	// one. A race that still slips through only swaps two OAuth readings
-	// taken within one poll of each other.
-	if saved, err := readDuetFile(path, target); err == nil && !reading.ObservedAt.After(saved.ObservedAt) {
-		return nil
+	data, err := json.Marshal(oauthDuetReport{Version: duetSchemaVersion, Target: target, MatchSalt: salt,
+		MatchHash: AccountHash(salt, orgUUID), ReportedAt: at.UTC(), Readable: readable})
+	if err != nil {
+		return err
 	}
-	data, err := json.Marshal(reading)
+	path, err := oauthDuetPathFor(target)
 	if err != nil {
 		return err
 	}
 	return writePrivateFile(path, data)
 }
 
-func duetOAuthPathFor(target string) (string, error) {
+// oauthDuetReportedAt is when target's OAuth usage read last held a Duet
+// bonus for orgUUID, or nil.
+func oauthDuetReportedAt(target, orgUUID string) *time.Time {
+	path, err := oauthDuetPathFor(target)
+	if err != nil || orgUUID == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var report oauthDuetReport
+	if json.Unmarshal(data, &report) != nil || report.Version != duetSchemaVersion || report.Target != target ||
+		report.ReportedAt.IsZero() || report.MatchHash != AccountHash(report.MatchSalt, orgUUID) {
+		return nil
+	}
+	return &report.ReportedAt
+}
+
+func oauthDuetPathFor(target string) (string, error) {
 	if !validResetCreditsTarget(target) {
 		return "", fmt.Errorf("invalid Duet source")
 	}
@@ -75,25 +91,4 @@ func duetOAuthPathFor(target string) (string, error) {
 	}
 	sourceHash := sha256.Sum256([]byte(target))
 	return filepath.Join(dir, "claude-duet-oauth-"+hex.EncodeToString(sourceHash[:8])+".json"), nil
-}
-
-// newerDuet returns the reading to judge: the later of the extension's and
-// the OAuth reading, the extension's on a tie. Either may be nil.
-func newerDuet(extension, oauth *DuetReading) *DuetReading {
-	if oauth == nil || (extension != nil && !oauth.ObservedAt.After(extension.ObservedAt)) {
-		return extension
-	}
-	return oauth
-}
-
-func readOAuthDuetFor(target string) (DuetReading, error) {
-	path, err := duetOAuthPathFor(target)
-	if err != nil {
-		return DuetReading{}, err
-	}
-	reading, err := readDuetFile(path, target)
-	if err == nil && reading.Revoked {
-		return DuetReading{}, errors.New("invalid saved OAuth Duet reading")
-	}
-	return reading, err
 }
