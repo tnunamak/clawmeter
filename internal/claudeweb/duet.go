@@ -220,11 +220,13 @@ func EvaluateDuet(reading *DuetReading, signedOut, now time.Time) DuetBonus {
 // to orgUUID, as of now. Every read goes to the saved file, so the answer is
 // never older than the reading itself.
 func DuetBonusFor(target, orgUUID string, now time.Time) DuetBonus {
-	reading, err := ReadDuetFor(target)
-	var current *DuetReading
-	if err == nil && orgUUID != "" && reading.MatchHash == AccountHash(reading.MatchSalt, orgUUID) {
-		current = &reading
+	matching := func(reading DuetReading, err error) *DuetReading {
+		if err == nil && orgUUID != "" && reading.MatchHash == AccountHash(reading.MatchSalt, orgUUID) {
+			return &reading
+		}
+		return nil
 	}
+	current := newerDuet(matching(ReadDuetFor(target)), matching(readOAuthDuetFor(target)))
 	return EvaluateDuet(current, duetSignedOutAt(), now)
 }
 
@@ -235,6 +237,10 @@ func ReadDuetFor(target string) (DuetReading, error) {
 	if err != nil {
 		return DuetReading{}, err
 	}
+	return readDuetFile(path, target)
+}
+
+func readDuetFile(path, target string) (DuetReading, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return DuetReading{}, err

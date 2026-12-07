@@ -67,4 +67,21 @@ func TestOAuthUsageDuetBonusBecomesAReading(t *testing.T) {
 	if !claudeweb.DuetBonusFor(key, "org-1", time.Now()).DispatchAllowed {
 		t.Fatal("an unreadable OAuth bonus revoked the reading")
 	}
+
+	// A profile that switches organization during the request saves nothing
+	// for either organization.
+	switched := false
+	http.DefaultTransport = renewalTransport(func(r *http.Request) (*http.Response, error) {
+		if !switched {
+			switched = true
+			if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"oauthAccount":{"organizationUuid":"org-2"}}`), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	fetch(bonus)
+	if got := claudeweb.DuetBonusFor(key, "org-2", time.Now()); got.Known {
+		t.Fatalf("a reading taken for org-1 was filed under org-2: %+v", got)
+	}
 }

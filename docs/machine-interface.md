@@ -117,10 +117,14 @@ reading then stops counting when it is 3 minutes old.
 Claude Code's own usage response (`/api/oauth/usage`, read with the Claude
 Code login) has a `maple_sundial` field of the same shape. As of 2026-12-07 it
 is null for every account, so the bonus needs the browser. Clawmeter reads that
-field on every Claude poll. When it holds a bonus Clawmeter can read, that is a
-reading under the same rules, with no browser needed. A null field changes
-nothing. A bonus Clawmeter can't read there changes nothing either, and the
-source shows a warning.
+field on every Claude poll. When it holds a bonus Clawmeter can read, for the
+organization the Claude Code profile named both before and after the request,
+that is a reading with no browser needed. It is dated from before its request
+and kept apart from the extension's readings. Clawmeter judges the later of the
+two, and the extension's on a tie, so a browser read with no bonus still stops
+Duet work unless a strictly later OAuth read has one. A null field changes
+nothing. A bonus or time Clawmeter can't read there changes nothing either, and
+the source shows a warning.
 
 The flag is `false`, and `balance`, `weekly_credit` and `week_resets_at` are
 left out, when the reading is missing, 3 minutes old or older
