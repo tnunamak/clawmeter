@@ -114,6 +114,14 @@ strictly later than that can bring a balance back. A post that names no
 organization, or that Clawmeter can't parse at all, changes nothing; the last
 reading then stops counting when it is 3 minutes old.
 
+Claude Code's own usage response (`/api/oauth/usage`, read with the Claude
+Code login) has a `maple_sundial` field of the same shape. As of 2026-12-07 it
+is null for every account, so the bonus needs the browser. Clawmeter reads that
+field on every Claude poll. When it holds a bonus Clawmeter can read, that is a
+reading under the same rules, with no browser needed. A null field changes
+nothing. A bonus Clawmeter can't read there changes nothing either, and the
+source shows a warning.
+
 The flag is `false`, and `balance`, `weekly_credit` and `week_resets_at` are
 left out, when the reading is missing, 3 minutes old or older
 (`max_age_seconds`), from before a weekly reset or the promotion's end, or

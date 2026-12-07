@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tnunamak/clawmeter/internal/claudeweb"
 	"github.com/tnunamak/clawmeter/internal/config"
 	"github.com/tnunamak/clawmeter/internal/provider"
 )
@@ -362,6 +363,14 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 		Windows:   make([]provider.UsageWindow, 0),
 	}
 
+	// Once Anthropic fills in the Duet bonus here, it counts like a browser
+	// reading, so Duet work no longer needs an open claude.ai tab.
+	if org := p.ClaudeOrganizationUUID(); org != "" {
+		if err := claudeweb.SaveOAuthDuet(provider.SourceKey(p), org, apiResp.MapleSundial, data.FetchedAt, time.Now()); err != nil {
+			data.Warning = "Claude Code reports a Duet bonus Clawmeter can't read"
+		}
+	}
+
 	if grant := apiResp.IguanaNecktie; grant != nil {
 		used, limit, pct := provider.CreditAmount(grant.UsedDollars), provider.CreditAmount(grant.LimitDollars), provider.CreditAmount(grant.Utilization)
 		if used != nil || limit != nil || pct != nil {
@@ -638,6 +647,9 @@ type usageResponse struct {
 	IguanaNecktie     *cloudCreditGrant `json:"iguana_necktie,omitempty"`
 	ExtraUsage        *extraUsageWindow `json:"extra_usage,omitempty"`
 	Limits            []usageLimit      `json:"limits,omitempty"`
+	// MapleSundial is the Claude Duet weekly bonus. It is null for every
+	// account as of 2026-12-07; see claudeweb.SaveOAuthDuet.
+	MapleSundial json.RawMessage `json:"maple_sundial,omitempty"`
 }
 
 func (r usageResponse) usageUnavailable() bool {
