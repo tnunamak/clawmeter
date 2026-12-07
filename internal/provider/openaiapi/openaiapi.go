@@ -200,8 +200,15 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 			data.FetchedAt = benefit.ObservedAt
 		}
 		for _, receipt := range saved {
-			if receipt.Pool == benefit.Pool {
-				benefit = withSavedTerms(benefit, receipt)
+			if receipt.Pool != benefit.Pool {
+				continue
+			}
+			benefit = withSavedTerms(benefit, receipt)
+			// A newer browser link to another account contradicts the poll;
+			// neither account's terms can be shown as this link's.
+			if l := receipt.Link; l != nil && l.ObservedAt.After(benefit.LinkObservedAt) &&
+				(l.State != benefit.LinkState || l.Holder != benefit.LinkHolder) && benefit.Eligibility != "eligible" {
+				benefit.Currency, benefit.Cadence, benefit.PeriodCredit, benefit.ExpiresAt = "", "", nil, time.Time{}
 			}
 		}
 		data.CreditBenefits = append(data.CreditBenefits, benefit.Clone())

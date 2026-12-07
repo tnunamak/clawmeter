@@ -58,6 +58,11 @@ test("active recurring terms are sent only to the organization linked to that ac
   assert.equal(receipt.benefit.holder,holder);
   assert.equal(s.receipts.findLast(r=>r.link).link.holder,holder);
   assert.doesNotMatch(JSON.stringify(s.receipts),/account-a|org-a|already_linked/);
+  // Another account's offer never overwrites the holder's terms.
+  const before=s.receipts.length;
+  await s.read(base+"discovery?account_id=account-c&destination_type=api_org",discovery("org-a"));
+  await s.read(base+"accounts/account-c/benefits/chatgpt_api_credits_promo?destination_type=api_org",{eligible:false,offer:null});
+  assert.equal(s.receipts.length,before);
   // A relink to another account names a different holder on the link.
   s.advance(1);
   await s.read(base+"organizations/org-a",{link:{source_account_id:"account-b"},can_link:false});

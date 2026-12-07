@@ -23,6 +23,8 @@ function createOpenAICollector({ emit, hash, now = Date.now }) {
       for (const destination of account.destinations || []) {
         const link = organizations.get(destination.org);
         const linkIsFresh = link && fresh(link.linkAt);
+        // An organization another account holds is not this account's to describe.
+        if (linkIsFresh && link.linkState === "linked" && link.sourceAccountID !== accountID) continue;
         const linkMatches = linkIsFresh && (link.linkState !== "linked" || link.sourceAccountID === accountID);
         destinations.set(destination.org, {
           name: destination.name,

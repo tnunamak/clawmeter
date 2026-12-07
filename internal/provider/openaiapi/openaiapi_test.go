@@ -350,3 +350,30 @@ func TestFreshTermsDoNotFollowARelinkToAnotherAccount(t *testing.T) {
 		t.Fatalf("browser relink showed another account's terms: %q", got.Summary(later))
 	}
 }
+
+func TestNewerBrowserRelinkHidesPolledTerms(t *testing.T) {
+	now := time.Now().UTC()
+	pool := strings.Repeat("5", 64)
+	period := int64(20000)
+	a, b := openaicredits.HolderID("acct-a"), openaicredits.HolderID("acct-b")
+	store := &openaicredits.Store{Dir: t.TempDir()}
+	if err := store.Save(openaicredits.Snapshot{Pool: pool, Name: "Personal", Link: &openaicredits.Link{State: "linked", ObservedAt: now, Holder: b}}, now); err != nil {
+		t.Fatal(err)
+	}
+	polled := provider.UsageCreditBenefit{Name: "Personal", Pool: pool, Eligibility: "ineligible", LinkState: "linked", Currency: "USD",
+		PeriodCredit: &period, Cadence: "monthly", ExpiresAt: now.Add(8 * 24 * time.Hour),
+		ObservedAt: now.Add(-time.Second), LinkObservedAt: now.Add(-time.Second), LinkHolder: a}
+	p := New([]provider.Provider{&fakeCodex{key: "a", benefits: []provider.UsageCreditBenefit{polled}}}, 11*time.Minute)
+	p.Store = store
+	data, err := p.FetchUsage(context.Background())
+	if err != nil || len(data.CreditBenefits) != 1 || data.CreditBenefits[0].PeriodCredit != nil {
+		t.Fatalf("polled terms survived a newer relink to another account: %+v, %v", data, err)
+	}
+	polled.ObservedAt, polled.LinkObservedAt = now.Add(time.Second), now.Add(time.Second)
+	p = New([]provider.Provider{&fakeCodex{key: "a", benefits: []provider.UsageCreditBenefit{polled}}}, 11*time.Minute)
+	p.Store = store
+	data, err = p.FetchUsage(context.Background())
+	if err != nil || len(data.CreditBenefits) != 1 || data.CreditBenefits[0].PeriodCredit == nil {
+		t.Fatalf("an older browser link hid a newer poll's terms: %+v, %v", data, err)
+	}
+}
