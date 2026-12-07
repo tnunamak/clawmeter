@@ -102,6 +102,7 @@ func TestEvaluateDuet(t *testing.T) {
 	}{
 		{"fresh with room", with(nil), time.Time{}, fresh, DuetOK, true},
 		{"missing", nil, time.Time{}, fresh, DuetNoReading, false},
+		{"revoked by a read with no bonus", func() *DuetReading { r := with(nil); r.Revoked = true; return r }(), time.Time{}, fresh, DuetNoReading, false},
 		{"signed out, no reading", nil, fresh.Add(-time.Minute), fresh, DuetSignedOut, false},
 		{"old sign-out, no reading", nil, fresh.Add(-time.Hour), fresh, DuetNoReading, false},
 		{"signed out after reading", with(nil), observed.Add(30 * time.Second), fresh, DuetSignedOut, false},
@@ -266,6 +267,37 @@ func TestExtensionSavesDuetForATrackedOrganization(t *testing.T) {
 	if got := DuetBonusFor("claude:dondo", "org-2", time.Now()); !got.DispatchAllowed {
 		t.Fatalf("a delayed no-bonus post revoked a newer reading: %+v", got)
 	}
+	// A revocation is kept with its time, so a delayed older reading can't
+	// bring the balance back.
+	revokedAt := time.Now()
+	if code := post(duetBody(t, revokedAt, "org-2", nil)); code != 204 {
+		t.Fatalf("no-bonus post = %d", code)
+	}
+	if code := post(duetBody(t, revokedAt.Add(-30*time.Second), "org-2", trimmed())); code != 204 {
+		t.Fatalf("delayed positive post = %d", code)
+	}
+	if got := DuetBonusFor("claude:dondo", "org-2", time.Now()); got.Known || got.DispatchAllowed || got.Balance != nil {
+		t.Fatalf("a delayed older reading undid a revocation: %+v", got)
+	}
+	// A bonus whose fields have the wrong type is refused and revokes too.
+	writeLive()
+	wrongType := trimmed()
+	wrongType["remaining_dollars"] = "500"
+	if code := post(duetBody(t, time.Now(), "org-2", wrongType)); code != 400 {
+		t.Fatalf("wrong-type post = %d", code)
+	}
+	if got := DuetBonusFor("claude:dondo", "org-2", time.Now()); got.DispatchAllowed || got.Balance != nil {
+		t.Fatalf("after a wrong-type bonus = %+v", got)
+	}
+	// ... but never for an organization Clawmeter doesn't track.
+	writeLive()
+	if code := post(duetBody(t, time.Now(), "org-9", wrongType)); code != 400 {
+		t.Fatalf("untracked wrong-type post = %d", code)
+	}
+	if got := DuetBonusFor("claude:dondo", "org-2", time.Now()); !got.DispatchAllowed {
+		t.Fatalf("another organization's post revoked this one: %+v", got)
+	}
+
 	// A read with no bonus for an untracked organization is ignored.
 	response = extensionRequest(handler, "POST", "/v1/duet-bonus", extensionAddress, ExtensionOrigins[0], duetBody(t, now, "org-9", nil))
 	if response.Code != 204 || response.Header().Get("Clawmeter-Reading") != "ignored" {
@@ -287,6 +319,20 @@ func TestExtensionSavesDuetForATrackedOrganization(t *testing.T) {
 	}
 }
 
+func TestDuetSignOutMarkerOnlyMovesForward(t *testing.T) {
+	isolateUserCache(t)
+	later := time.Now().Add(-time.Minute).Truncate(time.Second)
+	if err := writeDuetSignedOut(later); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeDuetSignedOut(later.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := duetSignedOutAt(); !got.Equal(later) {
+		t.Fatalf("marker = %v, want %v", got, later)
+	}
+}
+
 func TestExtensionDuetClampsABrowserClockAhead(t *testing.T) {
 	isolateUserCache(t)
 	accounts := []Account{{Key: "claude", Label: "Claude", OrgUUID: "org-1"}}
@@ -304,7 +350,9 @@ func TestExtensionDuetClampsABrowserClockAhead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reading.ObservedAt.After(time.Now()) {
-		t.Fatalf("observed_at %v is in the future", reading.ObservedAt)
+	// Its own time can't be trusted, so it is dated as early as the read
+	// could have been.
+	if !reading.ObservedAt.Before(now.Add(-duetReadAllowance + time.Second)) {
+		t.Fatalf("observed_at %v, want at least %v before %v", reading.ObservedAt, duetReadAllowance, now)
 	}
 }

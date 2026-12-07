@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -46,6 +48,11 @@ const (
 	// DuetMarginUSD is the balance kept in reserve: the worst-case spend over
 	// DuetExposure, 5 min x $5/min x 2 sessions = $50.
 	DuetMarginUSD = 50.0
+	// duetReadAllowance is how long a read can take before its post reaches
+	// Clawmeter: the extension's 20-second request timeout plus the post.
+	// A reading from a browser clock ahead of this one is dated this much
+	// before its arrival, since its own time can't be trusted.
+	duetReadAllowance = 30 * time.Second
 )
 
 // Reasons DuetBonus.DispatchAllowed is false.
@@ -93,6 +100,10 @@ type DuetReading struct {
 	EndsAt       *time.Time `json:"ends_at,omitempty"`
 	State        string     `json:"state"`
 	Locked       bool       `json:"locked"`
+	// Revoked marks a usage read that had no bonus, or one Clawmeter
+	// couldn't read. It carries no balance; it is kept, with its time, so a
+	// delayed older reading can't bring the balance back.
+	Revoked bool `json:"revoked,omitempty"`
 }
 
 // DuetBonus is the Duet bonus of one Claude source as of a moment. Balance,
@@ -163,6 +174,9 @@ func (p DuetBonusPayload) reading(target, organization string, observedAt time.T
 // is when the extension last found claude.ai signed out, or zero.
 func EvaluateDuet(reading *DuetReading, signedOut, now time.Time) DuetBonus {
 	out := DuetBonus{MaxAgeSecs: int(DuetMaxAge / time.Second), MarginUSD: DuetMarginUSD, Reason: DuetNoReading}
+	if reading != nil && reading.Revoked {
+		reading = nil
+	}
 	if reading == nil {
 		if !signedOut.IsZero() && now.Sub(signedOut) < DuetMaxAge {
 			out.SignedOut, out.Reason = true, DuetSignedOut
@@ -288,7 +302,11 @@ func duetSignedOutAt() time.Time {
 	return marker.At
 }
 
+// writeDuetSignedOut records a sign-out, unless a later one is recorded.
 func writeDuetSignedOut(at time.Time) error {
+	if !at.After(duetSignedOutAt()) {
+		return nil
+	}
 	path, err := duetSignedOutPath()
 	if err != nil {
 		return err
@@ -306,10 +324,28 @@ func writeDuetSignedOut(at time.Time) error {
 // organization's bonus, that organization's usage with no bonus in it (Bonus
 // nil), or that claude.ai is signed out.
 type extensionDuetPayload struct {
-	ObservedAt   string            `json:"observed_at"`
-	Organization string            `json:"organization"`
-	Bonus        *DuetBonusPayload `json:"bonus"`
-	SignedOut    bool              `json:"signed_out"`
+	ObservedAt   string `json:"observed_at"`
+	Organization string `json:"organization"`
+	// Bonus is decoded only once the organization is matched, so a bonus
+	// Clawmeter can't read still revokes that source's last reading.
+	Bonus     json.RawMessage `json:"bonus"`
+	SignedOut bool            `json:"signed_out"`
+}
+
+// absent reports whether the post says the usage read had no bonus.
+func (p extensionDuetPayload) absent() bool {
+	return len(p.Bonus) == 0 || strings.TrimSpace(string(p.Bonus)) == "null"
+}
+
+func decodeDuetBonus(raw json.RawMessage) (DuetBonusPayload, error) {
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.DisallowUnknownFields()
+	var bonus DuetBonusPayload
+	var trailing any
+	if decoder.Decode(&bonus) != nil || decoder.Decode(&trailing) != io.EOF {
+		return DuetBonusPayload{}, fmt.Errorf("invalid Duet bonus")
+	}
+	return bonus, nil
 }
 
 var (
@@ -329,10 +365,10 @@ func saveDuet(payload extensionDuetPayload, accounts func() []Account, now time.
 	}
 	// A browser clock ahead of this one must not make a reading look newer.
 	if observedAt.After(now) {
-		observedAt = now
+		observedAt = now.Add(-duetReadAllowance)
 	}
 	if payload.SignedOut {
-		if payload.Organization != "" || payload.Bonus != nil {
+		if payload.Organization != "" || !payload.absent() {
 			return errDuetInvalid
 		}
 		return writeDuetSignedOut(observedAt)
@@ -353,9 +389,11 @@ func saveDuet(payload extensionDuetPayload, accounts func() []Account, now time.
 		target = matches[0].Key
 	}
 	var reading DuetReading
-	if payload.Bonus == nil {
+	if payload.absent() {
 		err = errDuetAbsent
-	} else if reading, err = payload.Bonus.reading(target, payload.Organization, observedAt); err != nil {
+	} else if bonus, decodeErr := decodeDuetBonus(payload.Bonus); decodeErr != nil {
+		err = fmt.Errorf("%w: %v", errDuetInvalid, decodeErr)
+	} else if reading, err = bonus.reading(target, payload.Organization, observedAt); err != nil {
 		err = fmt.Errorf("%w: %v", errDuetInvalid, err)
 	}
 	// A delayed post, for example from another browser profile, must not
@@ -379,8 +417,8 @@ func saveDuet(payload extensionDuetPayload, accounts func() []Account, now time.
 		// A usage read with no bonus, or one Clawmeter can't read, revokes
 		// the saved reading at once rather than letting it count until it
 		// is stale.
-		if removeErr := removeDuet(target); removeErr != nil {
-			return removeErr
+		if writeErr := writeDuetRevoked(target, payload.Organization, observedAt); writeErr != nil {
+			return writeErr
 		}
 		if errors.Is(err, errDuetAbsent) {
 			return nil
@@ -390,16 +428,14 @@ func saveDuet(payload extensionDuetPayload, accounts func() []Account, now time.
 	return writeDuet(reading)
 }
 
-// removeDuet deletes a source's saved reading, if there is one.
-func removeDuet(target string) error {
-	path, err := duetPathFor(target)
+// writeDuetRevoked saves a dated reading with no balance for target.
+func writeDuetRevoked(target, organization string, observedAt time.Time) error {
+	salt, err := randomHex()
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return writeDuet(DuetReading{Version: duetSchemaVersion, Target: target, MatchSalt: salt,
+		MatchHash: AccountHash(salt, organization), ObservedAt: observedAt, Revoked: true})
 }
 
 // Summary is the one line the plain output and the tray show for a Duet
