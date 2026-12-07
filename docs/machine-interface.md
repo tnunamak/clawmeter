@@ -114,6 +114,15 @@ strictly later than that can bring a balance back. A post that names no
 organization, or that Clawmeter can't parse at all, changes nothing; the last
 reading then stops counting when it is 3 minutes old.
 
+Claude Code's own usage response (`/api/oauth/usage`, read with the Claude
+Code login) has a `maple_sundial` field for the same bonus. As of 2026-12-07 it
+is null for every account, so the bonus needs the browser. Clawmeter checks
+that field on every Claude poll. When the field is not null, readable or not,
+Clawmeter records the time as `oauth_reported_at`, and the Duet line says when
+Claude Code last sent it.
+That report never sets `duet_dispatch_allowed`: it waits until the real data
+has been seen and checked.
+
 The flag is `false`, and `balance`, `weekly_credit` and `week_resets_at` are
 left out, when the reading is missing, 3 minutes old or older
 (`max_age_seconds`), from before a weekly reset or the promotion's end, or

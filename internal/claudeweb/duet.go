@@ -116,6 +116,10 @@ type DuetBonus struct {
 	Reason     string  `json:"reason"`
 	MaxAgeSecs int     `json:"max_age_seconds"`
 	MarginUSD  float64 `json:"margin_usd"`
+	// OAuthReportedAt is when Claude Code's own usage read last had a
+	// non-null Duet field for this organization, readable or not. It is shown, never used to allow Duet
+	// work; see RecordOAuthDuet.
+	OAuthReportedAt *time.Time `json:"oauth_reported_at,omitempty"`
 	// Known is false when Clawmeter has never read a Duet bonus for this
 	// source; the human surfaces then say nothing about Duet.
 	Known bool `json:"-"`
@@ -225,7 +229,9 @@ func DuetBonusFor(target, orgUUID string, now time.Time) DuetBonus {
 	if err == nil && orgUUID != "" && reading.MatchHash == AccountHash(reading.MatchSalt, orgUUID) {
 		current = &reading
 	}
-	return EvaluateDuet(current, duetSignedOutAt(), now)
+	bonus := EvaluateDuet(current, duetSignedOutAt(), now)
+	bonus.OAuthReportedAt = oauthDuetReportedAt(target, orgUUID)
+	return bonus
 }
 
 // ReadDuetFor returns the saved Duet reading of a Claude source key. Callers
@@ -450,11 +456,18 @@ func writeDuetRevoked(target, organization string, observedAt time.Time) error {
 // Summary is the one line the plain output and the tray show for a Duet
 // bonus, or "" when Clawmeter has never read one for the source.
 func (bonus DuetBonus) Summary() string {
+	oauth := ""
+	if bonus.OAuthReportedAt != nil {
+		oauth = " · Claude Code last sent a Duet field " + bonus.OAuthReportedAt.Local().Format("Jan 2 15:04") + " (not used to allow Duet)"
+	}
 	if !bonus.Known && !bonus.SignedOut {
+		if oauth != "" {
+			return "Claude Duet bonus: no browser reading" + oauth
+		}
 		return ""
 	}
 	if !bonus.Live {
-		return "Claude Duet bonus: no reading"
+		return "Claude Duet bonus: no reading" + oauth
 	}
 	line := fmt.Sprintf("Claude Duet bonus: %s of %s left", dollars(*bonus.Balance), dollars(*bonus.WeeklyCredit))
 	if bonus.WeekResetsAt != nil {
@@ -463,7 +476,7 @@ func (bonus DuetBonus) Summary() string {
 	if !bonus.DispatchAllowed {
 		line += " · Duet paused: " + duetReasonText(bonus.Reason)
 	}
-	return line
+	return line + oauth
 }
 
 // duetReasonText says in words why Duet work is paused on a live reading.
