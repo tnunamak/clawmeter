@@ -15,7 +15,10 @@ import (
 // MatchHash is AccountHash(MatchSalt, org) for the organization the browser
 // proved, so a later account switch in that source invalidates the snapshot.
 type GrantSummary struct {
+	// Credits are weekly resets, one expiry each; FableCredits are Fable
+	// resets, which refill only the Fable allowance.
 	Credits            []time.Time `json:"credits,omitempty"`
+	FableCredits       []time.Time `json:"fable_credits,omitempty"`
 	ObservedAt         time.Time   `json:"observed_at"`
 	ResetCreditsTarget string      `json:"reset_credits_target"`
 	MatchSalt          string      `json:"match_salt"`
@@ -45,10 +48,10 @@ func ReadSummaryFor(target string) (GrantSummary, error) {
 	if err := json.Unmarshal(data, &summary); err != nil {
 		return GrantSummary{}, err
 	}
-	if summary.ObservedAt.IsZero() || len(summary.Credits) > 100 || summary.MatchSalt == "" || summary.MatchHash == "" || summary.ResetCreditsTarget != target {
+	if summary.ObservedAt.IsZero() || len(summary.Credits)+len(summary.FableCredits) > 100 || summary.MatchSalt == "" || summary.MatchHash == "" || summary.ResetCreditsTarget != target {
 		return GrantSummary{}, fmt.Errorf("invalid saved reset inventory")
 	}
-	for _, expiry := range summary.Credits {
+	for _, expiry := range append(append([]time.Time(nil), summary.Credits...), summary.FableCredits...) {
 		if expiry.IsZero() {
 			return GrantSummary{}, fmt.Errorf("invalid saved reset inventory")
 		}
@@ -69,7 +72,7 @@ func NextCreditAt(target, orgUUID string) (time.Time, bool) {
 
 // WriteSummary stores a summary under its own ResetCreditsTarget.
 func WriteSummary(summary GrantSummary) error {
-	if len(summary.Credits) > 100 {
+	if len(summary.Credits)+len(summary.FableCredits) > 100 {
 		return fmt.Errorf("too many reset credits")
 	}
 	path, err := summaryPathFor(summary.ResetCreditsTarget)
@@ -77,6 +80,7 @@ func WriteSummary(summary GrantSummary) error {
 		return err
 	}
 	sort.Slice(summary.Credits, func(i, j int) bool { return summary.Credits[i].Before(summary.Credits[j]) })
+	sort.Slice(summary.FableCredits, func(i, j int) bool { return summary.FableCredits[i].Before(summary.FableCredits[j]) })
 	data, err := json.Marshal(summary)
 	if err != nil {
 		return fmt.Errorf("encode reset inventory: %w", err)

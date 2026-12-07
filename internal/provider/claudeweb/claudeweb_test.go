@@ -171,6 +171,32 @@ func TestExpiredCreditsAreDroppedAndAllExpiredHidesTheSource(t *testing.T) {
 	}
 }
 
+// A Fable reset refills only the Fable allowance, so it never counts as a
+// weekly reset, but an account holding only Fable resets is still shown.
+func TestFableResetsAreShownApartFromWeeklyResets(t *testing.T) {
+	isolateUserCache(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	fable := []time.Time{now.Add(90 * 24 * time.Hour), now.Add(90 * 24 * time.Hour), now.Add(-time.Minute)}
+	if err := claudeweb.WriteSummary(claudeweb.GrantSummary{FableCredits: fable, ObservedAt: now, ResetCreditsTarget: "claude",
+		MatchSalt: "salt", MatchHash: claudeweb.AccountHash("salt", "org-a")}); err != nil {
+		t.Fatal(err)
+	}
+	p := NewFor(testClaudeSource{id: "default", org: "org-a"})
+	if !p.IsConfigured() {
+		t.Fatal("IsConfigured() = false with two unexpired Fable resets")
+	}
+	data, err := p.FetchUsage(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := data.ResetCredits.DisplayCount(time.Now()); got != 0 {
+		t.Errorf("weekly count = %d; want 0", got)
+	}
+	if got := len(data.ResetCredits.FableAvailable(time.Now())); got != 2 || !data.HasPresentableUsage() {
+		t.Errorf("Fable resets = %d, presentable = %t; want 2, true", got, data.HasPresentableUsage())
+	}
+}
+
 func TestAccountsLabelSourcesAsTheTrayDoes(t *testing.T) {
 	one := Accounts([]provider.Provider{testClaudeSource{id: "default", org: "org-a"}})
 	if len(one) != 1 || one[0] != (claudeweb.Account{Key: "claude", Label: "Claude", OrgUUID: "org-a"}) {

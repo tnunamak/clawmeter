@@ -460,6 +460,31 @@ type UsageResetCredits struct {
 	FetchedAt         time.Time          `json:"fetched_at,omitempty"`
 	Warning           string             `json:"warning,omitempty"`
 	Snapshot          bool               `json:"snapshot,omitempty"`
+	// FableResets holds one expiry per Claude Fable reset. A Fable reset
+	// refills the Fable allowance and gives back what Fable used of the
+	// week; it does not reset the week, so it is not in AvailableCount or
+	// Credits.
+	FableResets []time.Time `json:"fable_resets,omitempty"`
+}
+
+// FableAvailable returns the expiries of unexpired Fable resets, soonest first.
+func (r *UsageResetCredits) FableAvailable(now time.Time) []time.Time {
+	if r == nil {
+		return nil
+	}
+	var out []time.Time
+	for _, expiresAt := range r.FableResets {
+		if expiresAt.After(now) {
+			out = append(out, expiresAt)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
+	return out
+}
+
+// Shown reports whether there is any reset, weekly or Fable, to show.
+func (r *UsageResetCredits) Shown(now time.Time) bool {
+	return r.DisplayCount(now) > 0 || len(r.FableAvailable(now)) > 0
 }
 
 // DisplayCount returns the best non-sensitive available reset count.
@@ -535,11 +560,22 @@ func (r *UsageResetCredits) EarliestExpiry(now time.Time) (time.Time, bool) {
 // is empty when no reset is available.
 func (r *UsageResetCredits) Summary(now time.Time) string {
 	count := r.DisplayCount(now)
-	if count <= 0 {
+	fable := r.FableAvailable(now)
+	if count <= 0 && len(fable) == 0 {
 		return ""
 	}
-	parts := []string{fmt.Sprintf("Resets: %d", count)}
-	parts = append(parts, r.ExpirySchedule(now).Summary(now, time.Local))
+	var parts []string
+	if count > 0 {
+		parts = append(parts, fmt.Sprintf("Resets: %d", count), r.ExpirySchedule(now).Summary(now, time.Local))
+	}
+	if len(fable) > 0 {
+		// The weekly schedule's wording, applied to the Fable resets alone.
+		inventory := &UsageResetCredits{Credits: make([]UsageResetCredit, len(fable))}
+		for i, expiresAt := range fable {
+			inventory.Credits[i] = UsageResetCredit{Status: "available", ExpiresAt: expiresAt}
+		}
+		parts = append(parts, fmt.Sprintf("Fable resets: %d", len(fable)), inventory.ExpirySchedule(now).Summary(now, time.Local))
+	}
 	if r.Snapshot && !r.FetchedAt.IsZero() && now.Sub(r.FetchedAt) > 5*time.Minute {
 		parts = append(parts, "not updated since "+shortDate(r.FetchedAt, now), "open claude.ai signed in to this account")
 	}
@@ -744,7 +780,7 @@ func presentResetCreditSources(results map[string]*UsageData) map[string]*UsageD
 		}
 		if target != nil {
 			merged = *target
-			if merged.ResetCredits.DisplayCount(time.Now()) > 0 {
+			if merged.ResetCredits.Shown(time.Now()) {
 				continue
 			}
 		}
@@ -823,6 +859,7 @@ func (u *UsageData) Clone() *UsageData {
 	}
 	if u.ResetCredits != nil {
 		resetCredits := *u.ResetCredits
+		resetCredits.FableResets = append([]time.Time(nil), u.ResetCredits.FableResets...)
 		if u.ResetCredits.Credits != nil {
 			resetCredits.Credits = append([]UsageResetCredit(nil), u.ResetCredits.Credits...)
 		}
@@ -867,7 +904,7 @@ func (u *UsageData) HasPresentableUsage() bool {
 	if u.ResetCredits != nil && u.ResetCredits.Snapshot && u.Error != "" {
 		return false
 	}
-	return u.ResetCredits.DisplayCount(time.Now()) > 0
+	return u.ResetCredits.Shown(time.Now())
 }
 
 // hasObservedLocalUse reports whether any local model has recorded use. A
@@ -946,7 +983,7 @@ func ShouldShowInPrimaryUI(data *UsageData, hadPriorUsefulData, explicitlyEnable
 	// A failed row that carries a browser snapshot (reset grants, API credit
 	// pools) stays visible so the observation is not hidden, even though it
 	// does not count as usage.
-	if data.ResetCredits != nil && data.ResetCredits.Snapshot && data.ResetCredits.DisplayCount(time.Now()) > 0 {
+	if data.ResetCredits != nil && data.ResetCredits.Snapshot && data.ResetCredits.Shown(time.Now()) {
 		return true
 	}
 	if len(data.CreditPools) > 0 {

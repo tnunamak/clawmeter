@@ -61,7 +61,19 @@ type grantPayload struct {
 	StartsAt   string `json:"starts_at"`
 	EndsAt     string `json:"ends_at"`
 	Paused     *bool  `json:"paused"`
+	// Type is claude.ai's kind of grant. "weekly" clears the whole week.
+	// "full" is a Fable reset: it refills the Fable allowance and gives back
+	// what Fable used of the week, but does not reset the week. An older
+	// extension sends no type; its grants count as weekly, as they always did.
+	Type *string `json:"type"`
 }
+
+// Grant kinds Clawmeter tells apart. A grant of any other kind is not
+// counted, because Clawmeter can't say what it resets.
+const (
+	grantWeekly = "weekly"
+	grantFable  = "full"
+)
 
 // Result is one saved browser reading: Resets, APICredits, or a Duet bonus.
 type Result struct {
@@ -111,40 +123,55 @@ func admit(w http.ResponseWriter, r *http.Request, method string, origins ...str
 	return true
 }
 
-func activeGrantExpiries(grants []grantPayload, now time.Time) ([]time.Time, error) {
+// activeGrantExpiries returns one expiry per usable reset: weekly resets,
+// then Fable resets.
+func activeGrantExpiries(grants []grantPayload, now time.Time) (weekly, fable []time.Time, err error) {
 	if len(grants) > 100 {
-		return nil, fmt.Errorf("too many grants")
+		return nil, nil, fmt.Errorf("too many grants")
 	}
-	credits := make([]time.Time, 0)
+	weekly, fable = make([]time.Time, 0), make([]time.Time, 0)
 	for _, grant := range grants {
 		// A missing count must not read as zero and erase saved resets.
 		if grant.ResetsLeft == nil || *grant.ResetsLeft < 0 || *grant.ResetsLeft > 100 {
-			return nil, fmt.Errorf("invalid remaining reset count")
+			return nil, nil, fmt.Errorf("invalid remaining reset count")
 		}
 		left := *grant.ResetsLeft
 		if left == 0 || (grant.Paused != nil && *grant.Paused) {
 			continue
 		}
 		if grant.Paused == nil {
-			return nil, fmt.Errorf("missing grant pause status")
+			return nil, nil, fmt.Errorf("missing grant pause status")
 		}
 		startsAt, err := time.Parse(time.RFC3339Nano, grant.StartsAt)
 		if err != nil {
-			return nil, fmt.Errorf("invalid grant start")
+			return nil, nil, fmt.Errorf("invalid grant start")
 		}
 		expiresAt, err := time.Parse(time.RFC3339Nano, grant.EndsAt)
 		if err != nil {
-			return nil, fmt.Errorf("invalid grant expiry")
+			return nil, nil, fmt.Errorf("invalid grant expiry")
 		}
 		if !expiresAt.After(now) || startsAt.After(now) {
 			continue
 		}
-		if len(credits)+left > 100 {
-			return nil, fmt.Errorf("too many active grants")
+		kind := grantWeekly
+		if grant.Type != nil {
+			kind = *grant.Type
+		}
+		var credits *[]time.Time
+		switch kind {
+		case grantWeekly:
+			credits = &weekly
+		case grantFable:
+			credits = &fable
+		default:
+			continue
+		}
+		if len(weekly)+len(fable)+left > 100 {
+			return nil, nil, fmt.Errorf("too many active grants")
 		}
 		for range left {
-			credits = append(credits, expiresAt)
+			*credits = append(*credits, expiresAt)
 		}
 	}
-	return credits, nil
+	return weekly, fable, nil
 }

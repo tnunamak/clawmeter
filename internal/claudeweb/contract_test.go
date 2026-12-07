@@ -31,7 +31,8 @@ const later = new Date(now + 10 * 86400000).toISOString();
 const data = {
   "https://claude.ai/api/organizations": [{ uuid: "org-odl" }],
   "https://claude.ai/api/organizations/org-odl/usage": { cedar_ember: { eligible: true, grants: [
-    { resets_left: 1, starts_at: "2026-01-01T00:00:00Z", ends_at: later, paused: false }] } },
+    { resets_left: 1, starts_at: "2026-01-01T00:00:00Z", ends_at: later, paused: false, type: "weekly" },
+    { resets_left: 3, starts_at: "2026-01-01T00:00:00Z", ends_at: later, paused: false, type: "full" }] } },
   "https://platform.claude.com/api/organizations": [{ uuid: "org-api", name: "Example", capabilities: ["api"] }],
   "https://platform.claude.com/api/organizations/org-api/prepaid/credits": {
     amount: 19989, amount_without_scoped_credits: 100, currency: "usd", balance: { credits: { exponent: 2 } }, tranches: [],
@@ -81,8 +82,8 @@ const getJSON = async url => {
 		}
 	}
 	summary, err := ReadSummaryFor("claude:odl")
-	if err != nil || len(summary.Credits) != 1 {
-		t.Fatalf("resets summary = %+v, %v", summary, err)
+	if err != nil || len(summary.Credits) != 1 || len(summary.FableCredits) != 3 {
+		t.Fatalf("resets summary = %+v, %v; want 1 weekly and 3 Fable resets", summary, err)
 	}
 	pools, err := ReadAPICreditPools()
 	if err != nil || len(pools) != 1 || pools[0].Balance != 19988 || pools[0].LinkedTarget != "claude:odl" {

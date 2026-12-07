@@ -86,8 +86,13 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
       for (const grant of offered) {
         if (!Number.isInteger(grant?.resets_left) || grant.resets_left < 0 || (grant.resets_left > 0 &&
             (typeof grant.paused !== "boolean" || !timestamp(grant.starts_at) || !timestamp(grant.ends_at) ||
-              Date.parse(grant.starts_at) >= Date.parse(grant.ends_at)))) changed();
-        grants.push({ resets_left: grant.resets_left, starts_at: grant.starts_at, ends_at: grant.ends_at, paused: grant.paused });
+              Date.parse(grant.starts_at) >= Date.parse(grant.ends_at))) ||
+            (grant.type !== undefined && typeof grant.type !== "string")) changed();
+        // "weekly" resets the week; "full" is a Fable reset, which refills only
+        // the Fable allowance. The receiver counts them apart.
+        const forwarded = { resets_left: grant.resets_left, starts_at: grant.starts_at, ends_at: grant.ends_at, paused: grant.paused };
+        if (typeof grant.type === "string") forwarded.type = grant.type.slice(0, 32);
+        grants.push(forwarded);
       }
       // Date each organization by its own read; a slow poll must not age later ones.
       const observed = clock();
@@ -100,7 +105,9 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
       // Count only resets usable now; the receiver gets every grant.
       const usable = grants.filter(grant => grant.resets_left > 0 && !grant.paused &&
         Date.parse(grant.starts_at) <= observed && observed < Date.parse(grant.ends_at));
-      accounts.push({ name, resets: usable.reduce((sum, grant) => sum + grant.resets_left, 0), delivery });
+      const count = type => usable.filter(grant => (grant.type ?? "weekly") === type)
+        .reduce((sum, grant) => sum + grant.resets_left, 0);
+      accounts.push({ name, resets: count("weekly"), fableResets: count("full"), delivery });
     } catch (error) {
       failure ??= error;
       accounts.push({ name, error: String(error?.message || error) });
