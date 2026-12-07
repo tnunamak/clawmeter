@@ -263,7 +263,7 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 			}
 			// Which grants are usable is decided on this computer's clock; the
 			// browser's time only dates the reading.
-			credits, fable, err := activeGrantExpiries(payload.Grants, now)
+			inventory, err := activeGrantExpiries(payload.Grants, now)
 			if err != nil {
 				http.Error(w, msgUnreadable, http.StatusBadRequest)
 				return
@@ -296,11 +296,7 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 				http.Error(w, msgSaveFailed, http.StatusInternalServerError)
 				return
 			}
-			typed := true
-			for _, grant := range payload.Grants {
-				typed = typed && grant.Type != nil
-			}
-			summary := GrantSummary{Credits: credits, FableCredits: fable, Typed: typed, ObservedAt: observedAt, ResetCreditsTarget: matches[0].Key, MatchSalt: salt, MatchHash: AccountHash(salt, payload.Organization),
+			summary := GrantSummary{Credits: inventory.Weekly, FableCredits: inventory.Fable, Typed: !inventory.Untyped, ObservedAt: observedAt, ResetCreditsTarget: matches[0].Key, MatchSalt: salt, MatchHash: AccountHash(salt, payload.Organization),
 				NextCreditAt: parseNextCreditAt(payload.NextCreditAt)}
 			if WriteSummary(summary) != nil {
 				http.Error(w, msgSaveFailed, http.StatusInternalServerError)

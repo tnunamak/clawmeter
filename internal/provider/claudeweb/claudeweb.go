@@ -93,7 +93,7 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 			FetchedAt:         summary.ObservedAt,
 			Snapshot:          true,
 			FableResets:       append([]time.Time(nil), summary.FableCredits...),
-			KindsUnknown:      !summary.Typed,
+			KindsUnknown:      !summary.Typed && len(summary.Credits) > 0,
 		},
 	}, nil
 }

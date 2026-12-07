@@ -17,16 +17,16 @@ import (
 type GrantSummary struct {
 	// Credits are weekly resets, one expiry each; FableCredits are Fable
 	// resets, which refill only the Fable allowance.
-	Credits            []time.Time `json:"credits,omitempty"`
-	FableCredits       []time.Time `json:"fable_credits,omitempty"`
+	Credits      []time.Time `json:"credits,omitempty"`
+	FableCredits []time.Time `json:"fable_credits,omitempty"`
 	// Typed is true when every grant was read with its kind. A reading
 	// from an older extension, or saved before Clawmeter told the kinds
 	// apart, has Fable resets mixed into Credits.
-	Typed bool `json:"typed,omitempty"`
-	ObservedAt         time.Time   `json:"observed_at"`
-	ResetCreditsTarget string      `json:"reset_credits_target"`
-	MatchSalt          string      `json:"match_salt"`
-	MatchHash          string      `json:"match_hash"`
+	Typed              bool      `json:"typed,omitempty"`
+	ObservedAt         time.Time `json:"observed_at"`
+	ResetCreditsTarget string    `json:"reset_credits_target"`
+	MatchSalt          string    `json:"match_salt"`
+	MatchHash          string    `json:"match_hash"`
 	// NextCreditAt is when the plan's monthly API credit next grants, as the
 	// organization reported it with these grants; nil when it did not.
 	NextCreditAt *time.Time `json:"next_credit_at,omitempty"`

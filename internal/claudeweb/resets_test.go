@@ -24,14 +24,14 @@ var testAccounts = []Account{
 func TestGrantInventoryCountsOnlyStartedUnpausedUnexpiredCredits(t *testing.T) {
 	now := time.Now().UTC()
 	paused, active := true, false
-	credits, _, err := activeGrantExpiries([]grantPayload{
+	inventory, err := activeGrantExpiries([]grantPayload{
 		{ResetsLeft: new(2), StartsAt: now.Add(-time.Hour).Format(time.RFC3339Nano), EndsAt: now.Add(24 * time.Hour).Format(time.RFC3339Nano), Paused: &active},
 		{ResetsLeft: new(1), StartsAt: now.Add(time.Hour).Format(time.RFC3339Nano), EndsAt: now.Add(48 * time.Hour).Format(time.RFC3339Nano), Paused: &active},
 		{ResetsLeft: new(3), StartsAt: now.Add(-time.Hour).Format(time.RFC3339Nano), EndsAt: now.Add(48 * time.Hour).Format(time.RFC3339Nano), Paused: &paused},
 		{ResetsLeft: new(1), StartsAt: now.Add(-48 * time.Hour).Format(time.RFC3339Nano), EndsAt: now.Add(-time.Hour).Format(time.RFC3339Nano), Paused: &active},
 	}, now)
-	if err != nil || len(credits) != 2 {
-		t.Fatalf("credits = %v, %v; want only the 2 active resets", credits, err)
+	if credits := inventory.Weekly; err != nil || len(credits) != 2 || !inventory.Untyped {
+		t.Fatalf("credits = %v, %v; want only the 2 active resets, untyped", credits, err)
 	}
 }
 
@@ -45,7 +45,7 @@ func TestGrantInventorySeparatesWeeklyAndFableResets(t *testing.T) {
 		return grantPayload{ResetsLeft: new(left), StartsAt: "2026-11-20T00:00:00Z", EndsAt: ends, Paused: &active, Type: kind}
 	}
 	weekly, full, other := "weekly", "full", "monthly"
-	got, fable, err := activeGrantExpiries([]grantPayload{
+	inventory, err := activeGrantExpiries([]grantPayload{
 		grant(&weekly, 1, "2026-12-10T22:00:00Z"),
 		grant(&weekly, 1, "2026-12-16T04:59:00Z"),
 		grant(&full, 3, "2027-03-09T07:59:00Z"),
@@ -55,6 +55,7 @@ func TestGrantInventorySeparatesWeeklyAndFableResets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	got, fable := inventory.Weekly, inventory.Fable
 	if len(got) != 3 {
 		t.Errorf("weekly = %v; want the 2 weekly grants and the untyped one", got)
 	}
@@ -63,13 +64,37 @@ func TestGrantInventorySeparatesWeeklyAndFableResets(t *testing.T) {
 	}
 }
 
+// Only a usable grant without its kind makes the count uncertain.
+func TestGrantInventoryIsUntypedOnlyForUsableUntypedGrants(t *testing.T) {
+	now := time.Date(2026, 12, 7, 18, 0, 0, 0, time.UTC)
+	active := false
+	weekly := "weekly"
+	grant := func(kind *string, left int, ends string) grantPayload {
+		return grantPayload{ResetsLeft: new(left), StartsAt: "2026-11-20T00:00:00Z", EndsAt: ends, Paused: &active, Type: kind}
+	}
+	for name, tc := range map[string]struct {
+		grants  []grantPayload
+		untyped bool
+	}{
+		"typed with a spent untyped grant":    {[]grantPayload{grant(&weekly, 1, "2026-12-10T22:00:00Z"), grant(nil, 0, "2026-12-10T22:00:00Z")}, false},
+		"typed with an expired untyped grant": {[]grantPayload{grant(&weekly, 1, "2026-12-10T22:00:00Z"), grant(nil, 1, "2026-12-01T00:00:00Z")}, false},
+		"a usable untyped grant":              {[]grantPayload{grant(&weekly, 1, "2026-12-10T22:00:00Z"), grant(nil, 1, "2026-12-20T00:00:00Z")}, true},
+		"no grants":                           {[]grantPayload{}, false},
+	} {
+		inventory, err := activeGrantExpiries(tc.grants, now)
+		if err != nil || inventory.Untyped != tc.untyped {
+			t.Errorf("%s: untyped = %t, %v; want %t", name, inventory.Untyped, err, tc.untyped)
+		}
+	}
+}
+
 func TestGrantInventoryRejectsUnknownPauseOrSchedule(t *testing.T) {
 	now := time.Now().UTC()
-	if _, _, err := activeGrantExpiries([]grantPayload{{ResetsLeft: new(1), StartsAt: now.Format(time.RFC3339Nano), EndsAt: now.Add(time.Hour).Format(time.RFC3339Nano)}}, now); err == nil {
+	if _, err := activeGrantExpiries([]grantPayload{{ResetsLeft: new(1), StartsAt: now.Format(time.RFC3339Nano), EndsAt: now.Add(time.Hour).Format(time.RFC3339Nano)}}, now); err == nil {
 		t.Fatal("missing paused state accepted")
 	}
 	paused := false
-	if _, _, err := activeGrantExpiries([]grantPayload{{ResetsLeft: new(1), EndsAt: now.Add(time.Hour).Format(time.RFC3339Nano), Paused: &paused}}, now); err == nil {
+	if _, err := activeGrantExpiries([]grantPayload{{ResetsLeft: new(1), EndsAt: now.Add(time.Hour).Format(time.RFC3339Nano), Paused: &paused}}, now); err == nil {
 		t.Fatal("missing start time accepted")
 	}
 }
