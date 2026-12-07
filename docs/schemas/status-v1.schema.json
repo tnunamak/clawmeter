@@ -22,6 +22,24 @@
   },
   "additionalProperties": true,
   "$defs": {
+    "duet_bonus": {
+      "description": "A Claude source's Claude Duet weekly bonus. Start Duet work only while duet_dispatch_allowed is true; while Duet work runs, read it at least every minute and stop the work within a minute of it turning false. balance, weekly_credit and week_resets_at appear only while live.",
+      "type": "object",
+      "required": ["live", "signed_out", "duet_dispatch_allowed", "reason", "max_age_seconds", "margin_usd"],
+      "properties": {
+        "observed_at": { "type": "string", "format": "date-time" },
+        "balance": { "type": "number", "minimum": 0 },
+        "weekly_credit": { "type": "number", "minimum": 0 },
+        "week_resets_at": { "type": "string", "format": "date-time" },
+        "live": { "type": "boolean" },
+        "signed_out": { "type": "boolean" },
+        "duet_dispatch_allowed": { "type": "boolean" },
+        "reason": { "enum": ["ok", "no_reading", "signed_out", "stale", "week_reset", "reset_unknown", "promotion_ending", "promotion_ended", "unavailable", "below_margin"] },
+        "max_age_seconds": { "type": "integer" },
+        "margin_usd": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
     "provider": {
       "type": "object",
       "required": ["maturity"],
@@ -60,7 +78,8 @@
           "additionalProperties": true
         },
         "status": { "type": "object" },
-        "view": { "$ref": "#/$defs/account_view" }
+        "view": { "$ref": "#/$defs/account_view" },
+        "duet_bonus": { "$ref": "#/$defs/duet_bonus" }
       },
       "additionalProperties": true
     },
@@ -77,7 +96,8 @@
         "usage": { "$ref": "#/$defs/usage" },
         "forecast": { "$ref": "#/$defs/provider/properties/forecast" },
         "status": { "type": "object" },
-        "view": { "$ref": "#/$defs/account_view" }
+        "view": { "$ref": "#/$defs/account_view" },
+        "duet_bonus": { "$ref": "#/$defs/duet_bonus" }
       },
       "additionalProperties": true
     },

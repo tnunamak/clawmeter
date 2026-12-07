@@ -10,8 +10,10 @@ const linkStateTTL = 60 * 60 * 1000;
 // keeps only organizations that match a Claude source set up in Clawmeter.
 // A caller that reads several sessions passes one set of organizations
 // already read; one that failed in a session can still be read by the next.
-// links caches each organization's renewal lookup across polls.
-async function readResets(getJSON, now, post = async () => {}, read = new Set(), links = new Map()) {
+// links caches each organization's renewal lookup across polls. postDuet
+// receives each organization's Claude Duet weekly bonus, which the same usage
+// response carries, whether or not the organization has reset grants.
+async function readResets(getJSON, now, post = async () => {}, read = new Set(), links = new Map(), postDuet = async () => {}) {
   const clock = typeof now === "function" ? now : () => now;
   const time = new Date(clock()).getTime();
   if (!Number.isFinite(time)) throw new Error("Invalid poll time");
@@ -64,6 +66,9 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
     const name = String(organization?.name || "Claude").trim().slice(0, 120);
     // One organization's failure must not hide the others.
     try {
+      // A Duet bonus is dated from before the request, so its age is never
+      // understated by the time the request took.
+      const asked = clock();
       let usage;
       try {
         usage = await request(`/api/organizations/${encodeURIComponent(id)}/usage?at_wall=1&skip_spend=1`);
@@ -72,6 +77,7 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
         if (error.status === 403 || error.status === 404) continue;
         throw error;
       }
+      await sendDuet(usage?.maple_sundial, id, asked, postDuet);
       const resets = usage?.cedar_ember;
       if (resets == null) continue;
       const offered = resets.eligible === false ? [] : resets.grants;
@@ -103,6 +109,26 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
   // With no organization read, the whole poll failed.
   if (failure && !payloads.length) throw failure;
   return { status: "ok", payloads, accounts };
+}
+
+// The fields of claude.ai's Duet bonus object that Clawmeter reads. Only
+// these are forwarded, so a new field on claude.ai's side changes nothing.
+const duetFields = ["limit_dollars", "remaining_dollars", "resets_at", "ends_at", "state", "locked_reason", "daily_remaining_dollars"];
+
+// sendDuet posts an organization's Duet bonus, dated when it was asked for.
+// The page read is the only source: no copy is kept, so Clawmeter's freshness
+// limit stops Duet work as soon as reads stop. A read with no bonus object,
+// or one that is not an object, posts a null bonus, which revokes the last
+// one at once.
+async function sendDuet(bonus, organization, asked, postDuet) {
+  let forwarded = null;
+  if (bonus !== null && typeof bonus === "object" && !Array.isArray(bonus)) {
+    forwarded = {};
+    for (const field of duetFields) {
+      if (field in bonus) forwarded[field] = bonus[field];
+    }
+  }
+  await postDuet({ observed_at: new Date(asked).toISOString(), organization, bonus: forwarded });
 }
 
 if (typeof module !== "undefined") module.exports = { readResets };

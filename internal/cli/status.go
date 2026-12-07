@@ -15,6 +15,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/tnunamak/clawmeter/internal/cache"
+	"github.com/tnunamak/clawmeter/internal/claudeweb"
 	"github.com/tnunamak/clawmeter/internal/config"
 	"github.com/tnunamak/clawmeter/internal/forecast"
 	"github.com/tnunamak/clawmeter/internal/format"
@@ -70,6 +71,9 @@ type ProviderFormatter struct {
 	Data              *provider.UsageData
 	Status            *status.ProviderStatus
 	ExplicitlyEnabled bool
+	// DuetBonus is a Claude source's Duet weekly bonus, judged when the
+	// output was built; nil for other sources.
+	DuetBonus *claudeweb.DuetBonus
 }
 
 // tableLayout holds the column widths shared by every provider in the
@@ -323,8 +327,18 @@ func (pf *ProviderFormatter) FormatPlain() string {
 // forecast wording, "est. 100% at reset".
 const plainNoteWidth = 18
 
-// plainLine is the one-line status of the i-th source.
+// plainLine is the status of the i-th source: one line, then its Duet bonus
+// line when Clawmeter has read one.
 func (v outputView) plainLine(i int) string {
+	line := v.sourcePlainLine(i)
+	if duet := duetPlain(v.entries[i].pf.DuetBonus); duet != "" {
+		line += "\n  " + duet
+	}
+	return line
+}
+
+// sourcePlainLine is the one-line status of the i-th source.
+func (v outputView) sourcePlainLine(i int) string {
 	pf := v.entries[i].pf
 	acct := v.account(v.entries[i].key)
 	display := v.display(v.entries[i].key)
@@ -951,6 +965,9 @@ type ProviderJSONOutput struct {
 	// View is the snapshot of the source that Usage describes. It is absent
 	// for a family with several sources and no default source.
 	View *JSONAccountView `json:"view,omitempty"`
+	// DuetBonus is the Claude Duet weekly bonus of the source Usage
+	// describes. Added in v1.
+	DuetBonus *claudeweb.DuetBonus `json:"duet_bonus,omitempty"`
 }
 
 type JSONSourceOutput struct {
@@ -959,6 +976,8 @@ type JSONSourceOutput struct {
 	Forecast *JSONForecast          `json:"forecast,omitempty"`
 	Status   *status.ProviderStatus `json:"status,omitempty"`
 	View     *JSONAccountView       `json:"view,omitempty"`
+	// DuetBonus is this Claude source's Duet weekly bonus. Added in v1.
+	DuetBonus *claudeweb.DuetBonus `json:"duet_bonus,omitempty"`
 }
 type JSONSourceIdentity struct {
 	ID    string `json:"id"`
@@ -1039,7 +1058,7 @@ func (v outputView) jsonDocument(cacheEntry *cache.Entry, now time.Time) ([]byte
 				base.Sources = append(base.Sources, src)
 				if pf.SourceID == "default" {
 					base.Usage, base.Forecast, base.Status = legacyUsage(pf.Data), src.Forecast, pf.Status
-					base.View = src.View
+					base.View, base.DuetBonus = src.View, src.DuetBonus
 				}
 			}
 			out.Providers[family] = base
@@ -1050,7 +1069,7 @@ func (v outputView) jsonDocument(cacheEntry *cache.Entry, now time.Time) ([]byte
 		if pf.Data == nil {
 			// No reading yet: the object carries only the view, whose reading
 			// state is unavailable, so the account is not mistaken for zero use.
-			out.Providers[family] = &ProviderJSONOutput{Maturity: provider.GetMaturity(family), View: v.jsonAccount(v.entries[i].key)}
+			out.Providers[family] = &ProviderJSONOutput{Maturity: provider.GetMaturity(family), View: v.jsonAccount(v.entries[i].key), DuetBonus: pf.DuetBonus}
 			continue
 		}
 
@@ -1058,6 +1077,8 @@ func (v outputView) jsonDocument(cacheEntry *cache.Entry, now time.Time) ([]byte
 			Usage:    legacyUsage(pf.Data),
 			Maturity: provider.GetMaturity(family),
 			View:     v.jsonAccount(v.entries[i].key),
+			// Every source has its own bonus; a family with one source shows it here.
+			DuetBonus: pf.DuetBonus,
 		}
 
 		providerOut.Forecast = forecastFor(v.account(v.entries[i].key))
@@ -1073,7 +1094,7 @@ func (v outputView) jsonDocument(cacheEntry *cache.Entry, now time.Time) ([]byte
 }
 
 func makeJSONSource(pf ProviderFormatter, acct *view.Account) JSONSourceOutput {
-	return JSONSourceOutput{Source: JSONSourceIdentity{ID: pf.SourceID, Label: pf.SourceLabel}, Usage: pf.Data, Forecast: forecastFor(acct), Status: pf.Status}
+	return JSONSourceOutput{Source: JSONSourceIdentity{ID: pf.SourceID, Label: pf.SourceLabel}, Usage: pf.Data, Forecast: forecastFor(acct), Status: pf.Status, DuetBonus: pf.DuetBonus}
 }
 
 func legacyUsage(data *provider.UsageData) *provider.UsageData {
@@ -1169,6 +1190,7 @@ func loadStatusOutput(showAll bool, noHistory ...bool) (*MultiProviderOutput, *c
 	if cacheEntry != nil {
 		output := buildOutputFromCache(registry, cfg, cacheEntry, time.Now())
 		attachResetAnnouncements(output, registry, cfg, time.Now())
+		attachDuetBonus(output, registry, time.Now())
 		if showAll {
 			output.IncludeAllProviders(registry, cfg)
 		} else {
@@ -1223,6 +1245,7 @@ func loadStatusOutput(showAll bool, noHistory ...bool) (*MultiProviderOutput, *c
 	// Build output
 	output := buildOutputFromResult(registry, cfg, result, statuses)
 	attachResetAnnouncements(output, registry, cfg, time.Now())
+	attachDuetBonus(output, registry, time.Now())
 	if showAll {
 		output.IncludeAllProviders(registry, cfg)
 	} else {
@@ -1944,6 +1967,7 @@ func SingleProviderStatusSource(providerName, sourceID string, jsonMode, plainMo
 		output.Providers = append(output.Providers, ProviderFormatter{Name: provider.SourceKey(p), Family: family, SourceID: provider.SourceID(p), SourceLabel: provider.SourceLabel(p), Display: sourceDisplay(p, counts), DisplayName: p.DisplayName(), SourceCount: counts[p.Name()], Data: result.Results[provider.SourceKey(p)], Status: ps})
 	}
 	attachResetAnnouncements(output, registry, cfg, time.Now())
+	attachDuetBonus(output, registry, time.Now())
 
 	if !jsonMode {
 		sortProvidersByName(output.Providers)

@@ -63,10 +63,13 @@ type grantPayload struct {
 	Paused     *bool  `json:"paused"`
 }
 
-// Result is one saved browser reading: Resets or APICredits.
+// Result is one saved browser reading: Resets, APICredits, or a Duet bonus.
 type Result struct {
 	Resets     GrantSummary
 	APICredits APICreditPool
+	// Duet is true for a Duet bonus reading, which callers read from its
+	// file when they show it.
+	Duet bool
 }
 
 // IsResets reports whether the result holds reset grants.

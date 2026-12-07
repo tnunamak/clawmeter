@@ -515,6 +515,8 @@ func onReadyWithConfig(loaded *config.Config) {
 	}
 
 	extensionCtx, stopExtension := context.WithCancel(context.Background())
+	// duetChanged redraws the menu when a Duet bonus reading arrives.
+	duetChanged := make(chan struct{}, 1)
 	publishAPICredits := func() {
 		publishLocalResetSource(&refresher.mu, registry, "claude_api", providerMenus, mReauth, iconPick, mEmpty, mProviderSetup)
 	}
@@ -522,6 +524,13 @@ func onReadyWithConfig(loaded *config.Config) {
 		err := claudeweb.ServeExtension(extensionCtx, func() []claudeweb.Account {
 			return claudewebprovider.Accounts(registry.GetFamily("claude"))
 		}, func(result claudeweb.Result) {
+			if result.Duet {
+				select {
+				case duetChanged <- struct{}{}:
+				default: // a redraw is already queued
+				}
+				return
+			}
 			if result.IsResets() {
 				publishLocalResetSource(&refresher.mu, registry, claudeWebProviderKey(result.Resets.ResetCreditsTarget), providerMenus, mReauth, iconPick, mEmpty, mProviderSetup)
 				return
@@ -546,6 +555,9 @@ func onReadyWithConfig(loaded *config.Config) {
 	statusTicker := time.NewTicker(15 * time.Minute) // status pages checked less often
 	updateTicker := time.NewTicker(updateCheckInterval)
 	loginTicker := time.NewTicker(loginCheckInterval)
+	// A Duet bonus reading counts for three minutes, so its row is redrawn
+	// every minute: when reads stop, the row stops showing a balance.
+	duetTicker := time.NewTicker(time.Minute)
 	go func() {
 		var watch loginWatch
 		for range loginTicker.C {
@@ -572,6 +584,12 @@ func onReadyWithConfig(loaded *config.Config) {
 	go func() {
 		for {
 			select {
+			case <-duetChanged:
+				redrawRetained(providerMenus, mReauth, iconPick, mEmpty, mProviderSetup)
+			case <-duetTicker.C:
+				if duetRowShown(providerMenus) {
+					redrawRetained(providerMenus, mReauth, iconPick, mEmpty, mProviderSetup)
+				}
 			case <-tooltipAppearanceChanged:
 				s.mu.Lock()
 				retained, retainedStatuses := s.lastResults, s.statuses
@@ -893,6 +911,11 @@ type providerMenuItems struct {
 	balanceMoreState  menuItemState
 	balanceActions    []string // per balance row; guarded by trayRenderMu
 	separatorState    menuItemState
+
+	// duetItem shows a Claude source's Duet weekly bonus and opens Claude
+	// Usage, whose open tab keeps the reading current.
+	duetItem  *systray.MenuItem
+	duetState menuItemState
 }
 
 type menuItemState struct {
@@ -1004,6 +1027,11 @@ func createProviderMenuItems(p provider.Provider, explicitlyEnabled bool, connec
 	setMenuItemIcon(announceItem, icons.MenuBlank())
 	announceItem.Hide()
 
+	// A Claude source's Duet weekly bonus follows.
+	duetItem := systray.AddMenuItem("", "Open Claude Usage; an open claude.ai tab keeps the Duet reading current")
+	setMenuItemIcon(duetItem, icons.MenuBlank())
+	duetItem.Hide()
+
 	// "Hide <name>" ends the block. It acts on the whole provider family, as
 	// `clawmeter providers disable` does.
 	hideItem := systray.AddMenuItem("Hide "+p.DisplayName(), "")
@@ -1021,6 +1049,7 @@ func createProviderMenuItems(p provider.Provider, explicitlyEnabled bool, connec
 		resetScheduleStates: []menuItemState{{visible: false, enabled: false, initialized: true}},
 		resetScheduleState:  menuItemState{title: "Expiry schedule", visible: false, enabled: true, initialized: true},
 		announceItem:        announceItem,
+		duetItem:            duetItem,
 		hideItem:            hideItem,
 		connectable:         connectable,
 		windowItems:         windowItems,
@@ -1039,6 +1068,7 @@ func createProviderMenuItems(p provider.Provider, explicitlyEnabled bool, connec
 		statusState:         menuItemState{title: "Loading...", visible: true, enabled: false, initialized: true},
 		resetState:          resetState,
 		announceState:       menuItemState{visible: false, enabled: true, initialized: true},
+		duetState:           menuItemState{visible: false, enabled: true, initialized: true},
 		hideState:           menuItemState{title: "Hide " + p.DisplayName(), visible: false, enabled: true, initialized: true},
 		windowStates:        windowStates,
 		windowAtRisk:        make([]bool, len(windowItems)),
@@ -1058,6 +1088,11 @@ func createProviderMenuItems(p provider.Provider, explicitlyEnabled bool, connec
 	go func() {
 		for range announceItem.ClickedCh {
 			openAnnouncement(menu, openURL)
+		}
+	}()
+	go func() {
+		for range duetItem.ClickedCh {
+			openDuetRow(menu, openURL)
 		}
 	}()
 	go func() {
@@ -1136,6 +1171,7 @@ func hideProviderMenu(menu *providerMenuItems) {
 	setMenuItemVisible(menu.resetItem, &menu.resetState, false)
 	updateResetExpiryRows(menu, nil, time.Time{})
 	setMenuItemVisible(menu.announceItem, &menu.announceState, false)
+	updateDuetRow(menu, nil)
 	setMenuItemVisible(menu.hideItem, &menu.hideState, false)
 	hideProviderWindows(menu)
 	setProviderSeparatorVisible(menu, false)
@@ -1479,6 +1515,7 @@ func updateUI(results map[string]*provider.UsageData, statuses map[string]*statu
 	// lock first must be the one this render draws.
 	contact := lastExtensionContact()
 	extensionReady := extensionFolderExists()
+	duets := trayDuetBonuses(menus, time.Now())
 
 	results, statuses = lockLatestTrayState(&trayRenderMu)
 	defer trayRenderMu.Unlock()
@@ -1523,6 +1560,7 @@ func updateUI(results map[string]*provider.UsageData, statuses map[string]*statu
 		}
 		updateResetCreditRow(menu, data, now)
 		updateAnnouncementRow(menu, data, now)
+		updateDuetRow(menu, duets[name])
 		if provider.FamilyName(menu.provider) == "claude" {
 			hasClaude = true
 		}

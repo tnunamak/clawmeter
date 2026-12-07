@@ -170,7 +170,7 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 		if !admit(w, r, http.MethodPost, ExtensionOrigins...) {
 			return
 		}
-		if r.URL.Path != "/v1/api-credits" && r.URL.Path != "/v1/resets" && r.URL.Path != "/v1/status" && r.URL.Path != "/v1/openai-api-credits" {
+		if r.URL.Path != "/v1/api-credits" && r.URL.Path != "/v1/resets" && r.URL.Path != "/v1/status" && r.URL.Path != "/v1/openai-api-credits" && r.URL.Path != "/v1/duet-bonus" {
 			http.NotFound(w, r)
 			return
 		}
@@ -228,7 +228,29 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 			contactWritten = now
 		}
 		var result Result
-		if r.URL.Path == "/v1/resets" {
+		if r.URL.Path == "/v1/duet-bonus" {
+			var payload extensionDuetPayload
+			if decoder.Decode(&payload) != nil || decoder.Decode(&trailing) != io.EOF {
+				http.Error(w, msgUnreadable, http.StatusBadRequest)
+				return
+			}
+			if err := saveDuet(payload, accounts, now); errors.Is(err, errDuetIgnored) {
+				w.Header().Set("Clawmeter-Reading", "ignored")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			} else if errors.Is(err, errDuetInvalid) {
+				http.Error(w, msgUnreadable, http.StatusBadRequest)
+				return
+			} else if err != nil {
+				http.Error(w, msgSaveFailed, http.StatusInternalServerError)
+				return
+			}
+			if saved != nil {
+				saved(Result{Duet: true})
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		} else if r.URL.Path == "/v1/resets" {
 			var payload extensionResetsPayload
 			if decoder.Decode(&payload) != nil || decoder.Decode(&trailing) != io.EOF || payload.Organization == "" || payload.Grants == nil {
 				http.Error(w, msgUnreadable, http.StatusBadRequest)
