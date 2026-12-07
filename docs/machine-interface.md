@@ -117,8 +117,9 @@ reading then stops counting when it is 3 minutes old.
 Claude Code's own usage response (`/api/oauth/usage`, read with the Claude
 Code login) has a `maple_sundial` field for the same bonus. As of 2026-12-07 it
 is null for every account, so the bonus needs the browser. Clawmeter checks
-that field on every Claude poll. When it holds a bonus, Clawmeter records the
-time as `oauth_reported_at` and the Duet line says Claude Code now reports it.
+that field on every Claude poll. When the field is not null, readable or not,
+Clawmeter records the time as `oauth_reported_at`, and the Duet line says when
+Claude Code last sent it.
 That report never sets `duet_dispatch_allowed`: it waits until the real data
 has been seen and checked.
 

@@ -30,7 +30,7 @@ func TestOAuthDuetBonusIsShownButNeverAllowsDuet(t *testing.T) {
 	if got.OAuthReportedAt == nil || got.Known || got.Live || got.DispatchAllowed || got.Reason != DuetNoReading {
 		t.Fatalf("an OAuth bonus allowed Duet or became a reading: %+v", got)
 	}
-	if !strings.Contains(got.Summary(), "Claude Code now reports it") {
+	if !strings.Contains(got.Summary(), "Claude Code last sent a Duet field") {
 		t.Fatalf("summary = %q", got.Summary())
 	}
 	// It belongs to the organization it was read for.

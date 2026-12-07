@@ -116,8 +116,8 @@ type DuetBonus struct {
 	Reason     string  `json:"reason"`
 	MaxAgeSecs int     `json:"max_age_seconds"`
 	MarginUSD  float64 `json:"margin_usd"`
-	// OAuthReportedAt is when Claude Code's own usage read last held a Duet
-	// bonus for this organization. It is shown, never used to allow Duet
+	// OAuthReportedAt is when Claude Code's own usage read last had a
+	// non-null Duet field for this organization, readable or not. It is shown, never used to allow Duet
 	// work; see RecordOAuthDuet.
 	OAuthReportedAt *time.Time `json:"oauth_reported_at,omitempty"`
 	// Known is false when Clawmeter has never read a Duet bonus for this
@@ -458,7 +458,7 @@ func writeDuetRevoked(target, organization string, observedAt time.Time) error {
 func (bonus DuetBonus) Summary() string {
 	oauth := ""
 	if bonus.OAuthReportedAt != nil {
-		oauth = " · Claude Code now reports it (" + bonus.OAuthReportedAt.Local().Format("Jan 2 15:04") + "), not used to allow Duet yet"
+		oauth = " · Claude Code last sent a Duet field " + bonus.OAuthReportedAt.Local().Format("Jan 2 15:04") + " (not used to allow Duet)"
 	}
 	if !bonus.Known && !bonus.SignedOut {
 		if oauth != "" {

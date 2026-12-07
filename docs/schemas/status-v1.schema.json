@@ -37,7 +37,7 @@
         "reason": { "enum": ["ok", "no_reading", "signed_out", "stale", "week_reset", "reset_unknown", "promotion_ending", "promotion_ended", "unavailable", "below_margin"] },
         "max_age_seconds": { "type": "integer" },
         "margin_usd": { "type": "number" },
-        "oauth_reported_at": { "type": "string", "format": "date-time", "description": "When Claude Code's own usage read last held a Duet bonus for this organization. Shown only; it never allows Duet work." }
+        "oauth_reported_at": { "type": "string", "format": "date-time", "description": "When Claude Code's own usage read last had a non-null Duet field for this organization, readable or not. Shown only; it never allows Duet work." }
       },
       "additionalProperties": false
     },
