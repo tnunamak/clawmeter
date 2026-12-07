@@ -48,11 +48,6 @@ const (
 	// DuetMarginUSD is the balance kept in reserve: the worst-case spend over
 	// DuetExposure, 5 min x $5/min x 2 sessions = $50.
 	DuetMarginUSD = 50.0
-	// duetReadAllowance is how long a read can take before its post reaches
-	// Clawmeter: the extension's 20-second request timeout plus the post.
-	// A reading from a browser clock ahead of this one is dated this much
-	// before its arrival, since its own time can't be trusted.
-	duetReadAllowance = 30 * time.Second
 )
 
 // Reasons DuetBonus.DispatchAllowed is false.
@@ -186,7 +181,8 @@ func EvaluateDuet(reading *DuetReading, signedOut, now time.Time) DuetBonus {
 	observed := reading.ObservedAt
 	out.Known, out.ObservedAt = true, &observed
 	switch age := now.Sub(observed); {
-	case signedOut.After(observed):
+	case !signedOut.IsZero() && !signedOut.Before(observed):
+		// A sign-out at the same moment as the reading wins.
 		out.SignedOut, out.Reason = true, DuetSignedOut
 		return out
 	case age < 0 || age >= DuetMaxAge:
@@ -363,15 +359,11 @@ func saveDuet(payload extensionDuetPayload, accounts func() []Account, now time.
 	if err != nil {
 		return errDuetInvalid
 	}
-	// A browser clock ahead of this one must not make a reading look newer.
-	if observedAt.After(now) {
-		observedAt = now.Add(-duetReadAllowance)
-	}
 	if payload.SignedOut {
 		if payload.Organization != "" || !payload.absent() {
 			return errDuetInvalid
 		}
-		return writeDuetSignedOut(observedAt)
+		return writeDuetSignedOut(earlier(observedAt, now))
 	}
 	if payload.Organization == "" {
 		return errDuetInvalid
@@ -389,35 +381,37 @@ func saveDuet(payload extensionDuetPayload, accounts func() []Account, now time.
 		target = matches[0].Key
 	}
 	var reading DuetReading
-	if payload.absent() {
-		err = errDuetAbsent
-	} else if bonus, decodeErr := decodeDuetBonus(payload.Bonus); decodeErr != nil {
-		err = fmt.Errorf("%w: %v", errDuetInvalid, decodeErr)
-	} else if reading, err = bonus.reading(target, payload.Organization, observedAt); err != nil {
-		err = fmt.Errorf("%w: %v", errDuetInvalid, err)
-	}
-	// A delayed post, for example from another browser profile, must not
-	// replace or revoke a newer reading.
-	newer := false
-	if saved, savedErr := ReadDuetFor(target); savedErr == nil && saved.ObservedAt.After(observedAt) {
-		newer = true
-	}
 	switch {
-	case target == "" && err != nil && !errors.Is(err, errDuetAbsent):
-		return err
-	case target == "":
-		return errDuetIgnored
-	case newer:
-		// The post is still refused if Clawmeter can't read it.
+	case payload.absent():
+		err = errDuetAbsent
+	case observedAt.After(now):
+		// The extension runs on this computer, so a reading dated after it
+		// arrived has a time Clawmeter can't trust.
+		err = fmt.Errorf("%w: reading dated in the future", errDuetInvalid)
+	default:
+		if bonus, decodeErr := decodeDuetBonus(payload.Bonus); decodeErr != nil {
+			err = fmt.Errorf("%w: %v", errDuetInvalid, decodeErr)
+		} else if reading, err = bonus.reading(target, payload.Organization, observedAt); err != nil {
+			err = fmt.Errorf("%w: %v", errDuetInvalid, err)
+		}
+	}
+	if target == "" {
 		if errors.Is(err, errDuetInvalid) {
 			return err
 		}
-		return nil
-	case err != nil:
+		return errDuetIgnored
+	}
+	saved, savedErr := ReadDuetFor(target)
+	if err != nil {
 		// A usage read with no bonus, or one Clawmeter can't read, revokes
-		// the saved reading at once rather than letting it count until it
-		// is stale.
-		if writeErr := writeDuetRevoked(target, payload.Organization, observedAt); writeErr != nil {
+		// the saved reading at once, whatever its order: stopping is always
+		// safe. The revocation keeps the latest time seen, so only a reading
+		// strictly after it can restore a balance.
+		revokedAt := earlier(observedAt, now)
+		if savedErr == nil && saved.ObservedAt.After(revokedAt) {
+			revokedAt = saved.ObservedAt
+		}
+		if writeErr := writeDuetRevoked(target, payload.Organization, revokedAt); writeErr != nil {
 			return writeErr
 		}
 		if errors.Is(err, errDuetAbsent) {
@@ -425,7 +419,20 @@ func saveDuet(payload extensionDuetPayload, accounts func() []Account, now time.
 		}
 		return err
 	}
+	// A delayed reading, for example from another browser profile, must not
+	// replace a newer one, and only a strictly later one replaces a
+	// revocation.
+	if savedErr == nil && (saved.ObservedAt.After(observedAt) || (saved.Revoked && !observedAt.After(saved.ObservedAt))) {
+		return nil
+	}
 	return writeDuet(reading)
+}
+
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }
 
 // writeDuetRevoked saves a dated reading with no balance for target.

@@ -107,6 +107,7 @@ func TestEvaluateDuet(t *testing.T) {
 		{"old sign-out, no reading", nil, fresh.Add(-time.Hour), fresh, DuetNoReading, false},
 		{"signed out after reading", with(nil), observed.Add(30 * time.Second), fresh, DuetSignedOut, false},
 		{"sign-out before reading", with(nil), observed.Add(-time.Second), fresh, DuetOK, true},
+		{"sign-out at the reading's moment", with(nil), observed, fresh, DuetSignedOut, false},
 		{"just under max age", with(nil), time.Time{}, observed.Add(DuetMaxAge - time.Second), DuetOK, true},
 		{"at max age", with(nil), time.Time{}, observed.Add(DuetMaxAge), DuetStale, false},
 		{"hours old", with(nil), time.Time{}, observed.Add(3 * time.Hour), DuetStale, false},
@@ -259,13 +260,25 @@ func TestExtensionSavesDuetForATrackedOrganization(t *testing.T) {
 	if got := DuetBonusFor("claude:dondo", "org-2", time.Now()); got.Known || got.DispatchAllowed {
 		t.Fatalf("after an unreadable bonus = %+v", got)
 	}
-	// A delayed post with no bonus does not revoke a newer reading.
+	// Stopping is always safe, so even a delayed post with no bonus
+	// revokes a newer reading. The revocation keeps the newer time, so the
+	// same reading posted again can't restore it; only a later one can.
 	writeLive()
-	if code := post(duetBody(t, time.Now().Add(-time.Minute), "org-2", nil)); code != 204 {
+	live, err := ReadDuetFor("claude:dondo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code := post(duetBody(t, live.ObservedAt.Add(-time.Minute), "org-2", nil)); code != 204 {
 		t.Fatalf("delayed no-bonus post = %d", code)
 	}
-	if got := DuetBonusFor("claude:dondo", "org-2", time.Now()); !got.DispatchAllowed {
-		t.Fatalf("a delayed no-bonus post revoked a newer reading: %+v", got)
+	if got := DuetBonusFor("claude:dondo", "org-2", time.Now()); got.DispatchAllowed || got.Balance != nil {
+		t.Fatalf("a delayed no-bonus post did not revoke: %+v", got)
+	}
+	if code := post(duetBody(t, live.ObservedAt, "org-2", trimmed())); code != 204 {
+		t.Fatalf("same-time positive post = %d", code)
+	}
+	if got := DuetBonusFor("claude:dondo", "org-2", time.Now()); got.DispatchAllowed {
+		t.Fatalf("a reading at the revocation's time restored the balance: %+v", got)
 	}
 	// A revocation is kept with its time, so a delayed older reading can't
 	// bring the balance back.
@@ -333,7 +346,7 @@ func TestDuetSignOutMarkerOnlyMovesForward(t *testing.T) {
 	}
 }
 
-func TestExtensionDuetClampsABrowserClockAhead(t *testing.T) {
+func TestExtensionDuetRefusesAReadingDatedInTheFuture(t *testing.T) {
 	isolateUserCache(t)
 	accounts := []Account{{Key: "claude", Label: "Claude", OrgUUID: "org-1"}}
 	handler := ExtensionHandler(func() []Account { return accounts }, nil, noToken)
@@ -341,18 +354,18 @@ func TestExtensionDuetClampsABrowserClockAhead(t *testing.T) {
 	raw := forwarded(liveDuetPayload())
 	raw["resets_at"] = now.Add(24 * time.Hour).UTC().Format(time.RFC3339)
 	raw["ends_at"] = now.Add(30 * 24 * time.Hour).UTC().Format(time.RFC3339)
-	// 50 seconds ahead is inside the receiver's tolerance, but must not
-	// extend the reading's life.
-	if code := extensionRequest(handler, "POST", "/v1/duet-bonus", extensionAddress, ExtensionOrigins[0], duetBody(t, now.Add(50*time.Second), "org-1", raw)).Code; code != 204 {
+	post := func(observed time.Time) int {
+		return extensionRequest(handler, "POST", "/v1/duet-bonus", extensionAddress, ExtensionOrigins[0], duetBody(t, observed, "org-1", raw)).Code
+	}
+	if code := post(now); code != 204 {
 		t.Fatalf("save = %d", code)
 	}
-	reading, err := ReadDuetFor("claude")
-	if err != nil {
-		t.Fatal(err)
+	// The extension runs on this computer, so a later time can't be
+	// trusted: the reading is refused and stops Duet.
+	if code := post(time.Now().Add(50 * time.Second)); code != 400 {
+		t.Fatalf("future reading = %d, want 400", code)
 	}
-	// Its own time can't be trusted, so it is dated as early as the read
-	// could have been.
-	if !reading.ObservedAt.Before(now.Add(-duetReadAllowance + time.Second)) {
-		t.Fatalf("observed_at %v, want at least %v before %v", reading.ObservedAt, duetReadAllowance, now)
+	if got := DuetBonusFor("claude", "org-1", time.Now()); got.DispatchAllowed || got.Balance != nil {
+		t.Fatalf("after a future reading = %+v", got)
 	}
 }
