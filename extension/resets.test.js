@@ -205,3 +205,56 @@ test("the link state is read at most once an hour per organization", async () =>
   assert.equal(posts.length, 3);
   assert.equal(posts[1].next_credit_at, "2026-10-24T05:50:06.000Z");
 });
+
+// The Duet bonus object as claude.ai returned it on 2026-12-07.
+const duet = {
+  utilization: 0, resets_at: "2026-12-11T02:00:00+00:00", limit_dollars: 500, used_dollars: 0, remaining_dollars: 500,
+  locked_reason: null, state: "available", ends_at: "2027-01-09T07:59:59+00:00", started: false,
+  daily_limit_dollars: null, daily_remaining_dollars: null, daily_resets_at: null, listed_only: true, terms_url: null,
+};
+
+test("each organization's Duet bonus is posted with only the fields Clawmeter reads, even without reset grants", async () => {
+  const { getJSON } = fixture({
+    "/api/organizations": [{ uuid: "org-max" }, { uuid: "org-other" }, { uuid: "org-api" }],
+    "/api/organizations/org-max/usage?at_wall=1&skip_spend=1": { maple_sundial: duet, cedar_ember: null },
+    "/api/organizations/org-other/usage?at_wall=1&skip_spend=1": { maple_sundial: null, cedar_ember: { eligible: true, grants: [grant] } },
+    "/api/organizations/org-api/usage?at_wall=1&skip_spend=1": 403,
+  });
+  const posts = [];
+  const duets = [];
+  await readResets(getJSON, () => now, async payload => posts.push(payload), new Set(), new Map(), async payload => duets.push(payload));
+  assert.deepEqual(duets, [{
+    observed_at: "2026-10-13T12:00:00.000Z", organization: "org-max",
+    bonus: { limit_dollars: 500, remaining_dollars: 500, resets_at: "2026-12-11T02:00:00+00:00", ends_at: "2027-01-09T07:59:59+00:00",
+      state: "available", locked_reason: null, daily_remaining_dollars: null },
+  }]);
+  // Reset grants are unchanged by the Duet read.
+  assert.deepEqual(posts.map(payload => payload.organization), ["org-other"]);
+});
+
+test("a Duet bonus is read again on every poll, with no copy kept", async () => {
+  const { calls, getJSON } = fixture({
+    "/api/organizations": [{ uuid: "org-max" }],
+    "/api/organizations/org-max/usage?at_wall=1&skip_spend=1": { maple_sundial: duet },
+  });
+  const duets = [];
+  let clock = now;
+  for (let i = 0; i < 2; i++) {
+    await readResets(getJSON, () => clock, async () => {}, new Set(), new Map(), async payload => duets.push(payload));
+    clock += 60 * 1000;
+  }
+  assert.deepEqual(duets.map(payload => payload.observed_at), ["2026-10-13T12:00:00.000Z", "2026-10-13T12:01:00.000Z"]);
+  assert.equal(calls.filter(path => path.includes("/usage")).length, 2);
+});
+
+test("a malformed Duet bonus is not posted", async () => {
+  for (const bad of ["500", [duet], 0]) {
+    const { getJSON } = fixture({
+      "/api/organizations": [{ uuid: "org-max" }],
+      "/api/organizations/org-max/usage?at_wall=1&skip_spend=1": { maple_sundial: bad },
+    });
+    const duets = [];
+    await readResets(getJSON, now, async () => {}, new Set(), new Map(), async payload => duets.push(payload));
+    assert.deepEqual(duets, []);
+  }
+});

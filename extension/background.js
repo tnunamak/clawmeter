@@ -249,7 +249,8 @@ async function check() {
     resetLinks = new Map();
   }
   const resets = await readEverySession("https://claude.ai/*", getJSON,
-    read => readResets(read, Date.now, payload => send("/v1/resets", payload), resetOrganizations, resetLinks));
+    read => readResets(read, Date.now, payload => send("/v1/resets", payload), resetOrganizations, resetLinks,
+      payload => send("/v1/duet-bonus", payload)));
   const resetsRead = resets.results.filter(result => result.status === "ok");
   // Resets and credits are independent; a failure in one never blocks the other.
   if (resetsRead.length) {
@@ -259,6 +260,8 @@ async function check() {
     status.claude = { state: "no_tab" };
   } else if (resets.results.some(result => result.status === "signed_out")) {
     status.claude = { state: "signed_out" };
+    // Clawmeter stops Duet work on a stale reading anyway; this says why.
+    await send("/v1/duet-bonus", { observed_at: new Date().toISOString(), signed_out: true });
   } else {
     status.claude = { state: "error", error: message(resets.results[0].error) };
   }

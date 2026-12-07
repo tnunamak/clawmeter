@@ -91,6 +91,36 @@ Copilot's UTC calendar quotas use the actual month length. Other monthly quotas
 without an established start withhold forecasts; the word `monthly` does not
 establish a 30-day interval.
 
+### Claude Duet weekly bonus
+
+Each Claude source in `clawmeter status --json` and `clawmeter claude --json`
+carries `duet_bonus` (schema `$defs/duet_bonus`). A tool that runs Claude Duet
+work must start it only while `duet_dispatch_allowed` is `true`. While that work
+runs, the tool must read the flag at least once a minute and stop the work
+within a minute of the flag turning `false`. Clawmeter can't stop running work;
+its margin holds only under this contract.
+
+The browser extension reads the bonus from claude.ai's usage response, in an
+open claude.ai tab, once a minute. Clawmeter keeps no other copy and judges the
+saved reading's age each time it prints. The flag is `false`, and `balance`,
+`weekly_credit` and `week_resets_at` are left out, when the reading is missing,
+3 minutes old or older (`max_age_seconds`), from before a weekly reset, or
+followed by a claude.ai sign-out. It is also `false` on a live reading when the
+weekly reset time is unknown, within 5 minutes of the promotion's end, when
+claude.ai marks the bonus unavailable, or when the spendable balance (the weekly
+remainder, or the daily remainder if smaller) is $50 (`margin_usd`) or less.
+`reason` names the cause.
+
+The $50 margin is the assumed worst-case spend over the longest time Duet can
+run on one reading: 3 minutes of reading age, plus 1 minute to recheck, plus
+1 minute to stop. That is 5 minutes × $5 a minute per session × 2 concurrent
+sessions. $5 a minute is an uncached 200k-token Claude Opus 5.5 prompt every
+12 seconds.
+
+When the browser closes, no claude.ai tab is open, or the Clawmeter app stops,
+no new reading arrives. Within 3 minutes the flag turns `false` and stays
+`false` until a claude.ai tab answers again.
+
 ## Provider diagnostics
 
 ```bash
