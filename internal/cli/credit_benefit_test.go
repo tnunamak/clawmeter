@@ -54,8 +54,11 @@ func TestAPIBalanceSurfacesHaveNoQuotaOrInventedForecast(t *testing.T) {
 		t.Fatal("funded balance became quota or disappeared")
 	}
 	later := m.buildView(at.Add(6 * time.Minute))
-	if later.snap.Accounts[0].APICreditBalances[0].Available != nil || !strings.Contains(later.plainLine(0), "last checked balance") {
-		t.Fatal("stale balance advertised usable money")
+	if later.snap.Accounts[0].APICreditBalances[0].Available != nil ||
+		!strings.Contains(later.plainLine(0), "API balance: last checked $1.25") ||
+		!strings.Contains(later.plainLine(0), "not updated since") ||
+		!strings.Contains(later.plainLine(0), "Expiry schedule") {
+		t.Fatal("stale balance hid last-known money or expiry details")
 	}
 	expired := m.buildView(at.Add(time.Hour))
 	if expired.snap.Accounts[0].APICreditBalances[0].Available != nil || !strings.Contains(expired.plainLine(0), "expired since last check") {

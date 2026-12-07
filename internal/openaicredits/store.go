@@ -109,6 +109,8 @@ func (g *Grant) UnmarshalJSON(data []byte) error {
 }
 
 type Benefit struct {
+	// Eligible means this account can claim an offer. A linked benefit can
+	// still carry recurring terms when no new offer is claimable.
 	Eligible        *bool     `json:"eligible"`
 	Currency        string    `json:"currency,omitempty"`
 	Cadence         string    `json:"cadence,omitempty"`
@@ -173,7 +175,11 @@ func (s Snapshot) Validate() error {
 				return errReceipt
 			}
 		} else if b.Currency != "" || b.Cadence != "" || b.PeriodCredit != 0 || b.ClaimableCredit != nil || !b.ExpiresAt.IsZero() {
-			return errReceipt
+			if b.LinkState != "linked" || b.Currency != "USD" || (b.Cadence != "monthly" && b.Cadence != "annual") ||
+				!amount(b.PeriodCredit) || b.PeriodCredit == 0 || b.ClaimableCredit != nil ||
+				(!b.ExpiresAt.IsZero() && !validTime(b.ExpiresAt)) {
+				return errReceipt
+			}
 		}
 	}
 	return nil

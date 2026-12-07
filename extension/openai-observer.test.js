@@ -39,6 +39,23 @@ test("an offer needs an exact account to organization discovery binding, regardl
   assert.match(s.receipts[0].pool,/^[a-f0-9]{64}$/);
   assert.doesNotMatch(JSON.stringify(s.receipts),/org-a|account-a|balance/);
 });
+test("active recurring terms are sent only to the organization linked to that account", async () => {
+  const s=setup();
+  const active={eligible:false,ineligibility_reason:"already_linked",offer:null,
+    benefit:{currency:"USD",cadence:"monthly",period_credit_amount_usd:"200.00",expires_at:"2026-12-15T17:40:08Z"}};
+  await s.read(base+"discovery?account_id=account-a&destination_type=api_org",discovery("org-a"));
+  await s.read(base+"organizations/org-a",{link:null,can_link:true});
+  await s.read(base+"accounts/account-a/benefits/chatgpt_api_credits_promo?destination_type=api_org",active);
+  assert.equal(s.receipts.at(-1).benefit.period_credit,undefined);
+  s.advance(1);
+  await s.read(base+"organizations/org-a",{link:{source_account_id:"account-a"},can_link:false});
+  const receipt=s.receipts.at(-1);
+  assert.equal(receipt.benefit.eligible,false);
+  assert.equal(receipt.benefit.link_state,"linked");
+  assert.equal(receipt.benefit.period_credit,20000);
+  assert.equal(receipt.benefit.currency,"USD");
+  assert.doesNotMatch(JSON.stringify(s.receipts),/account-a|org-a|already_linked/);
+});
 test("link changes have their own observation time and never freshen the offer", async () => {
   const s=setup();
   await s.read(base+"discovery?account_id=account-a&destination_type=api_org",discovery("org-a"));

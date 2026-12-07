@@ -201,6 +201,8 @@ func statusCoverageJSON(t *testing.T) []byte {
 			{Pool: "api", Name: "API", Currency: "USD", Balance: cents, ObservedAt: now,
 				Grants: []provider.APICreditExpiry{{Remaining: cents, ExpiresAt: later}}},
 			{Pool: "no-expiry", Name: "No expiry reported", Currency: "USD", ObservedAt: now},
+			{Pool: "expired-since-check", Name: "Expired since check", Currency: "USD", Balance: cents, ObservedAt: now.Add(-2 * time.Minute),
+				Grants: []provider.APICreditExpiry{{Remaining: 100, ExpiresAt: now.Add(-time.Minute)}, {Remaining: cents, ExpiresAt: later}}},
 		},
 		CreditPools: []provider.UsageCreditPool{{
 			Name: "pool", Organization: "Example", Source: "claude", Plan: "example", MonthlyCredit: cents,
@@ -307,7 +309,10 @@ func TestStatusSchemaRejectsWrongOptionalFieldTypes(t *testing.T) {
 		{"evaluated grant", []any{"providers", "openai", "view", "credit_grants", 0}, []string{"name", "label", "scope", "currency", "state", "used", "limit", "remaining", "utilization", "expires_at"}},
 		{"expired grant", []any{"providers", "openai", "view", "credit_grants", 1}, []string{"last_observed_remaining"}},
 		{"evaluated benefit", []any{"providers", "openai", "view", "credit_benefits", 0}, []string{"state", "text", "action_url"}},
-		{"evaluated API balance", []any{"providers", "openai", "view", "api_credit_balances", 0}, []string{"state", "available", "text", "action_url"}},
+		{"evaluated API balance", []any{"providers", "openai", "view", "api_credit_balances", 0}, []string{"state", "available", "text", "action_url", "expiry_schedule"}},
+		{"API expiry schedule", []any{"providers", "openai", "view", "api_credit_balances", 2, "expiry_schedule"}, []string{"state", "observed_at", "currency", "groups", "expired_groups"}},
+		{"API expiry group", []any{"providers", "openai", "view", "api_credit_balances", 2, "expiry_schedule", "groups", 0}, []string{"expires_at", "remaining", "count"}},
+		{"API expired expiry group", []any{"providers", "openai", "view", "api_credit_balances", 2, "expiry_schedule", "expired_groups", 0}, []string{"expires_at", "remaining", "count"}},
 		{"local account view", []any{"providers", "local", "view"}, []string{"local_model_status"}},
 		{"local status", []any{"providers", "local", "view", "local_model_status"}, []string{"text", "remaining_quota_known", "reset_known", "latest_limit_model", "latest_limit_label", "latest_limit_at"}},
 	}
@@ -320,7 +325,7 @@ func TestStatusSchemaRejectsWrongOptionalFieldTypes(t *testing.T) {
 					t.Fatalf("fixture did not emit %s", field)
 				}
 				object[field] = map[string]any{} // wrong for every scalar and array
-				if field == "announced_reset" || field == "local_model_status" {
+				if field == "announced_reset" || field == "local_model_status" || field == "expiry_schedule" {
 					object[field] = "not an object"
 				}
 				if err := schema.Validate(doc); err == nil {

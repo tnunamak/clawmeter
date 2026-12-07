@@ -47,6 +47,28 @@ func TestReceiptSeparatesFundedBalanceFromBenefitAndLinkTimes(t *testing.T) {
 	}
 }
 
+func TestReceiptCarriesRecurringTermsForALinkedBenefit(t *testing.T) {
+	now := time.Now().UTC()
+	no := false
+	store := &openaicredits.Store{Dir: t.TempDir()}
+	receipt := openaicredits.Snapshot{Pool: strings.Repeat("9", 64), Name: "Synthetic org",
+		Benefit: &openaicredits.Benefit{Eligible: &no, Currency: "USD", Cadence: "monthly", PeriodCredit: 20000,
+			ObservedAt: now, LinkState: "linked"},
+		Link: &openaicredits.Link{State: "linked", ObservedAt: now}}
+	if err := store.Save(receipt, now); err != nil {
+		t.Fatal(err)
+	}
+	data, err := (&Provider{Store: store}).FetchUsage(context.Background())
+	if err != nil || len(data.CreditBenefits) != 1 {
+		t.Fatalf("benefits = %+v, %v", data.CreditBenefits, err)
+	}
+	benefit := data.CreditBenefits[0]
+	if benefit.State(now) != "linked" || benefit.PeriodCredit == nil || *benefit.PeriodCredit != 20000 ||
+		benefit.Summary(now) != "Synthetic org · subscription benefit: linked · $200.00/month" {
+		t.Fatalf("linked benefit = %+v, summary %q", benefit, benefit.Summary(now))
+	}
+}
+
 type fakeCodex struct {
 	key      string
 	benefits []provider.UsageCreditBenefit
@@ -100,7 +122,7 @@ func TestPolledBenefitNeedsNoExtensionAndStaysCurrentBetweenPolls(t *testing.T) 
 		t.Fatalf("fresh until = %v, want the older observation plus the reading age", b.FreshUntil)
 	}
 	// The tray polls every five minutes; the claim must survive until the next poll.
-	if b.State(now.Add(6*time.Minute)) != "claimable" || !strings.HasPrefix(b.Summary(now.Add(6*time.Minute)), "Personal: Claim $200.00") {
+	if b.State(now.Add(6*time.Minute)) != "claimable" || !strings.HasPrefix(b.Summary(now.Add(6*time.Minute)), "Personal · subscription benefit: Claim $200.00") {
 		t.Fatalf("polled claim went stale between polls: %s", b.Summary(now.Add(6*time.Minute)))
 	}
 	if b.State(now.Add(11*time.Minute)) != "stale" || strings.Contains(b.Summary(now.Add(11*time.Minute)), "$") {

@@ -59,6 +59,61 @@ func TestCreditBenefitAndBalanceScheduleOfflineFreshnessAndExpiry(t *testing.T) 
 	}
 }
 
+func TestOpenAIExpiryScheduleMenuKeepsDatedStaleGrantAmounts(t *testing.T) {
+	defer systray.ResetMenu()
+	now := time.Date(2026, 12, 4, 20, 41, 0, 0, time.UTC)
+	observed := now.Add(-31 * time.Minute)
+	expires := now.Add(11 * 24 * time.Hour)
+	data := &provider.UsageData{Provider: "openai_api", APICreditBalances: []provider.UsageAPICreditBalance{{
+		Name: "OpenAI organization", Currency: "USD", Balance: 9306, ObservedAt: observed,
+		Grants: []provider.APICreditExpiry{{Remaining: 7900, ExpiresAt: expires}},
+	}}}
+	menu := createProviderMenuItems(sourceMenuTestProvider{name: "openai_api"}, false, nil, false)
+	updateResetCreditRow(menu, data, now)
+	if !menu.resetScheduleState.visible {
+		t.Fatal("stale grant expiry schedule was hidden")
+	}
+	joined := make([]string, 0, len(menu.resetScheduleStates))
+	for _, state := range menu.resetScheduleStates {
+		if state.visible {
+			joined = append(joined, state.title)
+		}
+	}
+	text := strings.Join(joined, " | ")
+	for _, want := range []string{"OpenAI organization", "Observed", "stale balance reading", "$79.00 API credit remaining", "grant expires"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("expiry schedule missing %q: %s", want, text)
+		}
+	}
+}
+
+func TestOpenAITrayGroupsBalanceAndBenefitUnderOrganizationName(t *testing.T) {
+	defer systray.ResetMenu()
+	now := time.Date(2026, 12, 4, 20, 41, 0, 0, time.UTC)
+	period := int64(20000)
+	data := &provider.UsageData{Provider: "openai_api", FetchedAt: now,
+		APICreditBalances: []provider.UsageAPICreditBalance{{Pool: "same-org", Name: "OpenAI organization", Currency: "USD", Balance: 9306, ObservedAt: now}},
+		CreditBenefits: []provider.UsageCreditBenefit{{Pool: "same-org", Name: "Personal", LinkState: "linked", LinkObservedAt: now,
+			Currency: "USD", PeriodCredit: &period, Cadence: "monthly", ObservedAt: now, ExpiresAt: now.Add(11 * 24 * time.Hour)}},
+	}
+	snap := view.Build(view.Inputs{Results: map[string]*provider.UsageData{"openai_api": data}}, now)
+	menu := createProviderMenuItems(sourceMenuTestProvider{name: "openai_api"}, false, nil, false)
+	rows := showBalanceRows(menu, accountNamed(snap, "openai_api"), nil, now)
+	if rows != 2 || !strings.HasSuffix(menu.headerState.title, " · Personal") {
+		t.Fatalf("organization group = header %q, rows %d", menu.headerState.title, rows)
+	}
+	wants := []string{"subscription benefit:", "API balance:"}
+	for i, want := range wants {
+		state := menu.balanceStates[i]
+		if !state.visible || !strings.Contains(state.title, want) || strings.Contains(state.title, "Personal") {
+			t.Fatalf("row %d = %+v, want one detail label under the shared organization header", i, state)
+		}
+	}
+	if menu.balanceActions[1] != provider.OpenAIAPIBillingURL {
+		t.Fatalf("balance row action = %q", menu.balanceActions[1])
+	}
+}
+
 func TestOpenAIOfflineTimerRepaintsWithoutProviderPoll(t *testing.T) {
 	for _, scenario := range []string{"freshness", "link freshness", "offer expiry", "grant expiry"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -135,10 +190,10 @@ func TestOpenAIOfflineTimerRepaintsWithoutProviderPoll(t *testing.T) {
 						if !strings.Contains(balance, "expired since last check") || !strings.Contains(benefit, "Claim $35.00") {
 							t.Fatalf("independent expiry repaint: balance=%s benefit=%s", balance, benefit)
 						}
-					} else if strings.Contains(benefit, "Claim $") || !strings.Contains(benefit, "Check API credit benefit") {
+					} else if strings.Contains(benefit, "Claim $") || !strings.Contains(benefit, "Check subscription benefit") {
 						t.Fatalf("offline claim survived %s: %s", scenario, benefit)
 					}
-					if scenario == "freshness" && !strings.Contains(balance, "last checked balance") {
+					if scenario == "freshness" && !strings.Contains(balance, "not updated since") {
 						t.Fatalf("stale balance survived offline callback: %s", balance)
 					}
 					return

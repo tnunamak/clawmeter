@@ -170,15 +170,18 @@ func getProductLinks(ctx context.Context, token, accountID, path string, query u
 	return at, nil
 }
 
+type benefitTerms struct {
+	Currency  string          `json:"currency"`
+	Cadence   string          `json:"cadence"`
+	Period    string          `json:"period_credit_amount_usd"`
+	Claimable string          `json:"claimable_credit_amount_usd"`
+	ExpiresAt json.RawMessage `json:"expires_at"`
+}
+
 type benefitOffer struct {
-	Eligible *bool `json:"eligible"`
-	Offer    *struct {
-		Currency  string          `json:"currency"`
-		Cadence   string          `json:"cadence"`
-		Period    string          `json:"period_credit_amount_usd"`
-		Claimable string          `json:"claimable_credit_amount_usd"`
-		ExpiresAt json.RawMessage `json:"expires_at"`
-	} `json:"offer"`
+	Eligible *bool         `json:"eligible"`
+	Offer    *benefitTerms `json:"offer"`
+	Benefit  *benefitTerms `json:"benefit"`
 }
 
 // benefit applies the extension's rules (extension/openai.js): an eligible
@@ -189,6 +192,26 @@ func (o benefitOffer) benefit(observed time.Time) (provider.UsageCreditBenefit, 
 	}
 	b := provider.UsageCreditBenefit{Eligibility: "ineligible", LinkState: "unknown", ObservedAt: observed}
 	if !*o.Eligible {
+		active := o.Benefit
+		if active == nil {
+			return b, nil
+		}
+		if active.Currency != "USD" || (active.Cadence != "monthly" && active.Cadence != "annual") {
+			return b, errMalformedAPIBenefit
+		}
+		period, okPeriod := usdCents(active.Period)
+		if !okPeriod || period <= 0 {
+			return b, errMalformedAPIBenefit
+		}
+		b.Currency, b.Cadence = "USD", active.Cadence
+		b.PeriodCredit = &period
+		if len(active.ExpiresAt) > 0 && strings.TrimSpace(string(active.ExpiresAt)) != "null" {
+			expires, err := benefitExpiry(active.ExpiresAt)
+			if err != nil {
+				return b, errMalformedAPIBenefit
+			}
+			b.ExpiresAt = expires.UTC()
+		}
 		return b, nil
 	}
 	offer := o.Offer

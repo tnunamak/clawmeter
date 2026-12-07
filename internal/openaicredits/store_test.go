@@ -143,9 +143,14 @@ func TestOfferIsNotBalanceAndExpiredOfferIsValid(t *testing.T) {
 	if r.Validate() != nil {
 		t.Fatal("false eligible rejected")
 	}
-	r.Benefit.Currency = "USD"
+	r.Benefit = &Benefit{Eligible: &no, Currency: "USD", Cadence: "monthly", PeriodCredit: 20000,
+		ExpiresAt: clock().Add(time.Hour), ObservedAt: clock(), LinkState: "linked"}
+	if r.Validate() != nil {
+		t.Fatal("linked active benefit terms rejected")
+	}
+	r.Benefit.LinkState = "unlinked"
 	if r.Validate() == nil {
-		t.Fatal("false eligible with misleading money fields accepted")
+		t.Fatal("active terms on an unlinked organization accepted")
 	}
 }
 func TestHistoricalReadsMalformedAndPoolMismatch(t *testing.T) {

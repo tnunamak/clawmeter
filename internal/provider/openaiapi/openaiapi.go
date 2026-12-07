@@ -1,9 +1,10 @@
 // Package openaiapi shows OpenAI API credit: the ChatGPT subscription benefit
 // and the funded balance of each API organization. The benefit is read through
-// each Codex source's ChatGPT login on every poll. The funded balance is
-// readable only with a Platform browser session, so it comes from receipts the
-// browser extension saved. Nothing here calls inference or links, claims or
-// buys credit.
+// each Codex source's ChatGPT login on every poll when account discovery includes
+// the API organization. An already-linked organization omitted by discovery can
+// be bound through a browser receipt. The funded balance is readable only with a
+// Platform browser session, so it also comes from extension receipts. Nothing
+// here calls inference or links, claims or buys credit.
 package openaiapi
 
 import (
@@ -194,6 +195,8 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 			benefit := provider.UsageCreditBenefit{Name: receipt.Name, Pool: receipt.Pool, Eligibility: "ineligible", LinkState: "unknown", Currency: b.Currency, Claimable: b.ClaimableCredit, Cadence: b.Cadence, ExpiresAt: b.ExpiresAt, ObservedAt: b.ObservedAt}
 			if *b.Eligible {
 				benefit.Eligibility = "eligible"
+			}
+			if b.PeriodCredit > 0 {
 				amount := b.PeriodCredit
 				benefit.PeriodCredit = &amount
 			}

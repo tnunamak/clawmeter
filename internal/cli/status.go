@@ -282,6 +282,12 @@ func (v outputView) colorLines(i int, layout tableLayout) []string {
 				addSpan("  " + detail)
 			}
 		}
+		if details := apiCreditExpiryDetails(pf.Data, now); len(details) > 0 {
+			addSpan("Expiry schedule:")
+			for _, detail := range details {
+				addSpan("  " + detail)
+			}
+		}
 		if announced := announcementSummary(pf.Data, now); announced != "" {
 			addSpan(announced)
 		}
@@ -427,12 +433,14 @@ func (v outputView) sourcePlainLine(i int) string {
 		return fmt.Sprintf("%s: %s%s\n  %s", display, prefix, suffix, strings.Join(parts, "\n  "))
 	}
 	line := fmt.Sprintf("%s: %s%s%s", display, prefix, strings.Join(parts, "  "), suffix)
-	if details := resetCreditDetails(pf.Data, now); len(details) > 0 {
+	details := resetCreditDetails(pf.Data, now)
+	details = append(details, apiCreditExpiryDetails(pf.Data, now)...)
+	if len(details) > 0 {
 		line += "\n  Expiry schedule:\n    " + strings.Join(details, "\n    ")
 	}
 	if announced := announcementSummary(pf.Data, now); announced != "" {
 		separator := "  "
-		if len(resetCreditDetails(pf.Data, now)) > 0 {
+		if len(details) > 0 {
 			separator = "\n  "
 		}
 		line += separator + announced
@@ -512,6 +520,35 @@ func resetCreditDetails(data *provider.UsageData, now time.Time) []string {
 	return data.ResetCredits.ExpirySchedule(now).Details(time.Local)
 }
 
+func apiCreditExpiryDetails(data *provider.UsageData, now time.Time) []string {
+	if data == nil {
+		return nil
+	}
+	var lines []string
+	for _, balance := range data.APICreditBalances {
+		details := balance.ExpirySchedule(now).Details(time.Local)
+		if len(details) == 0 {
+			continue
+		}
+		name := balance.Name
+		if name == "" {
+			name = "OpenAI organization"
+		}
+		lines = append(lines, name)
+		if !balance.ObservedAt.IsZero() {
+			lines = append(lines, "Observed "+balance.ObservedAt.Local().Format("Jan 2, 2006 15:04 MST (UTC-07:00)"))
+		}
+		switch balance.State(now) {
+		case "stale":
+			lines = append(lines, "Grant amounts are from a stale balance reading")
+		case "expired_since_check":
+			lines = append(lines, "One or more grants expired since this balance reading")
+		}
+		lines = append(lines, details...)
+	}
+	return lines
+}
+
 // announcementSummary is the announced-reset line. Attachment has already
 // decided that it bears on this account; the empty string means it does not.
 func announcementSummary(data *provider.UsageData, now time.Time) string {
@@ -531,6 +568,12 @@ func appendSnapshotLines(lines []string, data *provider.UsageData, layout tableL
 	for _, pool := range data.CreditPools {
 		lines = append(lines, layout.span("", pool.Name+": "+pool.Summary(now)))
 	}
+	if details := apiCreditExpiryDetails(data, now); len(details) > 0 {
+		lines = append(lines, layout.span("", "Expiry schedule:"))
+		for _, detail := range details {
+			lines = append(lines, layout.span("", "  "+detail))
+		}
+	}
 	return lines
 }
 
@@ -543,6 +586,9 @@ func appendSnapshotsPlain(line string, data *provider.UsageData, now time.Time) 
 	}
 	for _, pool := range data.CreditPools {
 		line += "  " + pool.Name + ": " + pool.Summary(now)
+	}
+	if details := apiCreditExpiryDetails(data, now); len(details) > 0 {
+		line += "\n  Expiry schedule:\n    " + strings.Join(details, "\n    ")
 	}
 	return line
 }

@@ -1,7 +1,8 @@
 "use strict";
 
 // Observe only the billing page's own GETs. No credentials are read, replayed,
-// or forwarded. Each offer is bound through discovery to an exact API org.
+// or forwarded. Offers bind to an exact API org through discovery or the
+// source_account_id on an already-linked organization response.
 function createOpenAICollector({ emit, hash, now = Date.now }) {
   const accounts = new Map(), organizations = new Map();
   const id = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value);
@@ -15,13 +16,42 @@ function createOpenAICollector({ emit, hash, now = Date.now }) {
     const state = record(organizations, org);
     await emit({ pool: await hash("clawmeter:openai-api-org:v1:" + org), name: state.name || "OpenAI organization", ...section });
   }
-  async function offer(account) {
-    if (!account.offer || !fresh(account.offerAt) || !fresh(account.discoveryAt)) return;
-    for (const destination of account.destinations || []) {
+  async function offer(accountID, account) {
+    if (!account.offer || !fresh(account.offerAt)) return;
+    const destinations = new Map();
+    if (fresh(account.discoveryAt)) {
+      for (const destination of account.destinations || []) {
+        const link = organizations.get(destination.org);
+        const linkIsFresh = link && fresh(link.linkAt);
+        const linkMatches = linkIsFresh && (link.linkState !== "linked" || link.sourceAccountID === accountID);
+        destinations.set(destination.org, {
+          name: destination.name,
+          observedAt: linkMatches ? link.linkAt : account.discoveryAt,
+          linkState: linkMatches ? link.linkState : "unknown",
+        });
+      }
+    }
+    // Discovery may omit an organization after it has been linked. Its fresh
+    // organization response still binds it to the account that received the offer.
+    for (const [org, state] of organizations) {
+      if (state.sourceAccountID !== accountID || state.linkState !== "linked" || !fresh(state.linkAt)) continue;
+      destinations.set(org, {name: state.name || "OpenAI organization", observedAt: state.linkAt, linkState: "linked"});
+    }
+    for (const [org, destination] of destinations) {
       // The aggregate receipt is only as fresh as its oldest binding input.
-      const at = Math.min(account.offerAt, account.discoveryAt);
-      const benefit = { ...normalizeOpenAIBenefit(account.offer, at), link_state: "unknown" };
-      await send(destination.org, { benefit });
+      const at = Math.min(account.offerAt, destination.observedAt);
+      const benefit = normalizeOpenAIBenefit(account.offer, at);
+      // Active terms are meaningful only for the organization OpenAI says is
+      // already linked. An unlinked destination may still have a separate
+      // claim offer, but must not inherit the account's active subscription.
+      if (!benefit.eligible && destination.linkState !== "linked") {
+        delete benefit.currency;
+        delete benefit.cadence;
+        delete benefit.period_credit;
+        delete benefit.expires_at;
+      }
+      benefit.link_state = destination.linkState;
+      await send(org, { benefit });
     }
   }
   return async function observe({ url, method = "GET", organization, body, at }) {
@@ -42,8 +72,15 @@ function createOpenAICollector({ emit, hash, now = Date.now }) {
       const state = record(organizations, match[1]);
       if (state.linkAt >= at) return;
       const linked = body.link !== null && typeof body.link === "object" && !Array.isArray(body.link);
-      const link = { state: linked ? "linked" : body.link === null && body.can_link ? "unlinked" : "unknown", observed_at: new Date(at).toISOString() };
-      await send(match[1], { link }); state.linkAt = at;
+      const previousAccountID = state.sourceAccountID;
+      state.linkState = linked ? "linked" : body.link === null && body.can_link ? "unlinked" : "unknown";
+      state.sourceAccountID = linked && id(body.link.source_account_id) ? body.link.source_account_id : "";
+      state.linkAt = at;
+      const link = { state: state.linkState, observed_at: new Date(at).toISOString() };
+      await send(match[1], { link });
+      for (const accountID of new Set([previousAccountID, state.sourceAccountID])) {
+        if (accountID) await offer(accountID, record(accounts, accountID));
+      }
       return;
     }
     match = u.pathname.match(/^\/backend-api\/product-account-links\/accounts\/([A-Za-z0-9_-]{1,160})\/benefits\/chatgpt_api_credits_promo$/);
@@ -52,7 +89,7 @@ function createOpenAICollector({ emit, hash, now = Date.now }) {
       const account = record(accounts, match[1]);
       if (account.offerAt >= at) return;
       account.offer = body; account.offerAt = at;
-      await offer(account); return;
+      await offer(match[1], account); return;
     }
     if (u.pathname !== "/backend-api/product-account-links/discovery" || u.searchParams.get("destination_type") !== "api_org") return;
     const accountID = u.searchParams.get("account_id");
@@ -63,7 +100,7 @@ function createOpenAICollector({ emit, hash, now = Date.now }) {
     if (account.discoveryAt >= at) return;
     account.destinations = destinations; account.discoveryAt = at;
     for (const d of destinations) record(organizations, d.org).name = d.name;
-    await offer(account);
+    await offer(accountID, account);
   };
 }
 

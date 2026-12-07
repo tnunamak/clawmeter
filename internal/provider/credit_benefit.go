@@ -6,9 +6,10 @@ import "time"
 // never activates a benefit or changes the receiving organization.
 const OpenAIAPIBillingURL = "https://platform.openai.com/settings/organization/billing/overview"
 
-// UsageCreditBenefit is an observed offer, not funded credit or usable quota.
-// Monetary amounts are cents. Each offer has its own observation time, so a
-// balance refresh cannot make an old eligibility decision current.
+// UsageCreditBenefit is observed subscription metadata, not funded credit or
+// usable quota. It may describe a claimable offer or the terms of a linked
+// benefit. Monetary amounts are cents. Each reading has its own observation
+// time, so a balance refresh cannot make an old eligibility decision current.
 type UsageCreditBenefit struct {
 	Name           string    `json:"name,omitempty"`
 	Pool           string    `json:"pool,omitempty"`
@@ -39,12 +40,14 @@ func (b UsageCreditBenefit) current(observed, now time.Time) bool {
 	return !observed.IsZero() && !observed.After(now) && now.Before(b.CurrentUntil(observed))
 }
 
-// State evaluates the claim against the clock, not the provider's last poll.
+// State evaluates whether the reading is current and can be acted on.
 func (b UsageCreditBenefit) State(now time.Time) string {
-	// An aged or future link time is unknown, so a stale link cannot hide a fresh
-	// offer behind the linked state. An unstamped link is kept, as the offer path keeps it.
 	if b.LinkState == "linked" {
-		if !b.LinkObservedAt.IsZero() && !b.current(b.LinkObservedAt, now) {
+		observed := b.LinkObservedAt
+		if observed.IsZero() {
+			observed = b.ObservedAt
+		}
+		if !b.current(observed, now) {
 			return "unknown"
 		}
 		return "linked"
@@ -75,37 +78,87 @@ func (b UsageCreditBenefit) State(now time.Time) string {
 // Summary is shared by the tray and CLI. It never presents an offer as a
 // remaining balance, or keeps an expired/stale claim action alive.
 func (b UsageCreditBenefit) Summary(now time.Time) string {
-	if b.Name != "" {
-		name := b.Name
-		b.Name = ""
-		text := b.Summary(now)
-		if text != "" {
-			return name + ": " + text
-		}
-		return ""
-	}
 	if b.quiet(now) {
 		return ""
 	}
+	name := openAICreditName(b.Name)
 	switch b.State(now) {
 	case "claimable":
 		period := "month"
 		if b.Cadence == "annual" {
 			period = "year"
 		}
-		return "Claim " + formatMinorUnits(int(*b.Claimable), b.Currency) + " in API credits (" +
+		return name + " · subscription benefit: Claim " + formatMinorUnits(int(*b.Claimable), b.Currency) + " in API credits (" +
 			formatMinorUnits(int(*b.PeriodCredit), b.Currency) + "/" + period + ") · offer expires " + expiryTime(b.ExpiresAt, now) + "…"
 	case "linked":
-		return "API credit benefit linked"
+		return name + " · subscription benefit: " + b.linkedSummary(now, false, time.Time{}, true)
+	case "unknown":
+		observed := b.LinkObservedAt
+		linkObserved := !observed.IsZero()
+		if observed.IsZero() {
+			observed = b.ObservedAt
+		}
+		if b.LinkState == "linked" && !observed.IsZero() && !observed.After(now) {
+			return name + " · subscription benefit: " + b.linkedSummary(now, true, observed, linkObserved)
+		}
+		return name + " · Check subscription benefit…"
 	default:
-		return "Check API credit benefit…"
+		return name + " · Check subscription benefit…"
 	}
+}
+
+func (b UsageCreditBenefit) linkedSummary(now time.Time, stale bool, observed time.Time, linkObserved bool) string {
+	text := "linked"
+	if stale {
+		text = "last checked linked"
+		if !linkObserved {
+			text = "last benefit reading said linked"
+		}
+	}
+	if b.Currency == "USD" && b.PeriodCredit != nil && *b.PeriodCredit > 0 &&
+		(b.Cadence == "monthly" || b.Cadence == "annual") {
+		period := "month"
+		if b.Cadence == "annual" {
+			period = "year"
+		}
+		credit := formatMinorUnits(int(*b.PeriodCredit), b.Currency)
+		text += " · " + credit + "/" + period
+		if !b.ExpiresAt.IsZero() {
+			if b.ExpiresAt.After(now) && stale {
+				text += " · last cycle end " + expiryTime(b.ExpiresAt, now)
+			} else if b.ExpiresAt.After(now) {
+				// OpenAI says linked grants renew at the subscription boundary,
+				// provided the benefit and subscription remain eligible.
+				text += " · next cycle's " + credit + " credit expected at renewal " + expiryTime(b.ExpiresAt, now) + " if eligible"
+			} else {
+				text += " · "
+				if stale {
+					text += "last cycle ended "
+				} else {
+					text += "cycle ended "
+				}
+				text += expiryTime(b.ExpiresAt, now)
+				if !stale {
+					text += " · Open OpenAI billing…"
+				}
+			}
+		}
+	}
+	if stale {
+		updated := "not updated since "
+		if !linkObserved {
+			updated = "benefit reading not updated since "
+		}
+		text += " · " + updated + shortDate(observed, now) + " · Open OpenAI billing…"
+	}
+	return text
 }
 
 // ActionURL opens an account-aware provider UI for the user to review. The
 // collector does not accept action URLs from page messages or cached input.
 func (b UsageCreditBenefit) ActionURL(now time.Time) string {
-	if b.quiet(now) || b.State(now) == "linked" {
+	state := b.State(now)
+	if b.quiet(now) || (state == "linked" && b.ExpiresAt.After(now)) {
 		return ""
 	}
 	return OpenAIAPIBillingURL
