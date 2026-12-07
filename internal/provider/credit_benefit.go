@@ -43,11 +43,7 @@ func (b UsageCreditBenefit) current(observed, now time.Time) bool {
 // State evaluates whether the reading is current and can be acted on.
 func (b UsageCreditBenefit) State(now time.Time) string {
 	if b.LinkState == "linked" {
-		observed := b.LinkObservedAt
-		if observed.IsZero() {
-			observed = b.ObservedAt
-		}
-		if !b.current(observed, now) {
+		if !b.current(b.linkedObservedAt(), now) {
 			return "unknown"
 		}
 		return "linked"
@@ -93,11 +89,8 @@ func (b UsageCreditBenefit) Summary(now time.Time) string {
 	case "linked":
 		return name + " · subscription benefit: " + b.linkedSummary(now, false, time.Time{}, true)
 	case "unknown":
-		observed := b.LinkObservedAt
-		linkObserved := !observed.IsZero()
-		if observed.IsZero() {
-			observed = b.ObservedAt
-		}
+		observed := b.linkedObservedAt()
+		linkObserved := !b.LinkObservedAt.IsZero() && observed.Equal(b.LinkObservedAt)
 		if b.LinkState == "linked" && !observed.IsZero() && !observed.After(now) {
 			return name + " · subscription benefit: " + b.linkedSummary(now, true, observed, linkObserved)
 		}
@@ -105,6 +98,16 @@ func (b UsageCreditBenefit) Summary(now time.Time) string {
 	default:
 		return name + " · Check subscription benefit…"
 	}
+}
+
+// linkedObservedAt dates a linked reading by the older of its link and its
+// terms, so a fresh link can't make old terms look current.
+func (b UsageCreditBenefit) linkedObservedAt() time.Time {
+	observed := b.LinkObservedAt
+	if observed.IsZero() || (!b.ObservedAt.IsZero() && b.ObservedAt.Before(observed)) {
+		observed = b.ObservedAt
+	}
+	return observed
 }
 
 func (b UsageCreditBenefit) linkedSummary(now time.Time, stale bool, observed time.Time, linkObserved bool) string {
@@ -115,7 +118,9 @@ func (b UsageCreditBenefit) linkedSummary(now time.Time, stale bool, observed ti
 			text = "last benefit reading said linked"
 		}
 	}
-	if b.Currency == "USD" && b.PeriodCredit != nil && *b.PeriodCredit > 0 &&
+	// Only an active subscription's terms describe renewals; an eligible
+	// reading's terms are a claim offer, whose deadline is not a renewal.
+	if b.Eligibility != "eligible" && b.Currency == "USD" && b.PeriodCredit != nil && *b.PeriodCredit > 0 &&
 		(b.Cadence == "monthly" || b.Cadence == "annual") {
 		period := "month"
 		if b.Cadence == "annual" {

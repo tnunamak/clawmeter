@@ -87,6 +87,31 @@ func TestStaleLinkedBenefitKeepsLastKnownTermsAndRenewalDate(t *testing.T) {
 	}
 }
 
+func TestFreshLinkDoesNotMakeOldTermsCurrent(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	period := int64(20000)
+	termsAt := now.Add(-3 * 24 * time.Hour)
+	b := UsageCreditBenefit{Eligibility: "ineligible", LinkState: "linked", LinkObservedAt: now,
+		Currency: "USD", PeriodCredit: &period, Cadence: "monthly", ObservedAt: termsAt, ExpiresAt: now.Add(8 * 24 * time.Hour)}
+	if got := b.State(now); got != "unknown" {
+		t.Fatalf("relinked org with old terms is %q, want unknown", got)
+	}
+	text := b.Summary(now)
+	if strings.Contains(text, "next cycle's") || !strings.Contains(text, "benefit reading not updated since "+shortDate(termsAt, now)) {
+		t.Fatalf("old terms shown as current: %s", text)
+	}
+}
+
+func TestLinkedOfferTermsAreNotARenewal(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	claim, period := int64(20000), int64(20000)
+	b := UsageCreditBenefit{Eligibility: "eligible", LinkState: "linked", LinkObservedAt: now, Currency: "USD",
+		Claimable: &claim, PeriodCredit: &period, Cadence: "monthly", ObservedAt: now, ExpiresAt: now.Add(3 * 24 * time.Hour)}
+	if got := b.Summary(now); got != "OpenAI organization · subscription benefit: linked" {
+		t.Fatalf("an offer deadline was shown as a renewal: %q", got)
+	}
+}
+
 func TestLinkedBenefitWithEndedCycleAsksForRefresh(t *testing.T) {
 	now := time.Date(2026, 12, 15, 18, 0, 0, 0, time.UTC)
 	period := int64(20000)

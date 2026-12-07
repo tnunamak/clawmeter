@@ -121,6 +121,11 @@ func (p *Provider) ReadAPICreditBenefits(ctx context.Context) ([]provider.UsageC
 		benefit.Name = organizationName(d.DisplayName)
 		benefit.LinkState = linkState(link.Link, link.CanLink)
 		benefit.LinkObservedAt = linkedAt
+		// The active subscription's terms belong only to the organization
+		// linked to this account, as the extension's observer requires.
+		if benefit.Eligibility != "eligible" && (benefit.LinkState != "linked" || linkSource(link.Link) != accountID) {
+			benefit.Currency, benefit.Cadence, benefit.PeriodCredit, benefit.ExpiresAt = "", "", nil, time.Time{}
+		}
 		result = append(result, benefit)
 	}
 	return result, nil
@@ -280,6 +285,17 @@ func linkState(link json.RawMessage, canLink *bool) string {
 	default:
 		return "unknown"
 	}
+}
+
+// linkSource is the ChatGPT account a link object names, or "".
+func linkSource(link json.RawMessage) string {
+	var parsed struct {
+		Source string `json:"source_account_id"`
+	}
+	if json.Unmarshal(link, &parsed) != nil || !openAIIDPattern.MatchString(parsed.Source) {
+		return ""
+	}
+	return parsed.Source
 }
 
 func organizationName(s string) string {

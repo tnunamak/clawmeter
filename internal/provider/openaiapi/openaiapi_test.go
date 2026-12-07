@@ -266,3 +266,48 @@ func TestTwoLoginsKeepTheEligibleOfferAndTheNewestLink(t *testing.T) {
 		t.Fatal("a newer linked reading from a second login left the claim up")
 	}
 }
+
+func TestMergedReadingKeepsTermsWithTheLinkThatBoundThem(t *testing.T) {
+	now := time.Now().UTC()
+	pool := strings.Repeat("2", 64)
+	period := int64(20000)
+	// Login A read the org linked to A, with A's terms; login B later read
+	// it linked to another account, so B's reading carries no terms.
+	mine := provider.UsageCreditBenefit{Name: "Personal", Pool: pool, Eligibility: "ineligible", LinkState: "linked", Currency: "USD",
+		PeriodCredit: &period, Cadence: "monthly", ExpiresAt: now.Add(8 * 24 * time.Hour), ObservedAt: now, LinkObservedAt: now}
+	relinked := provider.UsageCreditBenefit{Name: "Personal", Pool: pool, Eligibility: "ineligible", LinkState: "linked",
+		ObservedAt: now.Add(time.Second), LinkObservedAt: now.Add(time.Second)}
+	for _, order := range [][]provider.UsageCreditBenefit{{mine, relinked}, {relinked, mine}} {
+		got := mergeReadings(order[0], order[1])
+		if got.PeriodCredit != nil || !got.LinkObservedAt.Equal(relinked.LinkObservedAt) {
+			t.Fatalf("one login's terms sat under another login's newer link: %+v", got)
+		}
+	}
+}
+
+func TestPolledLinkWithoutTermsShowsSavedTermsAsLastChecked(t *testing.T) {
+	now := time.Now().UTC()
+	no := false
+	pool := strings.Repeat("3", 64)
+	termsAt := now.Add(-2 * time.Hour)
+	store := &openaicredits.Store{Dir: t.TempDir()}
+	receipt := openaicredits.Snapshot{Pool: pool, Name: "Personal",
+		Benefit: &openaicredits.Benefit{Eligible: &no, Currency: "USD", Cadence: "monthly", PeriodCredit: 20000,
+			ExpiresAt: now.Add(8 * 24 * time.Hour), ObservedAt: termsAt, LinkState: "linked"},
+		Link: &openaicredits.Link{State: "linked", ObservedAt: termsAt}}
+	if err := store.Save(receipt, termsAt); err != nil {
+		t.Fatal(err)
+	}
+	polled := provider.UsageCreditBenefit{Name: "Personal", Pool: pool, Eligibility: "ineligible", LinkState: "linked", ObservedAt: now, LinkObservedAt: now}
+	p := New([]provider.Provider{&fakeCodex{key: "a", benefits: []provider.UsageCreditBenefit{polled}}}, 11*time.Minute)
+	p.Store = store
+	data, err := p.FetchUsage(context.Background())
+	if err != nil || len(data.CreditBenefits) != 1 {
+		t.Fatalf("benefits = %+v, %v", data, err)
+	}
+	b := data.CreditBenefits[0]
+	text := b.Summary(now)
+	if b.State(now) != "unknown" || !strings.Contains(text, "$200.00/month") || strings.Contains(text, "next cycle's") {
+		t.Fatalf("saved terms under a polled link = %q", text)
+	}
+}

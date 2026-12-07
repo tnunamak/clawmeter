@@ -167,8 +167,28 @@ func TestReadAPICreditBenefitsReportsTermsForTheLinkedActiveBenefit(t *testing.T
 	if !strings.HasPrefix(personal.Summary(now), "Personal · subscription benefit: linked · $200.00/month · next cycle's $200.00 credit expected at renewal ") {
 		t.Fatalf("summary = %q", personal.Summary(now))
 	}
-	if team.State(now) != "ineligible" || team.Summary(now) != "" {
+	if team.State(now) != "ineligible" || team.Summary(now) != "" || team.PeriodCredit != nil || !team.ExpiresAt.IsZero() {
 		t.Fatalf("unlinked org inherited active benefit terms: %+v", team)
+	}
+}
+
+func TestReadAPICreditBenefitsKeepsTermsOffAnOrganizationLinkedToAnotherAccount(t *testing.T) {
+	benefitServer(t, map[string]string{
+		"/discovery": discoveryTwoOrgs,
+		"/accounts/acct-1" + apiCreditBenefitPath: activeBenefit,
+		"/organizations/org-personal":             `{"link":{"source_account_id":"acct-1"},"can_link":false}`,
+		"/organizations/org-team":                 `{"link":{"source_account_id":"acct-2"},"can_link":false}`,
+	})
+	got, err := codexLogin(t, chatGPTLogin).ReadAPICreditBenefits(context.Background())
+	if err != nil || len(got) != 2 {
+		t.Fatalf("benefits = %+v, %v", got, err)
+	}
+	team := got[1]
+	if team.LinkState != "linked" || team.PeriodCredit != nil || team.Cadence != "" || !team.ExpiresAt.IsZero() {
+		t.Fatalf("org linked to another account carries this account's terms: %+v", team)
+	}
+	if got := team.Summary(time.Now()); got != "Team · subscription benefit: linked" {
+		t.Fatalf("summary = %q", got)
 	}
 }
 

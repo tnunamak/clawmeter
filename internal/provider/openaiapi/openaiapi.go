@@ -139,17 +139,40 @@ func (p *Provider) readBenefits(ctx context.Context) ([]provider.UsageCreditBene
 	return result, firstErr
 }
 
+// mergeReadings joins two logins' readings of one organization. An active
+// subscription's terms are kept only with the link reading that bound them to
+// their account, so one login's terms never sit under another login's link.
 func mergeReadings(kept, other provider.UsageCreditBenefit) provider.UsageCreditBenefit {
+	newerLink := other.LinkObservedAt.After(kept.LinkObservedAt)
 	merged := kept
-	if other.Eligibility == "eligible" && (kept.Eligibility != "eligible" || other.ObservedAt.After(kept.ObservedAt)) {
+	switch {
+	case other.Eligibility == "eligible" && (kept.Eligibility != "eligible" || other.ObservedAt.After(kept.ObservedAt)):
+		merged = other
+	case kept.Eligibility != "eligible" && newerLink:
 		merged = other
 	}
 	link := kept
-	if other.LinkObservedAt.After(kept.LinkObservedAt) {
+	if newerLink {
 		link = other
 	}
 	merged.LinkState, merged.LinkObservedAt = link.LinkState, link.LinkObservedAt
 	return merged.Clone()
+}
+
+// withSavedTerms fills a polled linked reading that carries no terms with the
+// terms a browser receipt bound to the same link. The terms keep their own
+// observation time and the browser's five-minute rule, so old terms show as
+// last checked, never as current.
+func withSavedTerms(polled provider.UsageCreditBenefit, receipt openaicredits.Snapshot) provider.UsageCreditBenefit {
+	b := receipt.Benefit
+	if polled.LinkState != "linked" || polled.Eligibility == "eligible" || polled.PeriodCredit != nil ||
+		b == nil || *b.Eligible || b.PeriodCredit <= 0 || receipt.Link == nil || receipt.Link.State != "linked" {
+		return polled
+	}
+	amount := b.PeriodCredit
+	polled.Currency, polled.Cadence, polled.PeriodCredit, polled.ExpiresAt = b.Currency, b.Cadence, &amount, b.ExpiresAt
+	polled.ObservedAt, polled.FreshUntil = b.ObservedAt, time.Time{}
+	return polled
 }
 
 func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) {
@@ -173,10 +196,15 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 	polled := map[string]bool{}
 	for _, benefit := range direct {
 		polled[benefit.Pool] = true
-		data.CreditBenefits = append(data.CreditBenefits, benefit.Clone())
 		if benefit.ObservedAt.After(data.FetchedAt) {
 			data.FetchedAt = benefit.ObservedAt
 		}
+		for _, receipt := range saved {
+			if receipt.Pool == benefit.Pool {
+				benefit = withSavedTerms(benefit, receipt)
+			}
+		}
+		data.CreditBenefits = append(data.CreditBenefits, benefit.Clone())
 	}
 	for _, receipt := range saved {
 		if c := receipt.Credits; c != nil {
