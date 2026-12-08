@@ -154,6 +154,32 @@ func TestSourceRevisionIsStableSecretFreeAndChangesWithFile(t *testing.T) {
 	}
 }
 
+// Claude Code rewrites its credentials file whenever it renews an MCP
+// server's token. The Claude login is unchanged, so the last good reading
+// must still belong to it: a rate-limited poll right after the rewrite then
+// shows that reading instead of the error.
+func TestSourceRevisionIgnoresMCPTokenRewrites(t *testing.T) {
+	dir := t.TempDir()
+	p := NewSource(config.ProviderConfig{}, config.SourceConfig{ID: "work", Credential: config.CredentialRef{Kind: "config-dir", Ref: dir}})
+	write := func(mcpToken, claudeToken string) {
+		t.Helper()
+		data := []byte(`{"mcpOAuth":{"linear":{"accessToken":"` + mcpToken + `","expiresAt":1}},"claudeAiOauth":{"accessToken":"` + claudeToken + `","refreshToken":"r","expiresAt":4102444800000}}`)
+		if err := os.WriteFile(filepath.Join(dir, ".credentials.json"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("mcp-one", "claude-one")
+	first := p.SourceRevision()
+	write("mcp-two-and-longer", "claude-one")
+	if after := p.SourceRevision(); after != first {
+		t.Fatal("an MCP token renewal changed the Claude login's revision")
+	}
+	write("mcp-two-and-longer", "claude-two")
+	if after := p.SourceRevision(); after == first || strings.Contains(after, "claude-two") {
+		t.Fatalf("a renewed Claude login kept its revision or leaked it: %q", after)
+	}
+}
+
 func writeTestProfile(t *testing.T, path, org string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

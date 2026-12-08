@@ -2,6 +2,7 @@
 package anthropic
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -201,8 +202,14 @@ func (p *Provider) AccountBound() bool {
 // keychainFirst is whether the Keychain is read before ~/.claude.
 var keychainFirst = runtime.GOOS == "darwin"
 
-// credentialsFileRevision fingerprints the credentials file in configDir by
-// its resolved path and metadata, never its contents.
+// credentialsFileRevision fingerprints the Claude login in configDir's
+// credentials file: its resolved path and a one-way hash of the
+// claudeAiOauth entry. Claude Code rewrites the same file whenever it renews
+// the token of one of its MCP servers, often several times an hour; those
+// rewrites leave the Claude login, and so this revision, unchanged. A
+// renewed or replaced Claude login changes it. A file without a readable
+// login is fingerprinted by its metadata, and a missing file has its own
+// revision.
 func credentialsFileRevision(configDir string) string {
 	path := filepath.Join(configDir, ".credentials.json")
 	canonical, err := filepath.Abs(path)
@@ -216,7 +223,30 @@ func credentialsFileRevision(configDir string) string {
 	if err != nil {
 		return fmt.Sprintf("%x", sha256.Sum256([]byte(canonical+"\x00unavailable")))
 	}
+	if login := claudeLoginEntry(path); login != nil {
+		return fmt.Sprintf("%x", sha256.Sum256(append([]byte(canonical+"\x00login\x00"), login...)))
+	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%o", canonical, info.Size(), info.ModTime().UnixNano(), info.Mode().Perm()))))
+}
+
+// claudeLoginEntry returns the compacted claudeAiOauth entry of a
+// credentials file, or nil when the file holds none.
+func claudeLoginEntry(path string) []byte {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var file struct {
+		Login json.RawMessage `json:"claudeAiOauth"`
+	}
+	if json.Unmarshal(data, &file) != nil || len(file.Login) == 0 || string(file.Login) == "null" {
+		return nil
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, file.Login) != nil {
+		return nil
+	}
+	return compact.Bytes()
 }
 
 // ClaudeOrganizationUUID returns the organization Claude Code recorded for
@@ -268,7 +298,7 @@ func (p *Provider) ClaudeOrganizationUUID() string {
 
 // CredentialRoute names the config dir this source reads, so a repointed
 // source, or the native Default under another CLAUDE_CONFIG_DIR, keeps its own
-// rate-limit backoff. Unlike SourceRevision it ignores token-file changes, so
+// rate-limit backoff. Unlike SourceRevision it ignores a renewed Claude login, so
 // a token refresh does not end a backoff.
 func (p *Provider) CredentialRoute() string {
 	switch {
