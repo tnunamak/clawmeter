@@ -593,3 +593,51 @@ func jsonStatusResponse(status int, body string) *http.Response {
 type ioNopCloser struct{ *strings.Reader }
 
 func (ioNopCloser) Close() error { return nil }
+
+func TestNativeSetupFindsKeyringLoginWithoutTokenFile(t *testing.T) {
+	home := t.TempDir()
+	p := New()
+	p.homeDir = func() (string, error) { return home, nil }
+	p.lookPath = func(string) (string, error) { return "/bin/agy", nil }
+	if got := p.SetupStatus(); got.State != provider.SetupNeedsAuth {
+		t.Fatalf("no sign-in evidence: %+v", got)
+	}
+	cache := filepath.Join(home, ".gemini", "antigravity-cli", "cache")
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(body string) {
+		if err := os.WriteFile(filepath.Join(cache, "onboarding.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"consumerOnboardingComplete":false,"enterpriseOnboardingComplete":false,"onboardingComplete":false}`)
+	if got := p.SetupStatus(); got.State != provider.SetupNeedsAuth || got.IsReady() {
+		t.Fatalf("signed-out CLI: %+v", got)
+	}
+	write(`{"consumerOnboardingComplete":true,"enterpriseOnboardingComplete":false,"onboardingComplete":true}`)
+	if got := p.SetupStatus(); !got.IsReady() || !p.IsConfigured() || !p.SafeForAutoPolling() {
+		t.Fatalf("keyring login without a token file: %+v", got)
+	}
+	p.lookPath = func(string) (string, error) { return "", errors.New("missing") }
+	if got := p.SetupStatus(); got.State != provider.SetupUnavailable {
+		t.Fatalf("without CLI: %+v", got)
+	}
+}
+
+func TestNativeSetupAcceptsLegacyTokenFileWithoutReadingIt(t *testing.T) {
+	home := t.TempDir()
+	p := New()
+	p.homeDir = func() (string, error) { return home, nil }
+	p.lookPath = func(string) (string, error) { return "/bin/agy", nil }
+	path := filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`opaque to Clawmeter`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.SetupStatus(); !got.IsReady() {
+		t.Fatalf("file-backed CLI login: %+v", got)
+	}
+}

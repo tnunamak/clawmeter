@@ -1,17 +1,38 @@
 # Antigravity quotas
 
-The native source runs `agy --print /usage --output-format json`. This is the
-CLI's built-in quota command, rather than a model prompt. Clawmeter requires a
-successful `usage` report with explicit zero model turns and token counters.
-The CLI owns its existing login and may perform its normal authentication
-refresh. Clawmeter does not change saved settings or select a reasoning model.
+The native source runs `agy --log-file <private temp file> usage --json`. This
+is the CLI's built-in quota command (agy 1.5.22 and later), not a model prompt.
+CLIs that reject the `usage` subcommand get one retry with the older
+`agy --print /usage --output-format json` form. Clawmeter requires a successful
+`usage` report with explicit zero model turns and token counters. The CLI owns
+its existing login and may perform its normal authentication refresh. Clawmeter
+does not change saved settings or select a reasoning model. The private log
+file keeps polling from adding a log per refresh to
+`~/.gemini/antigravity-cli/log`.
+
+Current `agy` builds keep the login in the operating-system keyring, not in a
+file. Setup therefore treats the CLI as signed in when its onboarding cache
+(`~/.gemini/antigravity-cli/cache/onboarding.json`) records completed
+onboarding, or when the older `antigravity-oauth-token` file exists. Clawmeter
+reads neither the keyring nor the token for this check. A signed-out CLI
+(`Please sign in`, or `authentication required` from print mode) is reported as
+"sign-in needed" and clears the prior reading. A location refusal and a Gemini
+API-key session get their own messages; other failures stay generic.
 
 Groups, model membership descriptions, bucket IDs, reset times, and durations
 come from the report. There is no supported-model allowlist. New groups and
 bucket IDs are retained. Unknown durations and absent reset times do not acquire
 a guessed weekly forecast. The two original weekly bucket IDs keep their old
-internal window names so existing pins and caches continue to match; those
+internal window names so existing pins and caches continue to match, and the
+matching five-hour buckets are named `5h Gemini` and `5h Claude + GPT`. These
 aliases do not determine labels, model membership, or supported buckets.
+
+AI Pro and Ultra plans report a rolling five-hour bucket (`gemini-5h`,
+`3p-5h`) beside each weekly bucket; Gemini 4 Neon is listed in the Gemini
+group's model description on those plans. Clawmeter shows each bucket as its
+own window, labelled from the reported window, for example `5 hours (Gemini)`
+and `7 days (Gemini)`. An unused bucket can report a reset time of the Unix
+epoch; that reset is treated as unknown rather than as a 1970 date.
 
 Models inside one reported group share that group's limits. A balance for one
 group says nothing about a missing group or about whether a model request will

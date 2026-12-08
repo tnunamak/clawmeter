@@ -20,8 +20,12 @@ console session created through Alibaba's official CLI, launched directly by
 allowlisted read-only quota operation; Alibaba has not
 documented that operation contract as a public API, and no entitled Coding Plan
 account has yet provided live quota-field validation. Antigravity has been validated against one live
-consumer account. Its native source reads the structured, zero-turn `agy /usage`
-report because the remote quota summary has omitted an exhausted Gemini pool.
+consumer account. Its native source reads the structured, zero-turn `agy usage`
+report because the remote quota summary has omitted an exhausted Gemini pool. Login
+detection follows the keyring-era CLI (onboarding cache or legacy token file).
+The five-hour pools reported on AI Pro and Ultra plans, where Gemini 4 Neon is
+available, are covered by fixtures from the documented command shape but not
+yet by a live paid-plan account.
 Explicit token-file sources retain their account-scoped remote path; omitted
 pools remain unknown. Native CLI execution and credential storage still need
 live validation on macOS and Windows. Grok is experimental because
