@@ -144,7 +144,7 @@ func TestBalanceSaysHowMuchIsTheSubscriptionBenefit(t *testing.T) {
 			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
 		{name: "other grant expires sooner", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) {
 			a.Grants = append(a.Grants, APICreditExpiry{Remaining: 100, ExpiresAt: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)})
-		}, summary: []string{"next expiry Dec 9 18:00 · $79.00 from your ChatGPT benefit expires "}},
+		}, summary: []string{"next expiry " + expiryTime(time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC), now) + " · $79.00 from your ChatGPT benefit expires "}},
 		{name: "same instant as another grant", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) {
 			a.Grants = append(a.Grants, APICreditExpiry{Remaining: 500, ExpiresAt: a.Grants[0].ExpiresAt, Granted: 500, GrantedAt: a.Grants[0].GrantedAt})
 		}, summary: []string{"next expiry "}, details: []string{"$84.00 API credit remaining · 2 API credit grants expire Dec 15"},
