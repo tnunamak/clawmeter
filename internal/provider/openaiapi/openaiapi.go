@@ -217,7 +217,8 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 		if c := receipt.Credits; c != nil {
 			balance := provider.UsageAPICreditBalance{Pool: receipt.Pool, Name: receipt.Name, Currency: c.Currency, Balance: c.Balance, ObservedAt: c.ObservedAt}
 			for _, grant := range c.Grants {
-				balance.Grants = append(balance.Grants, provider.APICreditExpiry{Remaining: grant.Remaining, ExpiresAt: grant.ExpiresAt})
+				balance.Grants = append(balance.Grants, provider.APICreditExpiry{Remaining: grant.Remaining, ExpiresAt: grant.ExpiresAt,
+					Granted: grant.Granted, GrantedAt: grant.GrantedAt})
 			}
 			data.APICreditBalances = append(data.APICreditBalances, balance)
 			if c.ObservedAt.After(data.FetchedAt) {

@@ -93,9 +93,9 @@ func benefitBalance(observed time.Time) (UsageAPICreditBalance, UsageCreditBenef
 	january := time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
 	period := int64(20000)
 	balance := UsageAPICreditBalance{Pool: "org", Currency: "USD", Balance: 9306, ObservedAt: observed, Grants: []APICreditExpiry{
-		{Remaining: 7900, ExpiresAt: periodEnd},
-		{Remaining: 406, ExpiresAt: january},
-		{Remaining: 1000, ExpiresAt: january},
+		{Remaining: 7900, ExpiresAt: periodEnd, Granted: 7900, GrantedAt: time.Date(2026, 12, 3, 20, 59, 30, 0, time.UTC)},
+		{Remaining: 406, ExpiresAt: january, Granted: 500, GrantedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{Remaining: 1000, ExpiresAt: january, Granted: 1000, GrantedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
 	}}
 	benefit := UsageCreditBenefit{Pool: "org", LinkState: "linked", Eligibility: "ineligible", Currency: "USD", Cadence: "monthly",
 		PeriodCredit: &period, ExpiresAt: periodEnd, ObservedAt: observed, LinkObservedAt: observed}
@@ -128,13 +128,25 @@ func TestBalanceSaysHowMuchIsTheSubscriptionBenefit(t *testing.T) {
 			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
 		{name: "expiry a second off", now: now, edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) { b.ExpiresAt = b.ExpiresAt.Add(time.Second) },
 			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
+		{name: "unclaimed offer terms", now: now, edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) { b.Eligibility = "eligible" },
+			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
+		{name: "grant larger than the period credit", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) { a.Grants[0].Granted = 20001 },
+			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
+		{name: "grant older than the period", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) {
+			a.Grants[0].GrantedAt = a.Grants[0].ExpiresAt.Add(-40 * 24 * time.Hour)
+		}, summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
+		{name: "grant time unknown", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) { a.Grants[0].GrantedAt = time.Time{} },
+			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
+		{name: "full first period", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) {
+			a.Grants[0].Granted, a.Grants[0].GrantedAt = 20000, a.Grants[0].ExpiresAt.AddDate(0, -1, 0)
+		}, summary: []string{"$79.00 from your ChatGPT benefit expires "}},
 		{name: "spent benefit credit", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) { a.Grants[0].Remaining = 0 },
 			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
 		{name: "other grant expires sooner", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) {
 			a.Grants = append(a.Grants, APICreditExpiry{Remaining: 100, ExpiresAt: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)})
 		}, summary: []string{"next expiry Dec 9 18:00 · $79.00 from your ChatGPT benefit expires "}},
 		{name: "same instant as another grant", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) {
-			a.Grants = append(a.Grants, APICreditExpiry{Remaining: 500, ExpiresAt: a.Grants[0].ExpiresAt})
+			a.Grants = append(a.Grants, APICreditExpiry{Remaining: 500, ExpiresAt: a.Grants[0].ExpiresAt, Granted: 500, GrantedAt: a.Grants[0].GrantedAt})
 		}, summary: []string{"next expiry "}, details: []string{"$84.00 API credit remaining · 2 API credit grants expire Dec 15"},
 			absent: []string{"ChatGPT benefit"}},
 	}

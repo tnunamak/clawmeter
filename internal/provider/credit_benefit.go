@@ -103,6 +103,22 @@ func (b UsageCreditBenefit) Summary(now time.Time) string {
 	}
 }
 
+// periodStart is the earliest a grant for the period ending at ExpiresAt
+// can have been made: one cadence earlier, with slack for month lengths and
+// billing dates on month ends. Zero when the terms are incomplete.
+func (b UsageCreditBenefit) periodStart() time.Time {
+	if b.ExpiresAt.IsZero() {
+		return time.Time{}
+	}
+	switch b.Cadence {
+	case "monthly":
+		return b.ExpiresAt.Add(-32 * 24 * time.Hour)
+	case "annual":
+		return b.ExpiresAt.Add(-367 * 24 * time.Hour)
+	}
+	return time.Time{}
+}
+
 // linkedObservedAt dates a linked reading by the older of its link and its
 // terms, so a fresh link can't make old terms look current.
 func (b UsageCreditBenefit) linkedObservedAt() time.Time {

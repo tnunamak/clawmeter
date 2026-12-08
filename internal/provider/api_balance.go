@@ -24,6 +24,10 @@ type APICreditExpiry struct {
 	// SubscriptionBenefit marks the grant a linked ChatGPT subscription paid
 	// into this organization for the current period. See MarkBenefitGrants.
 	SubscriptionBenefit bool `json:"subscription_benefit,omitempty"`
+	// Granted and GrantedAt are the receipt's original amount and grant time.
+	// They are evidence for MarkBenefitGrants only and are not displayed.
+	Granted   int64     `json:"-"`
+	GrantedAt time.Time `json:"-"`
 }
 
 type APICreditExpiryGroup struct {
@@ -34,10 +38,12 @@ type APICreditExpiryGroup struct {
 }
 
 // MarkBenefitGrants marks each grant that a linked subscription benefit of
-// the same organization paid. OpenAI ends the benefit grant at the exact
-// instant the benefit period ends, so a grant expiring then is that period's
-// credit; amounts are not compared because a mid-period link is prorated.
-// Benefits whose terms were withheld carry no period end and mark nothing.
+// the same organization paid. OpenAI lists no grant source, so this rests on
+// what the benefit grant always shows: it expires at the exact instant the
+// benefit period ends, was granted within that period, and is no larger than
+// the period credit (a mid-period link is prorated, so amounts are not
+// otherwise compared). Only active terms count: an eligible reading's terms
+// are an unclaimed offer, and withheld terms carry no period end.
 // When several grants end at that instant none is marked: the expiry cannot
 // say which one the benefit paid, and other money must not be called benefit.
 func MarkBenefitGrants(balances []UsageAPICreditBalance, benefits []UsageCreditBenefit) {
@@ -48,13 +54,20 @@ func MarkBenefitGrants(balances []UsageAPICreditBalance, benefits []UsageCreditB
 			grants[j].SubscriptionBenefit = false
 		}
 		for _, benefit := range benefits {
+			periodStart := benefit.periodStart()
 			if balance.Pool == "" || benefit.Pool != balance.Pool || benefit.LinkState != "linked" ||
-				benefit.Currency != "USD" || benefit.ExpiresAt.IsZero() {
+				benefit.Eligibility == "eligible" || benefit.Currency != "USD" || periodStart.IsZero() ||
+				benefit.PeriodCredit == nil || *benefit.PeriodCredit <= 0 {
 				continue
 			}
 			match := -1
 			for j, grant := range grants {
 				if grant.ExpiresAt.Equal(benefit.ExpiresAt) {
+					if grant.Granted <= 0 || grant.Granted > *benefit.PeriodCredit ||
+						grant.GrantedAt.Before(periodStart) || !grant.GrantedAt.Before(benefit.ExpiresAt) {
+						match = -1
+						break
+					}
 					if match >= 0 {
 						match = -1
 						break
