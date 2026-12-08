@@ -6,7 +6,7 @@ const { readFileSync } = require("node:fs");
 const vm = require("node:vm");
 
 // popup loads popup.js against a minimal DOM and returns the rendered text.
-function popup(initialStatus) {
+function popup(initialStatus, readStatus = async () => ({ status: initialStatus })) {
   const node = tag => ({ tag, children: [], textContent: "", className: "", handlers: {},
     append(...nodes) { this.children.push(...nodes); },
     after(node) { this.sibling = node; },
@@ -14,15 +14,39 @@ function popup(initialStatus) {
     replaceChildren(...nodes) { this.children = nodes; },
     addEventListener(type, handler) { this.handlers[type] = handler; } });
   const elements = {};
+  let onStorageChange;
   const context = vm.createContext({
     document: { createElement: node, getElementById: id => (elements[id] ??= node()) },
-    chrome: { storage: { session: { get: async () => ({ status: initialStatus }), onChanged: { addListener() {} } } }, runtime: { sendMessage: async () => true } },
+    chrome: { storage: { session: { get: readStatus, onChanged: { addListener(listener) { onStorageChange = listener; } } } }, runtime: { sendMessage: async () => true } },
     Intl, Date,
   });
   vm.runInContext(readFileSync(require.resolve("./popup.js"), "utf8"), context);
   const text = n => typeof n === "string" ? n : [n.textContent, ...n.children.map(text)].filter(Boolean).join(" | ");
-  return { context, text };
+  return { context, text, changeStatus: status => onStorageChange({ status: { newValue: status } }) };
 }
+
+test("a delayed initial status cannot replace a newer session change", async () => {
+  let resolveRead;
+  const read = new Promise(resolve => { resolveRead = resolve; });
+  const { context, changeStatus } = popup(undefined, () => read);
+  const state = context.document.getElementById("connection-text");
+
+  changeStatus({ off: "foreign" });
+  assert.match(state.textContent, /Another user's Clawmeter/);
+  resolveRead({ status: { off: true } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(state.textContent, /Another user's Clawmeter/);
+});
+
+test("an ordinary initial read still paints when no status changed", async () => {
+  let resolveRead;
+  const read = new Promise(resolve => { resolveRead = resolve; });
+  const { context } = popup(undefined, () => read);
+  const state = context.document.getElementById("connection-text");
+  resolveRead({ status: { off: true } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(state.textContent, /Clawmeter app isn't running/);
+});
 
 test("a failed refresh preserves the last status and can retry", async () => {
   const initialStatus = { delivery: ["saved"], claude: { state: "ok", accounts: [] } };
