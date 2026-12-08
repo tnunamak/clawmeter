@@ -405,7 +405,7 @@ func (p *Provider) parseRateLimits(data []byte, acct *accountResponse) (*provide
 		// An API key has no plan limits to read: its usage spends the
 		// key's organization credit, which the OpenAI API provider shows.
 		if acct.Account != nil && acct.Account.Type == "apiKey" {
-			msg = "API key · spends OpenAI API credit, not ChatGPT plan limits (codex login for ChatGPT)"
+			msg = "API key · spends API credit, not plan limits (codex login for ChatGPT)"
 		}
 		return &provider.UsageData{
 			Provider: p.Name(), SourceID: p.SourceID(), SourceLabel: p.SourceLabel(),

@@ -209,14 +209,19 @@ func TestBalanceLineSaysTheNextBenefitCredit(t *testing.T) {
 				return "API balance: last checked $93.06 · $79.00 from your ChatGPT benefit expires " + expiryTime(b.ExpiresAt, now) +
 					" · next $200.00 expected then · not updated since " + shortDate(observed, now) + " · Open OpenAI billing…"
 			}},
-		{name: "benefit read every poll", now: observed.Add(6 * time.Hour),
+		{name: "fresh benefit poll beside a stale balance", now: observed.Add(6 * time.Hour),
 			edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) {
 				b.ObservedAt, b.LinkObservedAt = observed.Add(6*time.Hour-time.Minute), observed.Add(6*time.Hour-time.Minute)
 				b.FreshUntil = observed.Add(7 * time.Hour)
-			},
-			want: func(a UsageAPICreditBalance, b UsageCreditBenefit, now time.Time) string {
-				return "API balance: last checked $93.06 · $79.00 from your ChatGPT benefit expires " + expiryTime(b.ExpiresAt, now) +
-					" · next $200.00 expected then · not updated since " + shortDate(observed, now) + " · Open OpenAI billing…"
+			}},
+		{name: "stale benefit read minutes after the balance", now: observed.Add(6 * time.Hour),
+			edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) {
+				b.ObservedAt, b.LinkObservedAt = observed.Add(3*time.Minute), observed.Add(3*time.Minute)
+			}},
+		{name: "grant expired since the balance check", now: observed.Add(10 * time.Minute),
+			edit: func(a *UsageAPICreditBalance, b *UsageCreditBenefit) {
+				a.Grants[1].ExpiresAt = observed.Add(5 * time.Minute)
+				b.ObservedAt, b.LinkObservedAt = observed.Add(time.Minute), observed.Add(time.Minute)
 			}},
 		{name: "benefit grant spent", now: observed.Add(time.Minute),
 			edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) { a.Grants[0].Remaining, a.Balance = 0, 1406 },
@@ -277,5 +282,20 @@ func TestOrganizationHeadingNamesOnlyWhatItCan(t *testing.T) {
 		if got := OrganizationHeading(tt.name, tt.organizations); got != tt.want {
 			t.Errorf("OrganizationHeading(%q, %d) = %q, want %q", tt.name, tt.organizations, got, tt.want)
 		}
+	}
+}
+
+// An organization whose schedule has nothing to show doesn't make a lone
+// unnamed schedule need a heading.
+func TestOrganizationsWithSchedulesCountsWhatIsShown(t *testing.T) {
+	now := time.Date(2026, 12, 8, 13, 0, 0, 0, time.UTC)
+	withGrant := UsageAPICreditBalance{Pool: "a", Currency: "USD", Balance: 500, ObservedAt: now,
+		Grants: []APICreditExpiry{{Remaining: 500, ExpiresAt: now.Add(24 * time.Hour)}}}
+	empty := UsageAPICreditBalance{Pool: "b", Currency: "USD", ObservedAt: now}
+	if got := OrganizationsWithSchedules([]UsageAPICreditBalance{withGrant, empty}, now); got != 1 {
+		t.Fatalf("schedules shown = %d, want 1", got)
+	}
+	if got := OrganizationHeading("", OrganizationsWithSchedules([]UsageAPICreditBalance{withGrant, empty}, now)); got != "" {
+		t.Fatalf("lone shown schedule heading = %q", got)
 	}
 }

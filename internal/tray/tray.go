@@ -1864,7 +1864,7 @@ func updateResetExpiryRows(menu *providerMenuItems, credits *provider.UsageReset
 		if len(details) == 0 {
 			continue
 		}
-		if heading := provider.OrganizationHeading(balance.Name, len(balances)); heading != "" {
+		if heading := provider.OrganizationHeading(balance.Name, provider.OrganizationsWithSchedules(balances, now)); heading != "" {
 			lines = append(lines, heading)
 		}
 		if !balance.ObservedAt.IsZero() {

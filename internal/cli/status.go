@@ -530,7 +530,7 @@ func apiCreditExpiryDetails(data *provider.UsageData, now time.Time) []string {
 		if len(details) == 0 {
 			continue
 		}
-		if heading := provider.OrganizationHeading(balance.Name, len(data.APICreditBalances)); heading != "" {
+		if heading := provider.OrganizationHeading(balance.Name, provider.OrganizationsWithSchedules(data.APICreditBalances, now)); heading != "" {
 			lines = append(lines, heading)
 		}
 		if !balance.ObservedAt.IsZero() {

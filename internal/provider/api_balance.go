@@ -218,10 +218,12 @@ func (b UsageAPICreditBalance) Summary(now time.Time) string {
 }
 
 // SummaryWithRenewal is Summary plus the next credit a linked ChatGPT benefit
-// is expected to add to this organization, so one line says both. ok is false
-// when the benefit doesn't describe this organization's renewal, or when its
-// reading is older than the balance: the balance line's freshness note would
-// then misdate it, so the benefit keeps its own line.
+// is expected to add to this organization, so one line says both. The line
+// has one freshness note, so it folds only readings that note dates truly:
+// both current, or both stale and read in the same minute (one billing page
+// visit). ok is false otherwise, and when the benefit doesn't describe this
+// organization's renewal or the balance shows grants expired since its check;
+// the benefit then keeps its own dated line.
 func (b UsageAPICreditBalance) SummaryWithRenewal(benefit UsageCreditBenefit, now time.Time) (string, bool) {
 	if b.Pool == "" || benefit.Pool != b.Pool || b.ObservedAt.IsZero() || !strings.EqualFold(b.Currency, benefit.Currency) {
 		return "", false
@@ -230,14 +232,24 @@ func (b UsageAPICreditBalance) SummaryWithRenewal(benefit UsageCreditBenefit, no
 	if !ok {
 		return "", false
 	}
-	observed := benefit.linkedObservedAt()
-	if benefit.State(now) != "linked" && (observed.IsZero() || observed.After(now) || observed.Before(b.ObservedAt)) {
+	switch b.State(now) {
+	case "current":
+		if benefit.State(now) != "linked" {
+			return "", false
+		}
+	case "stale":
+		observed := benefit.linkedObservedAt()
+		if benefit.State(now) == "linked" || observed.IsZero() || observed.After(now) ||
+			!observed.Truncate(time.Minute).Equal(b.ObservedAt.Truncate(time.Minute)) {
+			return "", false
+		}
+	default:
 		return "", false
 	}
 	// The balance line's benefit expiry is the period end, so "then" points
 	// at it; without that part the date is spelled out.
 	renewal := "next " + credit + " ChatGPT benefit credit expected " + expiryTime(benefit.ExpiresAt, now)
-	if b.State(now) != "expired_since_check" && b.nextExpiry(now, true).Equal(benefit.ExpiresAt) {
+	if b.nextExpiry(now, true).Equal(benefit.ExpiresAt) {
 		renewal = "next " + credit + " expected then"
 	}
 	return b.summary(now, renewal), true
@@ -258,7 +270,6 @@ func (b UsageAPICreditBalance) summary(now time.Time, renewal string) string {
 		if expired, _ := schedule.expiredTotals(); expired > 0 {
 			parts = append(parts, formatMinorUnits(int(expired), b.Currency)+" in listed grants expired since last check")
 		}
-		parts = withRenewal(parts)
 		if unknown := schedule.unknownSummary(); unknown != "" {
 			parts = append(parts, unknown)
 		}
@@ -300,6 +311,18 @@ func OrganizationHeading(name string, organizations int) string {
 		return UnnamedOpenAIOrganization
 	}
 	return ""
+}
+
+// OrganizationsWithSchedules counts the organizations whose grant schedule
+// has lines to show, so headings depend on the schedules a reader sees.
+func OrganizationsWithSchedules(balances []UsageAPICreditBalance, now time.Time) int {
+	n := 0
+	for _, balance := range balances {
+		if len(balance.ExpirySchedule(now).Details(time.Local)) > 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // creditLabel starts an organization's line with its name. The stand-in for
