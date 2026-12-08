@@ -2,7 +2,6 @@
 package anthropic
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -203,10 +202,11 @@ func (p *Provider) AccountBound() bool {
 var keychainFirst = runtime.GOOS == "darwin"
 
 // credentialsFileRevision fingerprints the Claude login in configDir's
-// credentials file: its resolved path and a one-way hash of the
-// claudeAiOauth entry. Claude Code rewrites the same file whenever it renews
-// the token of one of its MCP servers, often several times an hour; those
-// rewrites leave the Claude login, and so this revision, unchanged. A
+// credentials file: its resolved path and a one-way hash of the login as
+// readCredentials decodes it for use, so the fingerprint always follows the
+// token Clawmeter sends. Claude Code rewrites the same file whenever it
+// renews the token of one of its MCP servers, often several times an hour;
+// those rewrites leave the Claude login, and so this revision, unchanged. A
 // renewed or replaced Claude login changes it. A file without a readable
 // login is fingerprinted by its metadata, and a missing file has its own
 // revision.
@@ -223,30 +223,12 @@ func credentialsFileRevision(configDir string) string {
 	if err != nil {
 		return fmt.Sprintf("%x", sha256.Sum256([]byte(canonical+"\x00unavailable")))
 	}
-	if login := claudeLoginEntry(path); login != nil {
-		return fmt.Sprintf("%x", sha256.Sum256(append([]byte(canonical+"\x00login\x00"), login...)))
+	if creds, err := readCredentialsPath(canonical, configDir); err == nil && creds.ClaudeAiOauth.AccessToken != "" {
+		if login, err := json.Marshal(creds.ClaudeAiOauth); err == nil {
+			return fmt.Sprintf("%x", sha256.Sum256(append([]byte(canonical+"\x00login\x00"), login...)))
+		}
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%o", canonical, info.Size(), info.ModTime().UnixNano(), info.Mode().Perm()))))
-}
-
-// claudeLoginEntry returns the compacted claudeAiOauth entry of a
-// credentials file, or nil when the file holds none.
-func claudeLoginEntry(path string) []byte {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	var file struct {
-		Login json.RawMessage `json:"claudeAiOauth"`
-	}
-	if json.Unmarshal(data, &file) != nil || len(file.Login) == 0 || string(file.Login) == "null" {
-		return nil
-	}
-	var compact bytes.Buffer
-	if json.Compact(&compact, file.Login) != nil {
-		return nil
-	}
-	return compact.Bytes()
 }
 
 // ClaudeOrganizationUUID returns the organization Claude Code recorded for
