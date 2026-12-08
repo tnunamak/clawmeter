@@ -203,8 +203,9 @@ var keychainFirst = runtime.GOOS == "darwin"
 
 // credentialsFileRevision fingerprints the Claude login in configDir's
 // credentials file: its resolved path and a one-way hash of the login as
-// readCredentials decodes it for use, so the fingerprint always follows the
-// token Clawmeter sends. Claude Code rewrites the same file whenever it
+// readCredentials decodes it, so a file whose decoded token changes gets a
+// new revision. It is read separately from the fetch, so it does not prove
+// which token an in-flight request used. Claude Code rewrites the same file whenever it
 // renews the token of one of its MCP servers, often several times an hour;
 // those rewrites leave the Claude login, and so this revision, unchanged. A
 // renewed or replaced Claude login changes it. A file without a readable
