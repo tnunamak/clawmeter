@@ -304,7 +304,7 @@ In T3, enter `http://127.0.0.1:8318` as the hub URL and the same key as the mana
 | Claude | 5h, 7d, model-specific windows |
 | Codex | 5h and weekly rate limits; banked reset-credit expiry when available |
 | OpenAI API | ChatGPT Pro and Business benefit, next cycle date, funded balance, and listed grant expiries, naming how much of the balance is this period's ChatGPT benefit credit; the browser extension supplies balances for linked organizations |
-| Antigravity | Provider-reported shared model pools and time windows from `agy /usage` |
+| Antigravity | Provider-reported shared model pools (Gemini models incl. Gemini 4 Neon; Claude and GPT models) with their 5-hour and weekly windows, from `agy usage` |
 | Gemini | 24h Pro-model and Flash-model quotas; Code Assist tier checked when available |
 | GitHub Copilot | Provider-reported premium, chat, and completion quotas when available |
 | Grok/xAI | Grok weekly usage pool; API prepaid credits |
@@ -419,7 +419,7 @@ brew services stop clawmeter
 |---|---|
 | Claude | Claude Code OAuth token |
 | Codex | `~/.codex/auth.json` |
-| Antigravity | `~/.gemini/antigravity-cli/antigravity-oauth-token` from `agy` login |
+| Antigravity | The `agy` CLI's own login (OS keyring, or the older `~/.gemini/antigravity-cli/antigravity-oauth-token`) |
 | Gemini | `~/.gemini/` OAuth credentials |
 | GitHub Copilot | `~/.config/github-copilot/hosts.json` |
 | Grok/xAI | `~/.grok/auth.json` from `grok login`; or `XAI_MANAGEMENT_API_KEY` with optional `XAI_TEAM_ID` |

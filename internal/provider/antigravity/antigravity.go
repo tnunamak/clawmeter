@@ -81,7 +81,7 @@ func New() *Provider {
 func (p *Provider) Name() string        { return "antigravity" }
 func (p *Provider) DisplayName() string { return "Antigravity" }
 func (p *Provider) Description() string {
-	return "Google Antigravity quota groups (via agy login)"
+	return "Google Antigravity plan quota: Gemini and partner model pools (via the agy CLI)"
 }
 func (p *Provider) DashboardURL() string { return "https://antigravity.google" }
 func (p *Provider) SafeForAutoPolling() bool {
@@ -96,6 +96,9 @@ func (p *Provider) SetupStatus() provider.SetupStatus {
 	if p.tokenPath == "" {
 		if _, err := p.executablePath("agy"); err != nil {
 			return provider.SetupStatus{State: provider.SetupUnavailable, Detail: "Antigravity CLI is not installed"}
+		}
+		if p.readCLIUsage != nil {
+			return p.nativeSetupStatus()
 		}
 	}
 	token, err := p.readToken()
@@ -112,20 +115,39 @@ func (p *Provider) SetupStatus() provider.SetupStatus {
 		}
 	}
 	if err != nil || token.AccessToken == "" {
-		if p.tokenPath == "" {
-			if _, cliErr := p.executablePath("agy"); cliErr != nil {
-				return provider.SetupStatus{
-					State:  provider.SetupUnavailable,
-					Detail: "Antigravity CLI is not installed",
-				}
-			}
-		}
 		return provider.SetupStatus{
 			State:  provider.SetupNeedsAuth,
 			Detail: "run `agy` to sign in",
 		}
 	}
 	return provider.SetupStatus{State: provider.SetupReady, Detail: "Antigravity CLI login found"}
+}
+
+// nativeSetupStatus decides whether the CLI has a login without reading it.
+// Current CLIs keep the login in the OS keyring, so the legacy token file is
+// usually absent. The CLI records finished sign-in onboarding in a plain
+// cache file; that, or a legacy token file, is evidence of a login. The usage
+// command itself still decides: a signed-out CLI reads as "sign-in needed".
+func (p *Provider) nativeSetupStatus() provider.SetupStatus {
+	home, err := p.homeDir()
+	if err != nil {
+		return provider.SetupStatus{State: provider.SetupNeedsAuth, Detail: "run `agy` to sign in"}
+	}
+	cliDir := filepath.Join(home, ".gemini", "antigravity-cli")
+	if data, err := p.readFile(filepath.Join(cliDir, "cache", "onboarding.json")); err == nil {
+		var onboarding struct {
+			Complete           bool `json:"onboardingComplete"`
+			ConsumerComplete   bool `json:"consumerOnboardingComplete"`
+			EnterpriseComplete bool `json:"enterpriseOnboardingComplete"`
+		}
+		if json.Unmarshal(data, &onboarding) == nil && (onboarding.Complete || onboarding.ConsumerComplete || onboarding.EnterpriseComplete) {
+			return provider.SetupStatus{State: provider.SetupReady, Detail: "Antigravity CLI sign-in found"}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(cliDir, "antigravity-oauth-token")); err == nil {
+		return provider.SetupStatus{State: provider.SetupReady, Detail: "Antigravity CLI login found"}
+	}
+	return provider.SetupStatus{State: provider.SetupNeedsAuth, Detail: "run `agy` to sign in"}
 }
 
 func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) {
@@ -672,6 +694,11 @@ func parseQuotaSummary(body []byte, now time.Time) ([]provider.UsageWindow, erro
 				if err != nil {
 					return nil, fmt.Errorf("Antigravity quota bucket %q has an invalid reset time", id)
 				}
+				// A full bucket whose window has not started can report the
+				// Unix epoch (agy 1.5.22, issue #2140): no reset is known.
+				if !resetAt.After(time.Unix(0, 0)) {
+					resetAt = time.Time{}
+				}
 			}
 
 			label := strings.TrimSpace(group.DisplayName)
@@ -730,6 +757,10 @@ func quotaWindowName(bucketID string) string {
 		return "7d Gemini"
 	case "3p-weekly":
 		return "7d Claude + GPT"
+	case "gemini-5h":
+		return "5h Gemini"
+	case "3p-5h":
+		return "5h Claude + GPT"
 	}
 	return bucketID
 }
