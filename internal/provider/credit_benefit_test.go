@@ -11,7 +11,7 @@ func TestCreditBenefitIsAnOfferNotABalance(t *testing.T) {
 	claim, period := int64(3500), int64(7000)
 	b := UsageCreditBenefit{Eligibility: "eligible", LinkState: "unlinked", Currency: "USD",
 		Claimable: &claim, PeriodCredit: &period, Cadence: "monthly", ObservedAt: now, ExpiresAt: now.Add(time.Hour)}
-	if got := b.Summary(now); got != "OpenAI organization · subscription benefit: Claim $35.00 in API credits ($70.00/month) · offer expires "+expiryTime(b.ExpiresAt, now)+"…" {
+	if got := b.Summary(now); got != "subscription benefit: Claim $35.00 in API credits ($70.00/month) · offer expires "+expiryTime(b.ExpiresAt, now)+"…" {
 		t.Fatal(got)
 	}
 	if b.ActionURL(now) != OpenAIAPIBillingURL {
@@ -57,7 +57,7 @@ func TestLinkedCreditBenefitShowsItsRecurringAmount(t *testing.T) {
 	period := int64(20000)
 	b := UsageCreditBenefit{Eligibility: "ineligible", LinkState: "linked", LinkObservedAt: now,
 		Currency: "USD", PeriodCredit: &period, Cadence: "monthly", ObservedAt: now, ExpiresAt: now.Add(11 * 24 * time.Hour)}
-	want := "OpenAI organization · subscription benefit: linked · $200.00/month · next cycle's $200.00 credit expected at renewal " + expiryTime(b.ExpiresAt, now) + " if eligible"
+	want := "subscription benefit: linked · $200.00/month · next cycle's $200.00 credit expected at renewal " + expiryTime(b.ExpiresAt, now) + " if eligible"
 	if got := b.Summary(now); got != want {
 		t.Fatalf("summary = %q", got)
 	}
@@ -107,7 +107,7 @@ func TestLinkedOfferTermsAreNotARenewal(t *testing.T) {
 	claim, period := int64(20000), int64(20000)
 	b := UsageCreditBenefit{Eligibility: "eligible", LinkState: "linked", LinkObservedAt: now, Currency: "USD",
 		Claimable: &claim, PeriodCredit: &period, Cadence: "monthly", ObservedAt: now, ExpiresAt: now.Add(3 * 24 * time.Hour)}
-	if got := b.Summary(now); got != "OpenAI organization · subscription benefit: linked" {
+	if got := b.Summary(now); got != "subscription benefit: linked" {
 		t.Fatalf("an offer deadline was shown as a renewal: %q", got)
 	}
 }
@@ -214,7 +214,7 @@ func TestCreditBenefitAgedIneligibilityStaysQuiet(t *testing.T) {
 		t.Fatal("an old refusal asked the user to check the benefit")
 	}
 	b.Eligibility = "eligible"
-	if b.Summary(later) != "OpenAI organization · Check subscription benefit…" || b.ActionURL(later) != OpenAIAPIBillingURL {
+	if b.Summary(later) != "Check subscription benefit…" || b.ActionURL(later) != OpenAIAPIBillingURL {
 		t.Fatal("an aged offer lost its check action")
 	}
 }

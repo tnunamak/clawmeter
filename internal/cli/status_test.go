@@ -400,6 +400,21 @@ func TestFormatPlainIncludesResetCredits(t *testing.T) {
 	}
 }
 
+// A cached reading keeps the zone it was saved in; its stale note must still
+// say the local time, as the lines after it do.
+func TestStaleNoteSaysLocalTime(t *testing.T) {
+	saved := time.Local
+	time.Local = time.FixedZone("CST", -6*60*60)
+	defer func() { time.Local = saved }()
+	data := &provider.UsageData{Provider: "codex", Stale: true, FetchedAt: time.Date(2026, 12, 8, 12, 55, 0, 0, time.UTC),
+		Windows: []provider.UsageWindow{{Name: "7d", Utilization: 75, ResetsAt: time.Now().Add(24 * time.Hour)}}}
+	pf := ProviderFormatter{Display: "Codex", Data: data}
+	plain := pf.FormatPlain()
+	if !strings.Contains(plain, "stale (updated 06:55)") {
+		t.Fatalf("plain output %q, want the local time 06:55", plain)
+	}
+}
+
 func TestClaudeResetSnapshotRemainsExplicitWhenUsageIsStale(t *testing.T) {
 	// Relative to now: a fixed date made the credit expire, and the test
 	// fail, once the clock passed it.

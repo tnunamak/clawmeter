@@ -74,11 +74,38 @@ func TestOpenAICreditRowsUseOneOrganizationNameAndDistinctLabels(t *testing.T) {
 	if got := a.APICreditBalances[0].Name; got != "Personal" {
 		t.Fatalf("balance organization name = %q, want Personal", got)
 	}
-	if got := a.APICreditBalances[0].Text; !strings.Contains(got, "Personal · API balance:") {
+	if got := a.APICreditBalances[0].Text; !strings.HasPrefix(got, "Personal · API balance:") {
 		t.Fatalf("balance label = %q", got)
 	}
-	if got := a.CreditBenefits[0].Text; !strings.Contains(got, "Personal · subscription benefit:") {
-		t.Fatalf("benefit label = %q", got)
+}
+
+// A linked benefit with nothing to act on is said on its organization's
+// balance line; one that needs the user keeps its own line.
+func TestLinkedBenefitIsSaidOnItsBalanceLine(t *testing.T) {
+	period, claim := int64(20000), int64(20000)
+	pool := "same-organization"
+	linked := provider.UsageCreditBenefit{Pool: pool, LinkState: "linked", LinkObservedAt: at, Eligibility: "ineligible",
+		Currency: "USD", PeriodCredit: &period, Cadence: "monthly", ObservedAt: at, ExpiresAt: at.Add(24 * time.Hour)}
+	balance := provider.UsageAPICreditBalance{Pool: pool, Currency: "USD", Balance: 9306, ObservedAt: at}
+	build := func(benefit provider.UsageCreditBenefit) Account {
+		data := &provider.UsageData{Provider: "openai_api", FetchedAt: at,
+			APICreditBalances: []provider.UsageAPICreditBalance{balance}, CreditBenefits: []provider.UsageCreditBenefit{benefit}}
+		return account(t, Build(inputs(map[string]*provider.UsageData{"openai_api": data}), at), "openai_api")
+	}
+
+	a := build(linked)
+	if got := a.APICreditBalances[0].Text; got != "API balance: $93.06 API credits left · next $200.00 ChatGPT benefit credit expected "+a.CreditBenefits[0].ExpiresAt.Local().Format("Jan 2 15:04") {
+		t.Fatalf("balance line = %q", got)
+	}
+	if got := a.CreditBenefits[0]; got.Text != "" || got.State != "linked" {
+		t.Fatalf("folded benefit = %q (%s), want no text of its own and its state kept", got.Text, got.State)
+	}
+
+	offer := linked
+	offer.LinkState, offer.Eligibility, offer.Claimable = "unlinked", "eligible", &claim
+	a = build(offer)
+	if !strings.HasPrefix(a.CreditBenefits[0].Text, "subscription benefit: Claim ") || strings.Contains(a.APICreditBalances[0].Text, "expected") {
+		t.Fatalf("an unclaimed offer lost its own line: %q / %q", a.CreditBenefits[0].Text, a.APICreditBalances[0].Text)
 	}
 }
 

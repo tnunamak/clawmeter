@@ -80,10 +80,13 @@ func TestOpenAIExpiryScheduleMenuKeepsDatedStaleGrantAmounts(t *testing.T) {
 		}
 	}
 	text := strings.Join(joined, " | ")
-	for _, want := range []string{"OpenAI organization", "Observed", "stale balance reading", "$79.00 API credit remaining", "grant expires"} {
+	for _, want := range []string{"Observed", "stale balance reading", "$79.00 API credit remaining", "grant expires"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("expiry schedule missing %q: %s", want, text)
 		}
+	}
+	if strings.Contains(text, provider.UnnamedOpenAIOrganization) {
+		t.Fatalf("a lone unnamed organization got a stand-in heading: %s", text)
 	}
 }
 
@@ -99,18 +102,31 @@ func TestOpenAITrayGroupsBalanceAndBenefitUnderOrganizationName(t *testing.T) {
 	snap := view.Build(view.Inputs{Results: map[string]*provider.UsageData{"openai_api": data}}, now)
 	menu := createProviderMenuItems(sourceMenuTestProvider{name: "openai_api"}, false, nil, false)
 	rows := showBalanceRows(menu, accountNamed(snap, "openai_api"), nil, now)
-	if rows != 2 || !strings.HasSuffix(menu.headerState.title, " · Personal") {
+	if rows != 1 || !strings.HasSuffix(menu.headerState.title, " · Personal") {
 		t.Fatalf("organization group = header %q, rows %d", menu.headerState.title, rows)
 	}
-	wants := []string{"subscription benefit:", "API balance:"}
-	for i, want := range wants {
-		state := menu.balanceStates[i]
-		if !state.visible || !strings.Contains(state.title, want) || strings.Contains(state.title, "Personal") {
-			t.Fatalf("row %d = %+v, want one detail label under the shared organization header", i, state)
-		}
+	// The linked benefit is said on the balance line, under the shared header.
+	state := menu.balanceStates[0]
+	if !state.visible || !strings.HasPrefix(state.title, "API balance: $93.06 API credits left") ||
+		!strings.Contains(state.title, "next $200.00 ChatGPT benefit credit expected") || strings.Contains(state.title, "Personal") {
+		t.Fatalf("row = %+v, want one balance line with the benefit's next credit", state)
 	}
-	if menu.balanceActions[1] != provider.OpenAIAPIBillingURL {
-		t.Fatalf("balance row action = %q", menu.balanceActions[1])
+	if menu.balanceActions[0] != provider.OpenAIAPIBillingURL {
+		t.Fatalf("balance row action = %q", menu.balanceActions[0])
+	}
+}
+
+// An organization whose name was not read gets no stand-in name in the header.
+func TestOpenAITrayHeaderLeavesOutTheUnnamedOrganization(t *testing.T) {
+	defer systray.ResetMenu()
+	now := time.Date(2026, 12, 4, 20, 41, 0, 0, time.UTC)
+	data := &provider.UsageData{Provider: "openai_api", FetchedAt: now,
+		APICreditBalances: []provider.UsageAPICreditBalance{{Pool: "org", Name: provider.UnnamedOpenAIOrganization, Currency: "USD", Balance: 9306, ObservedAt: now}}}
+	snap := view.Build(view.Inputs{Results: map[string]*provider.UsageData{"openai_api": data}}, now)
+	menu := createProviderMenuItems(sourceMenuTestProvider{name: "openai_api"}, false, nil, false)
+	showBalanceRows(menu, accountNamed(snap, "openai_api"), nil, now)
+	if strings.Contains(menu.headerState.title, provider.UnnamedOpenAIOrganization) || menu.balanceStates[0].title != "API balance: $93.06 API credits left" {
+		t.Fatalf("header %q, row %q", menu.headerState.title, menu.balanceStates[0].title)
 	}
 }
 
