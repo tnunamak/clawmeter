@@ -377,3 +377,40 @@ func TestNewerBrowserRelinkHidesPolledTerms(t *testing.T) {
 		t.Fatalf("an older browser link hid a newer poll's terms: %+v, %v", data, err)
 	}
 }
+
+func TestBalanceNamesTheGrantTheLinkedBenefitPaid(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	periodEnd := now.Add(8 * 24 * time.Hour)
+	no := false
+	for _, tt := range []struct {
+		name    string
+		holder  string
+		labeled bool
+	}{
+		{name: "terms bound to the linked account", holder: "acct-1", labeled: true},
+		{name: "terms read for another account", holder: "acct-2", labeled: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &openaicredits.Store{Dir: t.TempDir()}
+			receipt := openaicredits.Snapshot{Pool: strings.Repeat("9", 64), Name: "Synthetic org",
+				Credits: &openaicredits.Credits{Currency: "USD", Balance: 9306, ObservedAt: now, Grants: []openaicredits.Grant{
+					{Name: "API credit", Granted: 7900, Remaining: 7900, GrantedAt: now.Add(-4 * 24 * time.Hour), ExpiresAt: periodEnd},
+					{Name: "API credit", Granted: 1500, Remaining: 1406, GrantedAt: now.Add(-300 * 24 * time.Hour), ExpiresAt: now.Add(55 * 24 * time.Hour)},
+				}},
+				Benefit: &openaicredits.Benefit{Eligible: &no, Currency: "USD", Cadence: "monthly", PeriodCredit: 20000, ExpiresAt: periodEnd,
+					ObservedAt: now, LinkState: "linked", Holder: openaicredits.HolderID(tt.holder)},
+				Link: &openaicredits.Link{State: "linked", ObservedAt: now, Holder: openaicredits.HolderID("acct-1")}}
+			if err := store.Save(receipt, now); err != nil {
+				t.Fatal(err)
+			}
+			data, err := (&Provider{Store: store}).FetchUsage(context.Background())
+			if err != nil || len(data.APICreditBalances) != 1 {
+				t.Fatalf("balances = %+v, %v", data.APICreditBalances, err)
+			}
+			summary := data.APICreditBalances[0].Summary(now.Add(time.Minute))
+			if got := strings.Contains(summary, "$79.00 from your ChatGPT benefit expires"); got != tt.labeled {
+				t.Fatalf("summary %q, want benefit label %v", summary, tt.labeled)
+			}
+		})
+	}
+}

@@ -222,3 +222,15 @@ Both interfaces use an integer major `schema_version`:
 
 Schema files describe the stable interoperability contract, not every incidental field
 that a provider may add to its internal response.
+
+### OpenAI API credit grants
+
+A grant in `api_credit_balances[].grants` and a group in its
+`expiry_schedule` carry `subscription_benefit: true` when Clawmeter infers it
+is the credit a linked ChatGPT subscription paid into that organization.
+OpenAI lists no grant source, so this is an inference, not a verified source.
+It needs the same organization's active linked benefit terms (not an unclaimed
+offer) and exactly one grant that expires at the benefit period's end, was
+granted within that period, and is no larger than the period credit (the first
+period after a link is prorated, so a smaller grant still qualifies). If any
+of that is missing, the field is left out.

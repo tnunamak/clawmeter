@@ -85,3 +85,106 @@ func TestStaleAPICreditSummaryKeepsLastKnownBalanceAndNextExpiry(t *testing.T) {
 		}
 	}
 }
+
+// benefitBalance is the Dec 7 reading: $79 of $93.06 is the prorated
+// subscription benefit grant, which ends with the benefit period.
+func benefitBalance(observed time.Time) (UsageAPICreditBalance, UsageCreditBenefit) {
+	periodEnd := time.Date(2026, 12, 15, 17, 40, 8, 0, time.UTC)
+	january := time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
+	period := int64(20000)
+	balance := UsageAPICreditBalance{Pool: "org", Currency: "USD", Balance: 9306, ObservedAt: observed, Grants: []APICreditExpiry{
+		{Remaining: 7900, ExpiresAt: periodEnd, Granted: 7900, GrantedAt: time.Date(2026, 12, 3, 20, 59, 30, 0, time.UTC)},
+		{Remaining: 406, ExpiresAt: january, Granted: 500, GrantedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{Remaining: 1000, ExpiresAt: january, Granted: 1000, GrantedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
+	}}
+	benefit := UsageCreditBenefit{Pool: "org", LinkState: "linked", Eligibility: "ineligible", Currency: "USD", Cadence: "monthly",
+		PeriodCredit: &period, ExpiresAt: periodEnd, ObservedAt: observed, LinkObservedAt: observed}
+	return balance, benefit
+}
+
+func TestBalanceSaysHowMuchIsTheSubscriptionBenefit(t *testing.T) {
+	now := time.Date(2026, 12, 7, 23, 47, 0, 0, time.UTC)
+	loc := time.FixedZone("CST", -6*60*60)
+	tests := []struct {
+		name    string
+		edit    func(*UsageAPICreditBalance, *UsageCreditBenefit)
+		now     time.Time
+		summary []string
+		details []string
+		absent  []string
+	}{
+		{name: "current", now: now,
+			summary: []string{"$93.06 API credits left · $79.00 from your ChatGPT benefit expires "},
+			details: []string{"$79.00 ChatGPT benefit credit remaining · grant expires Dec 15, 2026 at 11:40:08 CST", "$14.06 API credit remaining · 2 API credit grants expire"},
+			absent:  []string{"next expiry"}},
+		{name: "stale", now: now.Add(time.Hour),
+			summary: []string{"last checked $93.06 · $79.00 from your ChatGPT benefit expires ", "not updated since"},
+			absent:  []string{"next expiry"}},
+		{name: "benefit not linked", now: now, edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) { b.LinkState = "unknown" },
+			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
+		{name: "other organization", now: now, edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) { b.Pool = "other" },
+			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
+		{name: "terms withheld", now: now, edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) { b.ExpiresAt = time.Time{} },
+			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
+		{name: "expiry a second off", now: now, edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) { b.ExpiresAt = b.ExpiresAt.Add(time.Second) },
+			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
+		{name: "unclaimed offer terms", now: now, edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) { b.Eligibility = "eligible" },
+			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
+		{name: "grant larger than the period credit", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) { a.Grants[0].Granted = 20001 },
+			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
+		{name: "grant older than the period", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) {
+			a.Grants[0].GrantedAt = a.Grants[0].ExpiresAt.Add(-40 * 24 * time.Hour)
+		}, summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
+		{name: "grant time unknown", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) { a.Grants[0].GrantedAt = time.Time{} },
+			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
+		{name: "full first period", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) {
+			a.Grants[0].Granted, a.Grants[0].GrantedAt = 20000, a.Grants[0].ExpiresAt.AddDate(0, -1, 0)
+		}, summary: []string{"$79.00 from your ChatGPT benefit expires "}},
+		{name: "spent benefit credit", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) { a.Grants[0].Remaining = 0 },
+			summary: []string{"next expiry "}, absent: []string{"ChatGPT benefit"}},
+		{name: "other grant expires sooner", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) {
+			a.Grants = append(a.Grants, APICreditExpiry{Remaining: 100, ExpiresAt: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)})
+		}, summary: []string{"next expiry " + expiryTime(time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC), now) + " · $79.00 from your ChatGPT benefit expires "}},
+		{name: "same instant as another grant", now: now, edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) {
+			a.Grants = append(a.Grants, APICreditExpiry{Remaining: 500, ExpiresAt: a.Grants[0].ExpiresAt, Granted: 500, GrantedAt: a.Grants[0].GrantedAt})
+		}, summary: []string{"next expiry "}, details: []string{"$84.00 API credit remaining · 2 API credit grants expire Dec 15"},
+			absent: []string{"ChatGPT benefit"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			balance, benefit := benefitBalance(now.Add(-time.Minute))
+			if tt.edit != nil {
+				tt.edit(&balance, &benefit)
+			}
+			balances := []UsageAPICreditBalance{balance}
+			MarkBenefitGrants(balances, []UsageCreditBenefit{benefit})
+			summary := balances[0].Summary(tt.now)
+			details := strings.Join(balances[0].ExpirySchedule(tt.now).Details(loc), " | ")
+			for _, want := range tt.summary {
+				if !strings.Contains(summary, want) {
+					t.Errorf("summary %q lacks %q", summary, want)
+				}
+			}
+			for _, want := range tt.details {
+				if !strings.Contains(details, want) {
+					t.Errorf("details %q lack %q", details, want)
+				}
+			}
+			for _, unwanted := range tt.absent {
+				if strings.Contains(summary, unwanted) || strings.Contains(details, unwanted) {
+					t.Errorf("%q appears in %q | %q", unwanted, summary, details)
+				}
+			}
+		})
+	}
+}
+
+func TestMarkingBenefitGrantsLeavesTheCallersGrantsAlone(t *testing.T) {
+	balance, benefit := benefitBalance(time.Now())
+	original := balance.Grants
+	balances := []UsageAPICreditBalance{balance}
+	MarkBenefitGrants(balances, []UsageCreditBenefit{benefit})
+	if original[0].SubscriptionBenefit || !balances[0].Grants[0].SubscriptionBenefit {
+		t.Fatalf("marking shared the grant slice: original %+v, marked %+v", original[0], balances[0].Grants[0])
+	}
+}
