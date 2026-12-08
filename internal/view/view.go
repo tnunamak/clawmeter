@@ -297,12 +297,12 @@ func buildAccount(in Inputs, key string, data *provider.UsageData, at time.Time)
 	account.Reading = reading(data)
 	creditNames := make(map[string]string, len(data.CreditBenefits))
 	for _, benefit := range data.CreditBenefits {
-		if benefit.Pool != "" && benefit.Name != "" && benefit.Name != "OpenAI organization" {
+		if benefit.Pool != "" && benefit.Name != "" && benefit.Name != provider.UnnamedOpenAIOrganization {
 			creditNames[benefit.Pool] = benefit.Name
 		}
 	}
 	for _, balance := range data.APICreditBalances {
-		if (balance.Name == "" || balance.Name == "OpenAI organization") && balance.Pool != "" {
+		if (balance.Name == "" || balance.Name == provider.UnnamedOpenAIOrganization) && balance.Pool != "" {
 			if name := creditNames[balance.Pool]; name != "" {
 				balance.Name = name
 			}
@@ -312,6 +312,7 @@ func buildAccount(in Inputs, key string, data *provider.UsageData, at time.Time)
 	for _, benefit := range data.CreditBenefits {
 		account.CreditBenefits = append(account.CreditBenefits, buildCreditBenefit(benefit, at))
 	}
+	foldBenefitRenewals(&account, data.CreditBenefits, at)
 	account.LocalModels = provider.LocalModelsAt(provider.ObservedLocalModels(data.LocalModels), data.FetchedAt, at, account.Reading.State == ReadingFresh && !data.FetchedAt.IsZero() && at.Sub(data.FetchedAt) <= in.MaxReadingAge)
 	if len(account.LocalModels) > 0 && len(data.Windows) == 0 {
 		status := provider.SummarizeLocalModelStatus(account.LocalModels, at)
@@ -637,4 +638,25 @@ func exhaustionRank(w Window) int {
 		return 1
 	}
 	return 2
+}
+
+// foldBenefitRenewals says a linked benefit's next credit on its
+// organization's balance line and empties the benefit's own text, so one line
+// covers both. A benefit with something to act on, or a reading older than
+// the balance, keeps its own line. Each balance takes at most one benefit.
+func foldBenefitRenewals(account *Account, benefits []provider.UsageCreditBenefit, at time.Time) {
+	folded := make([]bool, len(account.APICreditBalances))
+	for i, benefit := range benefits {
+		for j := range account.APICreditBalances {
+			if folded[j] {
+				continue
+			}
+			if text, ok := account.APICreditBalances[j].SummaryWithRenewal(benefit, at); ok {
+				account.APICreditBalances[j].Text = text
+				account.CreditBenefits[i].Text = ""
+				folded[j] = true
+				break
+			}
+		}
+	}
 }

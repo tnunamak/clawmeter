@@ -214,7 +214,43 @@ func (b UsageAPICreditBalance) State(now time.Time) string {
 }
 
 func (b UsageAPICreditBalance) Summary(now time.Time) string {
-	prefix := openAICreditName(b.Name) + " · API balance: "
+	return b.summary(now, "")
+}
+
+// SummaryWithRenewal is Summary plus the next credit a linked ChatGPT benefit
+// is expected to add to this organization, so one line says both. ok is false
+// when the benefit doesn't describe this organization's renewal, or when its
+// reading is older than the balance: the balance line's freshness note would
+// then misdate it, so the benefit keeps its own line.
+func (b UsageAPICreditBalance) SummaryWithRenewal(benefit UsageCreditBenefit, now time.Time) (string, bool) {
+	if b.Pool == "" || benefit.Pool != b.Pool || b.ObservedAt.IsZero() || !strings.EqualFold(b.Currency, benefit.Currency) {
+		return "", false
+	}
+	credit, ok := benefit.renewalCredit(now)
+	if !ok {
+		return "", false
+	}
+	observed := benefit.linkedObservedAt()
+	if benefit.State(now) != "linked" && (observed.IsZero() || observed.After(now) || observed.Before(b.ObservedAt)) {
+		return "", false
+	}
+	// The balance line's benefit expiry is the period end, so "then" points
+	// at it; without that part the date is spelled out.
+	renewal := "next " + credit + " ChatGPT benefit credit expected " + expiryTime(benefit.ExpiresAt, now)
+	if b.State(now) != "expired_since_check" && b.nextExpiry(now, true).Equal(benefit.ExpiresAt) {
+		renewal = "next " + credit + " expected then"
+	}
+	return b.summary(now, renewal), true
+}
+
+func (b UsageAPICreditBalance) summary(now time.Time, renewal string) string {
+	prefix := creditLabel(b.Name) + "API balance: "
+	withRenewal := func(parts []string) []string {
+		if renewal != "" {
+			parts = append(parts, renewal)
+		}
+		return parts
+	}
 	switch b.State(now) {
 	case "expired_since_check":
 		schedule := b.ExpirySchedule(now)
@@ -222,13 +258,14 @@ func (b UsageAPICreditBalance) Summary(now time.Time) string {
 		if expired, _ := schedule.expiredTotals(); expired > 0 {
 			parts = append(parts, formatMinorUnits(int(expired), b.Currency)+" in listed grants expired since last check")
 		}
+		parts = withRenewal(parts)
 		if unknown := schedule.unknownSummary(); unknown != "" {
 			parts = append(parts, unknown)
 		}
 		parts = append(parts, "Open OpenAI billing…")
 		return prefix + strings.Join(parts, " · ")
 	case "stale":
-		parts := append([]string{"last checked " + b.balanceAmountText()}, b.expiryParts(now)...)
+		parts := withRenewal(append([]string{"last checked " + b.balanceAmountText()}, b.expiryParts(now)...))
 		if unknown := b.ExpirySchedule(now).unknownSummary(); unknown != "" {
 			parts = append(parts, unknown)
 		}
@@ -241,18 +278,39 @@ func (b UsageAPICreditBalance) Summary(now time.Time) string {
 		parts = append(parts, freshness, "Open OpenAI billing…")
 		return prefix + strings.Join(parts, " · ")
 	}
-	parts := append([]string{prefix + b.balanceText()}, b.expiryParts(now)...)
+	parts := withRenewal(append([]string{prefix + b.balanceText()}, b.expiryParts(now)...))
 	if unknown := b.ExpirySchedule(now).unknownSummary(); unknown != "" {
 		parts = append(parts, unknown)
 	}
 	return strings.Join(parts, " · ")
 }
 
-func openAICreditName(name string) string {
-	if strings.TrimSpace(name) == "" {
-		return "OpenAI organization"
+// UnnamedOpenAIOrganization stands in for an organization whose name was
+// not read.
+const UnnamedOpenAIOrganization = "OpenAI organization"
+
+// OrganizationHeading names an organization above its grant schedule. A
+// lone unnamed organization needs no heading; among several, the stand-in
+// still marks where each one's schedule starts.
+func OrganizationHeading(name string, organizations int) string {
+	if label := creditLabel(name); label != "" {
+		return strings.TrimSuffix(label, " · ")
 	}
-	return name
+	if organizations > 1 {
+		return UnnamedOpenAIOrganization
+	}
+	return ""
+}
+
+// creditLabel starts an organization's line with its name. The stand-in for
+// an unnamed organization says nothing the provider heading doesn't, so it
+// is left out.
+func creditLabel(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" || name == UnnamedOpenAIOrganization {
+		return ""
+	}
+	return name + " · "
 }
 
 func (s APICreditExpirySchedule) expiredTotals() (int64, int) {

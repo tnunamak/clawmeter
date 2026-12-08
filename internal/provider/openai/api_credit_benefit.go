@@ -303,11 +303,11 @@ func linkSource(link json.RawMessage) string {
 
 func organizationName(s string) string {
 	if strings.TrimSpace(s) != s || s == "" || utf8.RuneCountInString(s) > 120 || !utf8.ValidString(s) {
-		return "OpenAI organization"
+		return provider.UnnamedOpenAIOrganization
 	}
 	for _, r := range s {
 		if !unicode.IsPrint(r) {
-			return "OpenAI organization"
+			return provider.UnnamedOpenAIOrganization
 		}
 	}
 	return s

@@ -234,3 +234,8 @@ offer) and exactly one grant that expires at the benefit period's end, was
 granted within that period, and is no larger than the period credit (the first
 period after a link is prorated, so a smaller grant still qualifies). If any
 of that is missing, the field is left out.
+
+When a linked benefit has nothing for the user to act on and its reading is at
+least as recent as its organization's balance, the balance's `text` also names
+the next period's credit, and that benefit's `text` is empty. The benefit's
+other fields, `state` included, are unchanged.

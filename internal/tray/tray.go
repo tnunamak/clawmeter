@@ -1193,7 +1193,7 @@ func showBalanceRows(menu *providerMenuItems, acct *view.Account, balances []pro
 	if acct != nil && acct.Provider == "openai_api" {
 		groups := openAICreditGroups(acct)
 		orgName := ""
-		if len(groups) == 1 {
+		if len(groups) == 1 && groups[0].name != provider.UnnamedOpenAIOrganization {
 			orgName = groups[0].name
 		}
 		header := menu.displayName
@@ -1293,13 +1293,13 @@ func openAICreditGroups(acct *view.Account) []openAICreditGroup {
 			key = unique
 		}
 		if i, ok := byPool[key]; ok {
-			if (groups[i].name == "" || groups[i].name == "OpenAI organization") && name != "" && name != "OpenAI organization" {
+			if (groups[i].name == "" || groups[i].name == provider.UnnamedOpenAIOrganization) && name != "" && name != provider.UnnamedOpenAIOrganization {
 				groups[i].name = name
 			}
 			return &groups[i]
 		}
 		if name == "" {
-			name = "OpenAI organization"
+			name = provider.UnnamedOpenAIOrganization
 		}
 		byPool[key] = len(groups)
 		groups = append(groups, openAICreditGroup{name: name})
@@ -1319,8 +1319,7 @@ func openAICreditGroups(acct *view.Account) []openAICreditGroup {
 }
 
 func openAICreditDetail(name, text string) string {
-	text = strings.TrimPrefix(text, name+" · ")
-	return strings.TrimPrefix(text, "OpenAI organization · ")
+	return strings.TrimPrefix(text, name+" · ")
 }
 
 // showLocalModelRows lists the models the view reports and returns how many rows
@@ -1865,11 +1864,9 @@ func updateResetExpiryRows(menu *providerMenuItems, credits *provider.UsageReset
 		if len(details) == 0 {
 			continue
 		}
-		name := balance.Name
-		if name == "" {
-			name = "OpenAI organization"
+		if heading := provider.OrganizationHeading(balance.Name, len(balances)); heading != "" {
+			lines = append(lines, heading)
 		}
-		lines = append(lines, name)
 		if !balance.ObservedAt.IsZero() {
 			lines = append(lines, "Observed "+balance.ObservedAt.Local().Format("Jan 2, 2006 15:04 MST (UTC-07:00)"))
 		}

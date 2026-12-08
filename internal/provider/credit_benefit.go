@@ -80,26 +80,26 @@ func (b UsageCreditBenefit) Summary(now time.Time) string {
 	if b.quiet(now) {
 		return ""
 	}
-	name := openAICreditName(b.Name)
+	name := creditLabel(b.Name)
 	switch b.State(now) {
 	case "claimable":
 		period := "month"
 		if b.Cadence == "annual" {
 			period = "year"
 		}
-		return name + " · subscription benefit: Claim " + formatMinorUnits(int(*b.Claimable), b.Currency) + " in API credits (" +
+		return name + "subscription benefit: Claim " + formatMinorUnits(int(*b.Claimable), b.Currency) + " in API credits (" +
 			formatMinorUnits(int(*b.PeriodCredit), b.Currency) + "/" + period + ") · offer expires " + expiryTime(b.ExpiresAt, now) + "…"
 	case "linked":
-		return name + " · subscription benefit: " + b.linkedSummary(now, false, time.Time{}, true)
+		return name + "subscription benefit: " + b.linkedSummary(now, false, time.Time{}, true)
 	case "unknown":
 		observed := b.linkedObservedAt()
 		linkObserved := !b.LinkObservedAt.IsZero() && observed.Equal(b.LinkObservedAt)
 		if b.LinkState == "linked" && !observed.IsZero() && !observed.After(now) {
-			return name + " · subscription benefit: " + b.linkedSummary(now, true, observed, linkObserved)
+			return name + "subscription benefit: " + b.linkedSummary(now, true, observed, linkObserved)
 		}
-		return name + " · Check subscription benefit…"
+		return name + "Check subscription benefit…"
 	default:
-		return name + " · Check subscription benefit…"
+		return name + "Check subscription benefit…"
 	}
 }
 
@@ -127,6 +127,17 @@ func (b UsageCreditBenefit) linkedObservedAt() time.Time {
 		observed = b.ObservedAt
 	}
 	return observed
+}
+
+// renewalCredit is the credit active linked terms say the next period adds,
+// while the current period has not ended. An eligible reading's terms are an
+// unclaimed offer, not a renewal.
+func (b UsageCreditBenefit) renewalCredit(now time.Time) (string, bool) {
+	if b.LinkState != "linked" || b.Eligibility == "eligible" || b.Currency != "USD" || b.PeriodCredit == nil ||
+		*b.PeriodCredit <= 0 || (b.Cadence != "monthly" && b.Cadence != "annual") || !b.ExpiresAt.After(now) {
+		return "", false
+	}
+	return formatMinorUnits(int(*b.PeriodCredit), b.Currency), true
 }
 
 func (b UsageCreditBenefit) linkedSummary(now time.Time, stale bool, observed time.Time, linkObserved bool) string {

@@ -393,7 +393,7 @@ func (v outputView) sourcePlainLine(i int) string {
 
 	prefix := ""
 	if acct.Reading.State == view.ReadingStale {
-		prefix = fmt.Sprintf("stale (updated %s) - ", pf.Data.FetchedAt.Format("15:04"))
+		prefix = fmt.Sprintf("stale (updated %s) - ", pf.Data.FetchedAt.Local().Format("15:04"))
 	}
 	if resetSummary := resetCreditSummary(pf.Data, now); resetSummary != "" {
 		parts = append(parts, resetSummary)
@@ -530,11 +530,9 @@ func apiCreditExpiryDetails(data *provider.UsageData, now time.Time) []string {
 		if len(details) == 0 {
 			continue
 		}
-		name := balance.Name
-		if name == "" {
-			name = "OpenAI organization"
+		if heading := provider.OrganizationHeading(balance.Name, len(data.APICreditBalances)); heading != "" {
+			lines = append(lines, heading)
 		}
-		lines = append(lines, name)
 		if !balance.ObservedAt.IsZero() {
 			lines = append(lines, "Observed "+balance.ObservedAt.Local().Format("Jan 2, 2006 15:04 MST (UTC-07:00)"))
 		}

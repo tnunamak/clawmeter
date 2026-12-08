@@ -188,3 +188,94 @@ func TestMarkingBenefitGrantsLeavesTheCallersGrantsAlone(t *testing.T) {
 		t.Fatalf("marking shared the grant slice: original %+v, marked %+v", original[0], balances[0].Grants[0])
 	}
 }
+
+// One line says what is left, how much of it is this period's benefit credit,
+// and what the next period adds, when the benefit has nothing to act on and
+// its reading is as recent as the balance.
+func TestBalanceLineSaysTheNextBenefitCredit(t *testing.T) {
+	observed := time.Date(2026, 12, 8, 12, 55, 0, 0, time.UTC)
+	tests := []struct {
+		name string
+		edit func(*UsageAPICreditBalance, *UsageCreditBenefit)
+		now  time.Time
+		want func(UsageAPICreditBalance, UsageCreditBenefit, time.Time) string
+	}{
+		{name: "current", now: observed.Add(time.Minute),
+			want: func(a UsageAPICreditBalance, b UsageCreditBenefit, now time.Time) string {
+				return "API balance: $93.06 API credits left · $79.00 from your ChatGPT benefit expires " + expiryTime(b.ExpiresAt, now) + " · next $200.00 expected then"
+			}},
+		{name: "both read in one visit, now stale", now: observed.Add(6 * time.Hour),
+			want: func(a UsageAPICreditBalance, b UsageCreditBenefit, now time.Time) string {
+				return "API balance: last checked $93.06 · $79.00 from your ChatGPT benefit expires " + expiryTime(b.ExpiresAt, now) +
+					" · next $200.00 expected then · not updated since " + shortDate(observed, now) + " · Open OpenAI billing…"
+			}},
+		{name: "benefit read every poll", now: observed.Add(6 * time.Hour),
+			edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) {
+				b.ObservedAt, b.LinkObservedAt = observed.Add(6*time.Hour-time.Minute), observed.Add(6*time.Hour-time.Minute)
+				b.FreshUntil = observed.Add(7 * time.Hour)
+			},
+			want: func(a UsageAPICreditBalance, b UsageCreditBenefit, now time.Time) string {
+				return "API balance: last checked $93.06 · $79.00 from your ChatGPT benefit expires " + expiryTime(b.ExpiresAt, now) +
+					" · next $200.00 expected then · not updated since " + shortDate(observed, now) + " · Open OpenAI billing…"
+			}},
+		{name: "benefit grant spent", now: observed.Add(time.Minute),
+			edit: func(a *UsageAPICreditBalance, _ *UsageCreditBenefit) { a.Grants[0].Remaining, a.Balance = 0, 1406 },
+			want: func(a UsageAPICreditBalance, b UsageCreditBenefit, now time.Time) string {
+				return "API balance: $14.06 API credits left · next expiry " + expiryTime(a.Grants[1].ExpiresAt, now) +
+					" · next $200.00 ChatGPT benefit credit expected " + expiryTime(b.ExpiresAt, now)
+			}},
+		{name: "benefit reading older than the balance", now: observed.Add(6 * time.Hour),
+			edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) {
+				b.ObservedAt, b.LinkObservedAt = observed.Add(-time.Minute), observed.Add(-time.Minute)
+			}},
+		{name: "other organization", now: observed.Add(time.Minute),
+			edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) { b.Pool = "other" }},
+		{name: "unclaimed offer", now: observed.Add(time.Minute),
+			edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) { b.Eligibility = "eligible" }},
+		{name: "not linked", now: observed.Add(time.Minute),
+			edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) { b.LinkState = "unlinked" }},
+		{name: "period ended", now: time.Date(2026, 12, 15, 17, 40, 8, 0, time.UTC),
+			edit: func(a *UsageAPICreditBalance, b *UsageCreditBenefit) {
+				a.ObservedAt, b.ObservedAt, b.LinkObservedAt = b.ExpiresAt.Add(-time.Minute), b.ExpiresAt.Add(-time.Minute), b.ExpiresAt.Add(-time.Minute)
+			}},
+		{name: "terms withheld", now: observed.Add(time.Minute),
+			edit: func(_ *UsageAPICreditBalance, b *UsageCreditBenefit) { b.PeriodCredit = nil }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			balance, benefit := benefitBalance(observed)
+			if tt.edit != nil {
+				tt.edit(&balance, &benefit)
+			}
+			balances := []UsageAPICreditBalance{balance}
+			MarkBenefitGrants(balances, []UsageCreditBenefit{benefit})
+			got, ok := balances[0].SummaryWithRenewal(benefit, tt.now)
+			if tt.want == nil {
+				if ok {
+					t.Fatalf("benefit folded into the balance line: %q", got)
+				}
+				return
+			}
+			if want := tt.want(balances[0], benefit, tt.now); !ok || got != want {
+				t.Fatalf("line = %q (ok %v)\n want %q", got, ok, want)
+			}
+		})
+	}
+}
+
+func TestOrganizationHeadingNamesOnlyWhatItCan(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		organizations int
+		want          string
+	}{
+		{"Personal", 1, "Personal"},
+		{"", 1, ""},
+		{UnnamedOpenAIOrganization, 1, ""},
+		{"", 2, UnnamedOpenAIOrganization},
+	} {
+		if got := OrganizationHeading(tt.name, tt.organizations); got != tt.want {
+			t.Errorf("OrganizationHeading(%q, %d) = %q, want %q", tt.name, tt.organizations, got, tt.want)
+		}
+	}
+}
