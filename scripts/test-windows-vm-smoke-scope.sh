@@ -8,19 +8,22 @@ tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 
 extract_function() {
-  local name="$1"
-  awk -v name="$name" '
-    !found && $0 ~ "^[[:space:]]*" name "[[:space:]]*\\(\\)[[:space:]]*\\{" {
+  local name="$1" line body="" found=0
+  local header="^[[:space:]]*${name}[[:space:]]*\\(\\)[[:space:]]*(\\{|$)"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if (( ! found )); then
+      [[ "$line" =~ $header ]] || continue
       found=1
-      print
-      next
-    }
-    found {
-      print
-      if ($0 ~ /^[[:space:]]*}[[:space:]]*$/) exit
-    }
-    END { if (!found) exit 1 }
-  ' "$source_file"
+    fi
+    body+="$line"$'\n'
+    # A nested closing brace does not necessarily complete the definition.
+    # Let Bash parse the candidate without executing it or the source file.
+    if [[ "$line" == *'}'* ]] && bash -n <<<"$body" 2>/dev/null; then
+      printf '%s' "$body"
+      return 0
+    fi
+  done <"$source_file"
+  return 1
 }
 
 for function_name in have kill_vm_processes; do
