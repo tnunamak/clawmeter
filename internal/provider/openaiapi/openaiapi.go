@@ -250,5 +250,6 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 			}
 		}
 	}
+	provider.MarkBenefitGrants(data.APICreditBalances, data.CreditBenefits)
 	return data, nil
 }

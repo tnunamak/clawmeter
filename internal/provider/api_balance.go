@@ -21,12 +21,53 @@ type UsageAPICreditBalance struct {
 type APICreditExpiry struct {
 	Remaining int64     `json:"remaining"`
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	// SubscriptionBenefit marks the grant a linked ChatGPT subscription paid
+	// into this organization for the current period. See MarkBenefitGrants.
+	SubscriptionBenefit bool `json:"subscription_benefit,omitempty"`
 }
 
 type APICreditExpiryGroup struct {
-	ExpiresAt time.Time `json:"expires_at"`
-	Remaining int64     `json:"remaining"`
-	Count     int       `json:"count"`
+	ExpiresAt           time.Time `json:"expires_at"`
+	Remaining           int64     `json:"remaining"`
+	Count               int       `json:"count"`
+	SubscriptionBenefit bool      `json:"subscription_benefit,omitempty"`
+}
+
+// MarkBenefitGrants marks each grant that a linked subscription benefit of
+// the same organization paid. OpenAI ends the benefit grant at the exact
+// instant the benefit period ends, so a grant expiring then is that period's
+// credit; amounts are not compared because a mid-period link is prorated.
+// Benefits whose terms were withheld carry no period end and mark nothing.
+// When several grants end at that instant none is marked: the expiry cannot
+// say which one the benefit paid, and other money must not be called benefit.
+func MarkBenefitGrants(balances []UsageAPICreditBalance, benefits []UsageCreditBenefit) {
+	for i := range balances {
+		balance := &balances[i]
+		grants := append([]APICreditExpiry(nil), balance.Grants...)
+		for j := range grants {
+			grants[j].SubscriptionBenefit = false
+		}
+		for _, benefit := range benefits {
+			if balance.Pool == "" || benefit.Pool != balance.Pool || benefit.LinkState != "linked" ||
+				benefit.Currency != "USD" || benefit.ExpiresAt.IsZero() {
+				continue
+			}
+			match := -1
+			for j, grant := range grants {
+				if grant.ExpiresAt.Equal(benefit.ExpiresAt) {
+					if match >= 0 {
+						match = -1
+						break
+					}
+					match = j
+				}
+			}
+			if match >= 0 {
+				grants[match].SubscriptionBenefit = true
+			}
+		}
+		balance.Grants = grants
+	}
 }
 
 // APICreditExpirySchedule lists observed remaining amounts by exact expiry.
@@ -64,7 +105,7 @@ func (b UsageAPICreditBalance) ExpirySchedule(now time.Time) APICreditExpirySche
 		}
 		found := false
 		for i := range *groups {
-			if (*groups)[i].ExpiresAt.Equal(grant.ExpiresAt) {
+			if (*groups)[i].ExpiresAt.Equal(grant.ExpiresAt) && (*groups)[i].SubscriptionBenefit == grant.SubscriptionBenefit {
 				(*groups)[i].Remaining += grant.Remaining
 				(*groups)[i].Count++
 				found = true
@@ -72,12 +113,37 @@ func (b UsageAPICreditBalance) ExpirySchedule(now time.Time) APICreditExpirySche
 			}
 		}
 		if !found {
-			*groups = append(*groups, APICreditExpiryGroup{ExpiresAt: grant.ExpiresAt, Remaining: grant.Remaining, Count: 1})
+			*groups = append(*groups, APICreditExpiryGroup{ExpiresAt: grant.ExpiresAt, Remaining: grant.Remaining, Count: 1, SubscriptionBenefit: grant.SubscriptionBenefit})
 		}
 	}
-	sort.Slice(out.Groups, func(i, j int) bool { return out.Groups[i].ExpiresAt.Before(out.Groups[j].ExpiresAt) })
-	sort.Slice(out.ExpiredGroups, func(i, j int) bool { return out.ExpiredGroups[i].ExpiresAt.Before(out.ExpiredGroups[j].ExpiresAt) })
+	sortExpiryGroups(out.Groups)
+	sortExpiryGroups(out.ExpiredGroups)
 	return out
+}
+
+// sortExpiryGroups orders by expiry, listing the benefit credit first when
+// other grants expire at the same instant.
+func sortExpiryGroups(groups []APICreditExpiryGroup) {
+	sort.Slice(groups, func(i, j int) bool {
+		if !groups[i].ExpiresAt.Equal(groups[j].ExpiresAt) {
+			return groups[i].ExpiresAt.Before(groups[j].ExpiresAt)
+		}
+		return groups[i].SubscriptionBenefit && !groups[j].SubscriptionBenefit
+	})
+}
+
+func (g APICreditExpiryGroup) creditText() string {
+	if g.SubscriptionBenefit {
+		return "ChatGPT benefit credit"
+	}
+	return "API credit"
+}
+
+func (g APICreditExpiryGroup) grantsText() string {
+	if g.SubscriptionBenefit {
+		return "ChatGPT benefit grants"
+	}
+	return "API credit grants"
 }
 
 func (s APICreditExpirySchedule) Details(loc *time.Location) []string {
@@ -88,22 +154,22 @@ func (s APICreditExpirySchedule) Details(loc *time.Location) []string {
 	for _, group := range s.ExpiredGroups {
 		t := group.ExpiresAt.In(loc)
 		when := t.Format("Jan 2, 2006") + " at " + expiryClock(t) + " " + t.Format("MST (UTC-07:00)")
-		line := formatMinorUnits(int(group.Remaining), s.Currency) + " API credit remaining at last check · "
+		line := formatMinorUnits(int(group.Remaining), s.Currency) + " " + group.creditText() + " remaining at last check · "
 		if group.Count == 1 {
 			line += "grant expired since that check " + when
 		} else {
-			line += fmt.Sprintf("%d API credit grants expired since that check %s", group.Count, when)
+			line += fmt.Sprintf("%d %s expired since that check %s", group.Count, group.grantsText(), when)
 		}
 		lines = append(lines, line)
 	}
 	for _, group := range s.Groups {
 		t := group.ExpiresAt.In(loc)
 		when := t.Format("Jan 2, 2006") + " at " + expiryClock(t) + " " + t.Format("MST (UTC-07:00)")
-		line := formatMinorUnits(int(group.Remaining), s.Currency) + " API credit remaining · "
+		line := formatMinorUnits(int(group.Remaining), s.Currency) + " " + group.creditText() + " remaining · "
 		if group.Count == 1 {
 			line += "grant expires " + when
 		} else {
-			line += fmt.Sprintf("%d API credit grants expire %s", group.Count, when)
+			line += fmt.Sprintf("%d %s expire %s", group.Count, group.grantsText(), when)
 		}
 		lines = append(lines, line)
 	}
@@ -149,10 +215,7 @@ func (b UsageAPICreditBalance) Summary(now time.Time) string {
 		parts = append(parts, "Open OpenAI billing…")
 		return prefix + strings.Join(parts, " · ")
 	case "stale":
-		parts := []string{"last checked " + b.balanceAmountText()}
-		if expiry := b.nextExpiry(now); !expiry.IsZero() {
-			parts = append(parts, "next expiry "+expiryTime(expiry, now))
-		}
+		parts := append([]string{"last checked " + b.balanceAmountText()}, b.expiryParts(now)...)
 		if unknown := b.ExpirySchedule(now).unknownSummary(); unknown != "" {
 			parts = append(parts, unknown)
 		}
@@ -165,11 +228,7 @@ func (b UsageAPICreditBalance) Summary(now time.Time) string {
 		parts = append(parts, freshness, "Open OpenAI billing…")
 		return prefix + strings.Join(parts, " · ")
 	}
-	parts := []string{prefix + b.balanceText()}
-	expiry := b.nextExpiry(now)
-	if !expiry.IsZero() {
-		parts = append(parts, "next expiry "+expiryTime(expiry, now))
-	}
+	parts := append([]string{prefix + b.balanceText()}, b.expiryParts(now)...)
 	if unknown := b.ExpirySchedule(now).unknownSummary(); unknown != "" {
 		parts = append(parts, unknown)
 	}
@@ -218,13 +277,36 @@ func (b UsageAPICreditBalance) balanceAmountText() string {
 	return formatMinorUnits(int(b.Balance), b.Currency)
 }
 
-func (b UsageAPICreditBalance) nextExpiry(now time.Time) time.Time {
+// expiryParts names the next expiry. The subscription benefit credit is
+// named with its amount, so the balance says how much of it is that credit;
+// another grant expiring sooner keeps its own "next expiry".
+func (b UsageAPICreditBalance) expiryParts(now time.Time) []string {
+	var parts []string
+	other := b.nextExpiry(now, false)
+	benefit := b.nextExpiry(now, true)
+	if !other.IsZero() && (benefit.IsZero() || other.Before(benefit)) {
+		parts = append(parts, "next expiry "+expiryTime(other, now))
+	}
+	if !benefit.IsZero() {
+		var amount int64
+		for _, grant := range b.Grants {
+			if grant.SubscriptionBenefit && grant.Remaining > 0 && grant.ExpiresAt.Equal(benefit) {
+				amount += grant.Remaining
+			}
+		}
+		parts = append(parts, formatMinorUnits(int(amount), b.Currency)+" from your ChatGPT benefit expires "+expiryTime(benefit, now))
+	}
+	return parts
+}
+
+func (b UsageAPICreditBalance) nextExpiry(now time.Time, subscriptionBenefit bool) time.Time {
 	if b.ObservedAt.IsZero() || b.ObservedAt.After(now) {
 		return time.Time{}
 	}
 	var expiry time.Time
 	for _, grant := range b.Grants {
-		if grant.Remaining > 0 && grant.ExpiresAt.After(now) && (expiry.IsZero() || grant.ExpiresAt.Before(expiry)) {
+		if grant.SubscriptionBenefit == subscriptionBenefit && grant.Remaining > 0 && grant.ExpiresAt.After(now) &&
+			(expiry.IsZero() || grant.ExpiresAt.Before(expiry)) {
 			expiry = grant.ExpiresAt
 		}
 	}

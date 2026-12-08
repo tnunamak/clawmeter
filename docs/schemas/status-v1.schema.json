@@ -379,7 +379,8 @@
       "type": "object",
       "properties": {
         "remaining": { "type": "integer" },
-        "expires_at": { "type": "string", "format": "date-time" }
+        "expires_at": { "type": "string", "format": "date-time" },
+        "subscription_benefit": { "type": "boolean" }
       },
       "additionalProperties": true
     },
@@ -407,7 +408,8 @@
       "properties": {
         "expires_at": { "type": "string", "format": "date-time" },
         "remaining": { "type": "integer" },
-        "count": { "type": "integer" }
+        "count": { "type": "integer" },
+        "subscription_benefit": { "type": "boolean" }
       },
       "additionalProperties": true
     },
