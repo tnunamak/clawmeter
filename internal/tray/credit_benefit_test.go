@@ -161,6 +161,21 @@ func TestOpenAIOfflineTimerRepaintsWithoutProviderPoll(t *testing.T) {
 			menu := createProviderMenuItems(sourceMenuTestProvider{name: "openai_api"}, false, nil, false)
 			snap := view.Build(view.Inputs{Results: results}, drawAt)
 			showBalanceRows(menu, accountNamed(snap, "openai_api"), nil, drawAt)
+			updateResetCreditRow(menu, data, drawAt)
+			scheduleText := func() string {
+				var lines []string
+				for _, row := range menu.resetScheduleStates {
+					if row.visible {
+						lines = append(lines, row.title)
+					}
+				}
+				return strings.Join(lines, " | ")
+			}
+			const currentGrant = "$1.25 API credit remaining · grant expires"
+			const expiredGrant = "$1.25 API credit remaining at last check · grant expired since that check"
+			if scenario == "grant expiry" && (!menu.resetScheduleState.visible || !strings.Contains(scheduleText(), currentGrant)) {
+				t.Fatalf("fixture did not begin with a current grant in the expiry schedule: %s", scheduleText())
+			}
 			if !strings.Contains(menu.balanceStates[0].title, "Claim $35.00") {
 				t.Fatal("fixture did not begin with an actionable offer")
 			}
@@ -198,13 +213,17 @@ func TestOpenAIOfflineTimerRepaintsWithoutProviderPoll(t *testing.T) {
 					trayRenderMu.Lock()
 					completed := apiCreditsTimerGeneration > generation
 					benefit, balance := menu.balanceStates[0].title, menu.balanceStates[1].title
+					scheduleVisible, schedule := menu.resetScheduleState.visible, scheduleText()
 					trayRenderMu.Unlock()
 					if !completed {
 						continue
 					}
 					if scenario == "grant expiry" {
-						if !strings.Contains(balance, "expired since last check") || !strings.Contains(benefit, "Claim $35.00") {
+						if !strings.Contains(balance, "$1.25 in listed grants expired since last check") || !strings.Contains(benefit, "Claim $35.00") {
 							t.Fatalf("independent expiry repaint: balance=%s benefit=%s", balance, benefit)
+						}
+						if !scheduleVisible || strings.Contains(schedule, currentGrant) || !strings.Contains(schedule, expiredGrant) {
+							t.Fatalf("expiry schedule did not repaint the same expired grant: %s", schedule)
 						}
 					} else if strings.Contains(benefit, "Claim $") || !strings.Contains(benefit, "Check subscription benefit") {
 						t.Fatalf("offline claim survived %s: %s", scenario, benefit)

@@ -3075,7 +3075,10 @@ func scheduleAPICreditRows(results map[string]*provider.UsageData, menus map[str
 				balances = nil
 			}
 			showBalanceRows(menu, accountNamed(snap, name), balances, now)
+			if len(data.APICreditBalances) > 0 {
+				updateResetCreditRow(menu, data, now)
+			}
 		}
-		scheduleAPICreditRows(results, menus, time.Now())
+		scheduleAPICreditRows(results, menus, now)
 	})
 }
