@@ -1205,7 +1205,7 @@ func showBalanceRows(menu *providerMenuItems, acct *view.Account, balances []pro
 		}
 		setMenuItemTitle(menu.headerItem, &menu.headerState, header)
 		for _, group := range groups {
-			if group.benefit != nil && group.benefit.Text != "" {
+			if group.benefit != nil {
 				title := openAICreditDetail(group.name, group.benefit.Text)
 				if len(groups) > 1 {
 					title = group.name + " · " + title
@@ -1315,7 +1315,22 @@ func openAICreditGroups(acct *view.Account) []openAICreditGroup {
 		group := add(balance.Pool, balance.Name, fmt.Sprintf("balance:%d", i))
 		group.balance = balance
 	}
-	return groups
+
+	// Names distinguish organizations with visible rows, not JSON-only
+	// observations. Keep any name learned from one reading on the other.
+	visible := groups[:0]
+	for _, group := range groups {
+		if group.benefit != nil && group.benefit.Text == "" {
+			group.benefit = nil
+		}
+		if group.balance != nil && group.balance.Text == "" {
+			group.balance = nil
+		}
+		if group.benefit != nil || group.balance != nil {
+			visible = append(visible, group)
+		}
+	}
+	return visible
 }
 
 func openAICreditDetail(name, text string) string {
