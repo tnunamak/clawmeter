@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -23,9 +24,10 @@ import (
 )
 
 const (
-	usageURL   = "https://api.anthropic.com/api/oauth/usage"
-	betaHeader = "oauth-2025-04-20"
-	timeout    = 15 * time.Second
+	usageURL               = "https://api.anthropic.com/api/oauth/usage"
+	betaHeader             = "oauth-2025-04-20"
+	timeout                = 15 * time.Second
+	maxCredentialsFileSize = 1 << 20
 )
 
 // usageEndpoint is a variable so tests can point it at a local server.
@@ -208,9 +210,8 @@ var keychainFirst = runtime.GOOS == "darwin"
 // which token an in-flight request used. Claude Code rewrites the same file whenever it
 // renews the token of one of its MCP servers, often several times an hour;
 // those rewrites leave the Claude login, and so this revision, unchanged. A
-// renewed or replaced Claude login changes it. A file without a readable
-// login is fingerprinted by its metadata, and a missing file has its own
-// revision.
+// renewed or replaced Claude login changes it. An unreadable login gets a
+// separate, opaque revision based on the file's metadata, never its contents.
 func credentialsFileRevision(configDir string) string {
 	path := filepath.Join(configDir, ".credentials.json")
 	canonical, err := filepath.Abs(path)
@@ -220,16 +221,16 @@ func credentialsFileRevision(configDir string) string {
 	if resolved, err := filepath.EvalSymlinks(canonical); err == nil {
 		canonical = resolved
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return fmt.Sprintf("%x", sha256.Sum256([]byte(canonical+"\x00unavailable")))
-	}
 	if creds, err := readCredentialsPath(canonical, configDir); err == nil && creds.ClaudeAiOauth.AccessToken != "" {
 		if login, err := json.Marshal(creds.ClaudeAiOauth); err == nil {
 			return fmt.Sprintf("%x", sha256.Sum256(append([]byte(canonical+"\x00login\x00"), login...)))
 		}
 	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%d\x00%o", canonical, info.Size(), info.ModTime().UnixNano(), info.Mode().Perm()))))
+	info, err := os.Stat(canonical)
+	if err != nil {
+		return fmt.Sprintf("%x", sha256.Sum256([]byte(canonical+"\x00unavailable")))
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s\x00unusable\x00%d\x00%d\x00%o", canonical, info.Size(), info.ModTime().UnixNano(), info.Mode()))))
 }
 
 // ClaudeOrganizationUUID returns the organization Claude Code recorded for
@@ -626,10 +627,31 @@ func (p *Provider) readCredentialsFile(configDir string) (*Credentials, error) {
 	return readCredentialsPath(path, configDir)
 }
 
+var errCredentialsFileUnavailable = errors.New("read credentials: credentials file unavailable")
+
+func acceptableCredentialsFile(info os.FileInfo) bool {
+	return info.Mode().IsRegular() && info.Size() <= maxCredentialsFileSize
+}
+
 func readCredentialsPath(path, configDir string) (*Credentials, error) {
-	data, err := os.ReadFile(path)
+	// Reject non-files before opening, then check the actual descriptor in case
+	// the path changed. Cap the read itself as a regular file can grow after stat.
+	info, err := os.Stat(path)
+	if err != nil || !acceptableCredentialsFile(info) {
+		return nil, errCredentialsFileUnavailable
+	}
+	file, err := openCredentialsFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read credentials: credentials file unavailable")
+		return nil, errCredentialsFileUnavailable
+	}
+	defer file.Close()
+	info, err = file.Stat()
+	if err != nil || !acceptableCredentialsFile(info) {
+		return nil, errCredentialsFileUnavailable
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxCredentialsFileSize+1))
+	if err != nil || len(data) > maxCredentialsFileSize {
+		return nil, errCredentialsFileUnavailable
 	}
 	var creds Credentials
 	if err := json.Unmarshal(data, &creds); err != nil {

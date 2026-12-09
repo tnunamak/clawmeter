@@ -3,9 +3,63 @@ package anthropic
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tnunamak/clawmeter/internal/cache"
+	"github.com/tnunamak/clawmeter/internal/config"
+	"github.com/tnunamak/clawmeter/internal/provider"
 )
+
+func TestCloudCreditCacheDoesNotReuseAnUnusableLoginFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".credentials.json")
+	p := NewSource(config.ProviderConfig{}, config.SourceConfig{
+		ID: "work", Credential: config.CredentialRef{Kind: "config-dir", Ref: dir},
+	})
+	const fixture = `{"claudeAiOauth":{"accessToken":"fixture-only","expiresAt":4102444800000}}`
+	const limit = 1 << 20
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(fixture)
+	valid := p.SourceRevision()
+	entry := &cache.Entry{
+		ProviderData:    map[string]*provider.UsageData{"claude": {CreditGrants: []provider.UsageCreditGrant{{Name: "fixture credit"}}}},
+		SourceRevisions: map[string]string{"claude": valid},
+	}
+	if valid == "" || !p.IsConfigured() {
+		t.Fatal("the regular login fixture must be readable")
+	}
+
+	atLimit := fixture + strings.Repeat(" ", limit-len(fixture))
+	write(atLimit)
+	if !entry.CoversCurrent([]string{"claude"}, map[string]string{"claude": p.SourceRevision()}) || !p.IsConfigured() {
+		t.Fatal("normal login and login at the size limit must have the same readable provenance")
+	}
+
+	write(atLimit + " ")
+	unavailable := p.SourceRevision()
+	if unavailable == "" || strings.Contains(unavailable, dir) || strings.Contains(unavailable, "fixture-only") {
+		t.Fatal("oversized file must have an opaque unavailable revision")
+	}
+	if entry.CoversCurrent([]string{"claude"}, map[string]string{"claude": unavailable}) || p.IsConfigured() {
+		t.Fatal("oversized login must not qualify to read credentials or reuse previously cached credit")
+	}
+	if p.SourceRevision() != unavailable {
+		t.Fatal("unchanged unavailable file revision must be stable")
+	}
+
+	write(fixture)
+	if !entry.CoversCurrent([]string{"claude"}, map[string]string{"claude": p.SourceRevision()}) {
+		t.Fatal("restoring the same readable login must restore its provenance")
+	}
+}
 
 func TestCloudCreditsAreAnExpiringGrantNotAQuota(t *testing.T) {
 	p := newTestProvider(t, `{"five_hour":{"utilization":10,"resets_at":"2026-10-26T17:30:00Z"},"iguana_necktie":{"utilization":2.85,"used_dollars":7.125,"limit_dollars":250,"resets_at":"2026-11-05T07:59:00Z"}}`, 200, "")
