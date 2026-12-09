@@ -238,20 +238,34 @@ func (o benefitOffer) benefit(observed time.Time) (provider.UsageCreditBenefit, 
 }
 
 func benefitExpiry(raw json.RawMessage) (time.Time, error) {
+	var expires time.Time
 	var text string
 	if json.Unmarshal(raw, &text) == nil {
-		return time.Parse(time.RFC3339Nano, text)
+		parsed, err := time.Parse(time.RFC3339Nano, text)
+		if err != nil {
+			return time.Time{}, err
+		}
+		expires = parsed
+	} else {
+		var number json.Number
+		if json.Unmarshal(raw, &number) != nil {
+			return time.Time{}, errMalformedAPIBenefit
+		}
+		millis, err := strconv.ParseFloat(number.String(), 64)
+		if err != nil || math.IsNaN(millis) || math.IsInf(millis, 0) || math.Abs(millis) > 8.64e15 {
+			return time.Time{}, errMalformedAPIBenefit
+		}
+		seconds, fraction := math.Modf(millis / 1000)
+		expires = time.Unix(int64(seconds), int64(fraction*1e9))
 	}
-	var number json.Number
-	if json.Unmarshal(raw, &number) != nil {
+	// The status JSON writes expiry as RFC3339, whose year has four digits.
+	// Reject a year outside that range after UTC normalization, so an offset
+	// that pushes 9999 into 10000 (or a numeric instant in year 10000) cannot
+	// produce a date the status cannot represent.
+	if year := expires.UTC().Year(); year < 0 || year > 9999 {
 		return time.Time{}, errMalformedAPIBenefit
 	}
-	millis, err := strconv.ParseFloat(number.String(), 64)
-	if err != nil || math.IsNaN(millis) || math.IsInf(millis, 0) || math.Abs(millis) > 8.64e15 {
-		return time.Time{}, errMalformedAPIBenefit
-	}
-	seconds, fraction := math.Modf(millis / 1000)
-	return time.Unix(int64(seconds), int64(fraction*1e9)).UTC(), nil
+	return expires.UTC(), nil
 }
 
 // usdCents converts a non-negative decimal dollar string to cents, rounding
