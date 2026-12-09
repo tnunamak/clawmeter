@@ -130,6 +130,68 @@ func TestOpenAITrayHeaderLeavesOutTheUnnamedOrganization(t *testing.T) {
 	}
 }
 
+func TestOpenAITrayDisambiguatesOnlyOrganizationsWithVisibleRows(t *testing.T) {
+	now := time.Date(2026, 12, 4, 20, 41, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, headerSuffix string
+		balanceNames       []string
+		titles             []string
+	}{
+		{
+			name:         "lone unnamed balance",
+			balanceNames: []string{provider.UnnamedOpenAIOrganization},
+			titles:       []string{"API balance: $93.06 API credits left"},
+		},
+		{
+			name:         "lone named balance",
+			headerSuffix: " · Studio",
+			balanceNames: []string{"Studio"},
+			titles:       []string{"API balance: $93.06 API credits left"},
+		},
+		{
+			name:         "two visible balances",
+			balanceNames: []string{provider.UnnamedOpenAIOrganization, "Studio"},
+			titles: []string{
+				"OpenAI organization · API balance: $93.06 API credits left",
+				"Studio · API balance: $93.06 API credits left",
+			},
+		},
+		{name: "only the quiet organization"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer systray.ResetMenu()
+			data := &provider.UsageData{
+				Provider: "openai_api", FetchedAt: now,
+				CreditBenefits: []provider.UsageCreditBenefit{{
+					Pool: "quiet-org", Name: "Quiet organization", Eligibility: "ineligible", ObservedAt: now,
+				}},
+			}
+			for _, name := range tc.balanceNames {
+				data.APICreditBalances = append(data.APICreditBalances, provider.UsageAPICreditBalance{
+					Pool: name, Name: name, Currency: "USD", Balance: 9306, ObservedAt: now,
+				})
+			}
+			snap := view.Build(view.Inputs{Results: map[string]*provider.UsageData{"openai_api": data}}, now)
+			account := accountNamed(snap, "openai_api")
+			if account == nil || len(account.CreditBenefits) != 1 || account.CreditBenefits[0].Text != "" {
+				t.Fatalf("fixture must retain the quiet benefit without a row: %+v", account)
+			}
+			menu := createProviderMenuItems(sourceMenuTestProvider{name: "openai_api"}, false, nil, false)
+			if rows := showBalanceRows(menu, account, nil, now); rows != len(tc.titles) {
+				t.Fatalf("rows = %d, want %d", rows, len(tc.titles))
+			}
+			if want := menu.displayName + tc.headerSuffix; menu.headerState.title != want {
+				t.Errorf("header = %q, want %q", menu.headerState.title, want)
+			}
+			for i, title := range tc.titles {
+				if row := menu.balanceStates[i]; !row.visible || row.title != title {
+					t.Errorf("row %d = %+v, want visible %q", i, row, title)
+				}
+			}
+		})
+	}
+}
+
 func TestOpenAIOfflineTimerRepaintsWithoutProviderPoll(t *testing.T) {
 	for _, scenario := range []string{"freshness", "link freshness", "offer expiry", "grant expiry"} {
 		t.Run(scenario, func(t *testing.T) {
