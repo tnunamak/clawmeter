@@ -898,6 +898,7 @@ type providerMenuItems struct {
 	connectProblem    string      // sanitized setup error; guarded by trayRenderMu
 	headerState       menuItemState
 	statusState       menuItemState
+	statusIcon        staleLevel // icon last set on statusItem; it starts blank (staleQuiet)
 	resetState        menuItemState
 	announceState     menuItemState
 	hideState         menuItemState
@@ -1710,20 +1711,40 @@ func updateUI(results map[string]*provider.UsageData, statuses map[string]*statu
 		if providerStatus := statuses[provider.FamilyName(menu.provider)]; providerStatus != nil && providerStatus.Indicator.HasIssue() {
 			statusParts = append(statusParts, providerStatus.Indicator.Label())
 		}
+		level := staleQuiet
 		if data.Stale {
-			statusParts = append(statusParts, fmt.Sprintf("Usage unavailable - showing last good data from %s", data.FetchedAt.Local().Format("15:04")))
+			var shown []view.Window
+			if acct != nil {
+				shown = acct.ShownWindows()
+			}
+			level = staleLevelFor(data.FetchedAt, now, shown)
+			if level != staleQuiet {
+				statusParts = append(statusParts, staleStatusText(data.FetchedAt, now))
+			}
 		}
 		menu.statusURL = ""
 		if providerStatus := statuses[provider.FamilyName(menu.provider)]; providerStatus != nil && providerStatus.Indicator.HasIssue() {
 			menu.statusURL = status.StatusPages[provider.FamilyName(menu.provider)].BaseURL
 		}
+		if menu.statusIcon != level {
+			menu.statusIcon = level
+			statusIcon := icons.MenuBlank()
+			switch level {
+			case staleNotice:
+				statusIcon = icons.MenuNoticeDot()
+			case staleRisky:
+				statusIcon = icons.MenuRiskDot()
+			}
+			setMenuItemIcon(menu.statusItem, statusIcon)
+		}
 		if len(statusParts) > 0 {
+			refreshable := data.Stale && level != staleQuiet && menu.refreshUsage != nil
 			if menu.statusURL != "" {
 				statusParts = append(statusParts, "Open service status…")
-			} else if data.Stale && menu.refreshUsage != nil {
+			} else if refreshable {
 				statusParts = append(statusParts, "Refresh now")
 			}
-			setMenuItemEnabled(menu.statusItem, &menu.statusState, menu.statusURL != "" || (data.Stale && menu.refreshUsage != nil))
+			setMenuItemEnabled(menu.statusItem, &menu.statusState, menu.statusURL != "" || refreshable)
 			setMenuItemTitle(menu.statusItem, &menu.statusState, strings.Join(statusParts, " - "))
 			setMenuItemVisible(menu.statusItem, &menu.statusState, true)
 		} else {

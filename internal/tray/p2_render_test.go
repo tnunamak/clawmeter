@@ -155,8 +155,30 @@ func TestP2OutageRemainsVisibleWithStaleUsage(t *testing.T) {
 	}()
 	updateUI(nil, nil, map[string]*providerMenuItems{"openai": menu}, systray.AddMenuItem("reauth", ""), newIconPicker(), systray.AddMenuItem("empty", ""), systray.AddMenuItem("setup", ""))
 	title := strings.ToLower(menu.statusState.title)
-	if !menu.statusState.visible || !strings.Contains(title, "outage") || !strings.Contains(title, "last good data") {
-		t.Fatalf("stale usage hid the outage: %+v", menu.statusState)
+	if !menu.statusState.visible || !strings.Contains(title, "outage") || strings.Contains(title, "last read") {
+		t.Fatalf("recent stale usage hid the outage or added stale text: %+v", menu.statusState)
+	}
+}
+
+func TestP2OutageAndNoticeWithOldStaleUsage(t *testing.T) {
+	p := sourceMenuTestProvider{name: "openai"}
+	menu := createProviderMenuItems(p, false, nil, false)
+	data := &provider.UsageData{Provider: "openai", FetchedAt: time.Now().Add(-time.Hour), Stale: true, Windows: []provider.UsageWindow{{Name: "5h", Length: 5 * time.Hour, Utilization: 5, ResetsAt: time.Now().Add(4 * time.Hour)}}}
+	s.mu.Lock()
+	oldResults, oldStatus := s.lastResults, s.statuses
+	s.lastResults = map[string]*provider.UsageData{"openai": data}
+	s.statuses = map[string]*status.ProviderStatus{"openai": {Indicator: status.Major}}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.lastResults, s.statuses = oldResults, oldStatus
+		s.mu.Unlock()
+		systray.ResetMenu()
+	}()
+	updateUI(nil, nil, map[string]*providerMenuItems{"openai": menu}, systray.AddMenuItem("reauth", ""), newIconPicker(), systray.AddMenuItem("empty", ""), systray.AddMenuItem("setup", ""))
+	title := strings.ToLower(menu.statusState.title)
+	if !menu.statusState.visible || !strings.Contains(title, "outage") || !strings.Contains(title, "usage last read") || !strings.Contains(title, "1h00m ago") {
+		t.Fatalf("old stale usage hid the outage or lacks the notice: %+v", menu.statusState)
 	}
 }
 
