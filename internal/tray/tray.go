@@ -898,6 +898,7 @@ type providerMenuItems struct {
 	connectProblem    string      // sanitized setup error; guarded by trayRenderMu
 	headerState       menuItemState
 	statusState       menuItemState
+	statusIcon        staleLevel // icon last set on statusItem; it starts blank (staleQuiet)
 	resetState        menuItemState
 	announceState     menuItemState
 	hideState         menuItemState
@@ -1725,14 +1726,17 @@ func updateUI(results map[string]*provider.UsageData, statuses map[string]*statu
 		if providerStatus := statuses[provider.FamilyName(menu.provider)]; providerStatus != nil && providerStatus.Indicator.HasIssue() {
 			menu.statusURL = status.StatusPages[provider.FamilyName(menu.provider)].BaseURL
 		}
-		statusIcon := icons.MenuBlank()
-		switch level {
-		case staleNotice:
-			statusIcon = icons.MenuNoticeDot()
-		case staleRisky:
-			statusIcon = icons.MenuRiskDot()
+		if menu.statusIcon != level {
+			menu.statusIcon = level
+			statusIcon := icons.MenuBlank()
+			switch level {
+			case staleNotice:
+				statusIcon = icons.MenuNoticeDot()
+			case staleRisky:
+				statusIcon = icons.MenuRiskDot()
+			}
+			setMenuItemIcon(menu.statusItem, statusIcon)
 		}
-		setMenuItemIcon(menu.statusItem, statusIcon)
 		if len(statusParts) > 0 {
 			refreshable := data.Stale && level != staleQuiet && menu.refreshUsage != nil
 			if menu.statusURL != "" {
