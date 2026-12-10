@@ -32,7 +32,7 @@ json[claude]: reading=fresh window=5h[forecast=warming exhaustion=out reset_know
 ## young reading kept after a 429
 tooltip: "Claude · 5-Hour\nstale - showing last good data from Oct 22, 2026 11:58 AM (rate limited)\nLast known 80% used  ████┃████▒▒\nEst. run-out in 28m\nResets in 3h00m\nEst. 203% at reset (avg. since reset)"
 icon: provider=claude usage=80 expected=40 risk=99 show_expected=true label="5H"
-menu[claude]: "5h    ████┃████▒▒    \u200780% used    203% at reset    resets in 3h    runs out in 28m; forecasts: average since reset (last good 11:58)"
+menu[claude]: "5h    ████┃████▒▒    \u200780% used    203% at reset    resets in 3h    runs out in 28m; forecasts: average since reset (as of 11:58)"
 color: "PROVIDER  WINDOW  USAGE        USED  AT RESET  RESETS IN  RUNS OUT IN"
 color: "Claude    5h      ████┃████▒▒   80%      203%         3h          28m"
 color: "          stale: showing last good data (rate limited)"
