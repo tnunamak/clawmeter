@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strings"
+	"regexp"
 	"sync"
 	"time"
 )
@@ -41,8 +41,11 @@ type starRepo struct {
 	mu        sync.Mutex
 	checking  bool
 	checkedAt time.Time
-	starred   bool // set by a successful click; keeps the item hidden for the session
 	starring  bool
+
+	// Order visibility updates without holding mu while setShown takes the tray render lock.
+	renderMu sync.Mutex
+	starred  bool // guarded by renderMu; a successful click keeps the item hidden for the session
 }
 
 func newStarRepo(setShown func(shown bool)) *starRepo {
@@ -66,15 +69,18 @@ func (r *starRepo) Check() {
 	}
 	r.checking = true
 	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.checking = false
+		r.checkedAt = r.now()
+		r.mu.Unlock()
+	}()
 
 	offer := r.offer()
 
-	r.mu.Lock()
-	r.checking = false
-	r.checkedAt = r.now()
-	shown := offer && !r.starred
-	r.mu.Unlock()
-	r.setShown(shown)
+	r.renderMu.Lock()
+	defer r.renderMu.Unlock()
+	r.setShown(offer && !r.starred)
 }
 
 // RecheckIfStale runs Check again when the last check is older than
@@ -90,7 +96,7 @@ func (r *starRepo) RecheckIfStale() {
 
 // Star stars the repository as the gh user. On success it hides the item for
 // the rest of the session. On failure it leaves the item shown and returns
-// gh's reason.
+// an actionable reason that is safe to log and display.
 func (r *starRepo) Star() error {
 	r.mu.Lock()
 	if r.starring {
@@ -99,19 +105,22 @@ func (r *starRepo) Star() error {
 	}
 	r.starring = true
 	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.starring = false
+		r.mu.Unlock()
+	}()
 
 	ctx, cancel := context.WithTimeout(context.Background(), starWriteTimeout)
 	defer cancel()
 	_, stderr, err := r.run(ctx, "api", "-X", "PUT", "user/starred/"+starRepoSlug)
 
-	r.mu.Lock()
-	r.starring = false
 	if err != nil {
-		r.mu.Unlock()
 		return errors.New(ghReason(err, stderr))
 	}
+	r.renderMu.Lock()
+	defer r.renderMu.Unlock()
 	r.starred = true
-	r.mu.Unlock()
 	r.setShown(false)
 	return nil
 }
@@ -135,19 +144,39 @@ func (r *starRepo) offer() bool {
 	return bytes.Contains(stderr, []byte("HTTP 404"))
 }
 
-// ghReason is the first line gh wrote to stderr, or the error text when gh
-// wrote nothing.
+var ghHTTPStatus = regexp.MustCompile(`\bHTTP ([1-5][0-9]{2})\b`)
+
+// ghReason turns a known error or HTTP status into safe text. Never display raw
+// stderr or exec errors: either can include credentials or private file paths.
 func ghReason(err error, stderr []byte) string {
-	for _, line := range strings.Split(string(stderr), "\n") {
-		if line = strings.TrimSpace(line); line != "" {
-			return line
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "GitHub CLI timed out. Wait a moment, then try again."
+	case errors.Is(err, context.Canceled):
+		return "GitHub CLI request was canceled. Try the star action again."
+	case errors.Is(err, exec.ErrNotFound):
+		return "Install GitHub CLI (gh), then try again."
+	}
+	if match := ghHTTPStatus.FindSubmatch(stderr); match != nil {
+		status := string(match[1])
+		switch status {
+		case "401":
+			return "GitHub needs you to sign in (HTTP 401). Run gh auth login, then try again."
+		case "403":
+			return "GitHub denied permission (HTTP 403). Check your account with gh auth status, then try again."
+		case "404":
+			return "GitHub couldn't find the repository (HTTP 404). Check your account with gh auth status, then try again."
+		case "429":
+			return "GitHub rate limited the request (HTTP 429). Wait a few minutes, then try again."
+		}
+		if status[0] == '5' {
+			return "GitHub returned a server error (HTTP " + status + "). Wait a moment, then try again."
 		}
 	}
-	return err.Error()
+	return "GitHub CLI couldn't star the repository. Run gh auth status, then try again."
 }
 
-// runGH runs the gh on PATH. It never reads gh's output beyond the stderr
-// reason, and it turns prompts off so a check cannot wait for input.
+// runGH runs the gh on PATH and turns prompts off so a check cannot wait for input.
 func runGH(ctx context.Context, args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, "gh", args...)
 	hideGHWindow(cmd)
