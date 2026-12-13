@@ -139,20 +139,31 @@ test("open-openai reports false without opening a tab when optional permission i
 test("open-openai opens the billing overview and reports true when optional permission is granted", async () => {
   const w = worker(async () => ({ status: "ok", payloads: [] }));
   await tick();
+  const granted = ["https://platform.openai.com/*"];
+  const checkedOrigins = [], registered = [];
   w.context.chrome.permissions = {
-    contains: async ({ origins }) => origins.includes("https://platform.openai.com/*"),
+    contains: async ({ origins }) => {
+      const requested = Array.from(origins);
+      checkedOrigins.push(requested);
+      return requested.length === granted.length && requested[0] === granted[0];
+    },
     request: () => assert.fail("the worker must not request a browser permission"),
   };
   w.context.chrome.scripting.getRegisteredContentScripts = async () => [];
-  w.context.chrome.scripting.registerContentScripts = async () => {};
+  w.context.chrome.scripting.registerContentScripts = async scripts => registered.push(...scripts);
 
   const result = await new Promise((resolve, reject) => {
     const handled = w.listeners.message("open-openai", { id: "self" }, resolve);
     if (handled !== true) reject(new Error("worker did not keep the response channel open"));
   });
+  assert.ok(checkedOrigins.length > 0, "the worker checked the optional host permission");
+  for (const origins of checkedOrigins) assert.deepEqual(origins, granted);
   assert.equal(result, true);
-  assert.deepEqual(w.opened.map(tab => tab.url),
-    ["https://platform.openai.com/settings/organization/billing/overview"]);
+  assert.ok(registered.some(script => script.id === "openai-observer" && script.js.includes("openai-observer.js")),
+    "the worker registered the billing usage collector");
+  // Chrome opens a foreground tab by default; an explicit background flag must not slip through.
+  assert.deepEqual(JSON.parse(JSON.stringify(w.opened)),
+    [{ url: "https://platform.openai.com/settings/organization/billing/overview" }]);
 });
 
 test("authenticated GET and local JSON POST with failures quiet", async () => {
