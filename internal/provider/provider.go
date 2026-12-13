@@ -304,10 +304,22 @@ type UsageWindow struct {
 	LengthUnknown bool          `json:"window_length_unknown,omitempty"` // Explicit unknown; disables legacy name inference.
 	AssumedLength bool          `json:"window_length_assumed,omitempty"` // Length is an assumption, not a published or measured one; forecasts say so.
 	ResetsAt      time.Time     `json:"resets_at"`                       // When this window resets
-	ResetPolicy   string        `json:"reset_policy,omitempty"`          // Provider policy when no timestamp is known
-	Limit         int           `json:"limit,omitempty"`                 // Optional: actual limit number (e.g., 50 requests)
-	Used          int           `json:"used,omitempty"`                  // Optional: actual usage number
-	Currency      string        `json:"currency,omitempty"`              // When set, Used and Limit are minor units (cents) of this ISO currency
+	// ObservedAt and ObservationSource describe this particular window when
+	// several observations were combined for one account.
+	ObservedAt        time.Time `json:"observed_at,omitzero"`
+	ObservationSource string    `json:"observation_source,omitempty"`
+	ResetPolicy       string    `json:"reset_policy,omitempty"` // Provider policy when no timestamp is known
+	Limit             int       `json:"limit,omitempty"`        // Optional: actual limit number (e.g., 50 requests)
+	Used              int       `json:"used,omitempty"`         // Optional: actual usage number
+	Currency          string    `json:"currency,omitempty"`     // When set, Used and Limit are minor units (cents) of this ISO currency
+}
+
+// ReadingTime uses the row stamp only for windows without their own stamp.
+func (w UsageWindow) ReadingTime(fallback time.Time) time.Time {
+	if !w.ObservedAt.IsZero() {
+		return w.ObservedAt
+	}
+	return fallback
 }
 
 // MarshalJSON stores window length in seconds, not time.Duration nanoseconds.

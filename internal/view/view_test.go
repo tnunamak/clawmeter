@@ -199,6 +199,23 @@ func TestExhaustionAndForecast(t *testing.T) {
 	}
 }
 
+func TestStatuslineWindowDoesNotFreshenTheOmittedForecast(t *testing.T) {
+	short := fiveHour(75, midWindow)
+	short.ObservedAt = at.Add(-2 * time.Hour)
+	short.ObservationSource = "api"
+	week := provider.UsageWindow{Name: "7d All", Length: forecast.SevenDayWindow, Utilization: 30,
+		ResetsAt: at.Add(72 * time.Hour), ObservedAt: at, ObservationSource: "statusline"}
+	in := inputs(map[string]*provider.UsageData{"claude": fresh("claude", short, week)})
+	in.MaxReadingAge = time.Hour
+	a := account(t, Build(in, at), "claude")
+	if old := findWindow(t, a, "5h"); old.Forecast.State != ForecastStale || old.Used != 75 {
+		t.Fatalf("omitted window = %+v; its value should remain but not forecast", old)
+	}
+	if recent := findWindow(t, a, "7d All"); recent.Forecast.State != ForecastKnown {
+		t.Fatalf("fresh statusline window = %+v; want a forecast", recent)
+	}
+}
+
 func TestForecastValuesAndRunOutTiming(t *testing.T) {
 	// 20% in 2h of a 5h window projects to 50% at reset and lasts.
 	lasts := Build(inputs(map[string]*provider.UsageData{"claude": fresh("claude", fiveHour(20, midWindow))}), at)

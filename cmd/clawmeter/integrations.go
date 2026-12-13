@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,11 +11,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/tnunamak/clawmeter/internal/browserext"
 	"github.com/tnunamak/clawmeter/internal/claudeweb"
+	"github.com/tnunamak/clawmeter/internal/config"
+	"github.com/tnunamak/clawmeter/internal/provider"
+	"github.com/tnunamak/clawmeter/internal/provider/all"
+	"github.com/tnunamak/clawmeter/internal/provider/anthropic"
 )
 
 const clawmeterStatuslineCommand = "clawmeter statusline"
@@ -71,7 +77,42 @@ func setupClaudeStatuslineIntegration(dryRun, force bool) integrationResult {
 	if err != nil {
 		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}
 	}
+	return setupClaudeStatuslineAt(path, dryRun, force)
+}
 
+func setupEnrolledClaudeStatuslines(cfg *config.Config, dryRun bool) []integrationResult {
+	registry := provider.NewRegistry()
+	all.Register(registry, cfg)
+	paths := make(map[string]int)
+	for _, source := range registry.GetFamily("claude") {
+		p, ok := source.(*anthropic.Provider)
+		if !ok || registry.IsDisabled(source) || !p.IsEnrolledSource() {
+			continue
+		}
+		if dir := p.StatuslineDirectory(); dir != "" {
+			paths[filepath.Join(dir, "settings.json")]++
+		}
+	}
+	if len(paths) == 0 {
+		return []integrationResult{{Name: "Claude Code statusline", Status: "skipped", Detail: "no enabled enrolled Claude accounts"}}
+	}
+	order := make([]string, 0, len(paths))
+	for path := range paths {
+		order = append(order, path)
+	}
+	sort.Strings(order)
+	results := make([]integrationResult, 0, len(order))
+	for _, path := range order {
+		if paths[path] != 1 {
+			results = append(results, integrationResult{Name: "Claude Code statusline", Status: "error", Detail: path + "; more than one account uses this directory"})
+			continue
+		}
+		results = append(results, setupClaudeStatuslineAt(path, dryRun, false))
+	}
+	return results
+}
+
+func setupClaudeStatuslineAt(path string, dryRun, force bool) integrationResult {
 	var data []byte
 	if existing, err := os.ReadFile(path); err == nil {
 		data = existing
@@ -95,7 +136,7 @@ func setupClaudeStatuslineIntegration(dryRun, force bool) integrationResult {
 	}
 	if !changed {
 		if hasCustomClaudeStatusLine(data) {
-			detail += "; custom statusLine preserved; use --force to replace it"
+			return integrationResult{Name: "Claude Code statusline", Status: "skipped", Detail: detail + "; unsupported statusLine left unchanged"}
 		}
 		return integrationResult{Name: "Claude Code statusline", Status: "ok", Detail: detail}
 	}
@@ -194,7 +235,7 @@ func claudeSettingsPath() (string, error) {
 	return filepath.Join(home, ".claude", "settings.json"), nil
 }
 
-func mergeClaudeStatusLine(data []byte, force bool) ([]byte, bool, error) {
+func mergeClaudeStatusLine(data []byte, _ bool) ([]byte, bool, error) {
 	settings := map[string]any{}
 	if len(bytes.TrimSpace(data)) > 0 {
 		decoder := json.NewDecoder(bytes.NewReader(data))
@@ -211,18 +252,23 @@ func mergeClaudeStatusLine(data []byte, force bool) ([]byte, bool, error) {
 		settings = map[string]any{}
 	}
 
-	statusLine := map[string]any{
-		"type":    "command",
-		"command": clawmeterStatuslineCommand,
-	}
-	if existing, ok := settings["statusLine"].(map[string]any); ok {
-		if existing["type"] == statusLine["type"] && existing["command"] == statusLine["command"] {
-			return appendTrailingNewline(data), false, nil
+	statusLine := map[string]any{"type": "command", "command": clawmeterStatuslineCommand}
+	if value, exists := settings["statusLine"]; exists {
+		line, ok := value.(map[string]any)
+		if !ok {
+			return data, false, nil
 		}
-	}
-
-	if _, exists := settings["statusLine"]; exists && !force {
-		return data, false, nil
+		command, ok := line["command"].(string)
+		if line["type"] != "command" || !ok || !validPriorStatuslineCommand(command) {
+			return data, false, nil
+		}
+		if isInstalledClaudeStatusline(command) {
+			return data, false, nil
+		}
+		// Store the previous command as opaque data, not as shell syntax
+		// interpolated together with the generated command.
+		line["command"] = statuslineChainPrefix + base64.RawURLEncoding.EncodeToString([]byte(command))
+		statusLine = line
 	}
 
 	settings["statusLine"] = statusLine
@@ -249,7 +295,7 @@ func backupFile(path, suffix string) (string, error) {
 		return "", err
 	}
 	backup := fmt.Sprintf("%s.%s.%s", path, suffix, time.Now().Format("20060102150405"))
-	file, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	file, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
 	}
@@ -297,11 +343,11 @@ func claudeStatuslineStatus() integrationResult {
 	if err != nil {
 		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}
 	}
-	_, changed, err := mergeClaudeStatusLine(data, true)
+	_, changed, err := mergeClaudeStatusLine(data, false)
 	if err != nil {
 		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}
 	}
-	if !changed {
+	if !changed && !hasCustomClaudeStatusLine(data) {
 		return integrationResult{Name: "Claude Code statusline", Status: "installed", Detail: path}
 	}
 	return integrationResult{Name: "Claude Code statusline", Status: "available", Detail: "run clawmeter setup --claude-statusline"}
@@ -325,11 +371,15 @@ func hasCustomClaudeStatusLine(data []byte) bool {
 		return false
 	}
 	line, ok := value.(map[string]any)
-	return !ok || line["type"] != "command" || line["command"] != clawmeterStatuslineCommand
+	if !ok || line["type"] != "command" {
+		return true
+	}
+	command, _ := line["command"].(string)
+	return !isInstalledClaudeStatusline(command)
 }
 
 func writeClaudeSettings(path string, data []byte) error {
-	mode := os.FileMode(0o644)
+	mode := os.FileMode(0o600)
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
 	} else if !errors.Is(err, os.ErrNotExist) {

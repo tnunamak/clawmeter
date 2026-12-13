@@ -201,7 +201,6 @@ func TestClaudeNullSettings(t *testing.T) {
 
 func TestClaudeCustomStatuslinePreserved(t *testing.T) {
 	for _, input := range []string{
-		`{"statusLine":{"type":"command","command":"my-custom-status"}}`,
 		`{"statusLine":"custom"}`,
 		`{"statusLine":null}`,
 	} {
@@ -223,21 +222,51 @@ func TestClaudeCustomStatuslineOutput(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	input := []byte(`{"statusLine":{"type":"command","command":"custom"}}`)
+	input := []byte(`{"statusLine":{"type":"command","command":"custom 'quoted'","padding":2}}`)
 	if err := os.WriteFile(path, input, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	result := setupClaudeStatuslineIntegration(false, false)
-	if result.Changed || !strings.Contains(result.Detail, "preserved") {
-		t.Errorf("custom statusline must be reported preserved: %#v", result)
+	if !result.Changed || result.Status != "installed" {
+		t.Fatalf("custom statusline must be chained: %#v", result)
 	}
-	got, _ := os.ReadFile(path)
-	if string(got) != string(input) {
-		t.Errorf("custom settings overwritten: %s", got)
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if result := claudeStatuslineStatus(); result.Status == "installed" {
-		t.Errorf("custom command reported installed: %#v", result)
+	if prior := priorStatuslineForTest(t, got); prior != "custom 'quoted'" {
+		t.Fatalf("original command was not preserved: %q", prior)
 	}
+	if !strings.Contains(string(got), `"padding": 2`) {
+		t.Fatalf("unrelated statusline configuration lost: %s", got)
+	}
+	if result := claudeStatuslineStatus(); result.Status != "installed" {
+		t.Errorf("chained command not reported installed: %#v", result)
+	}
+	if again := setupClaudeStatuslineIntegration(false, false); again.Changed || again.Status != "ok" {
+		t.Fatalf("repeat install should not chain again: %#v", again)
+	}
+}
+
+func priorStatuslineForTest(t *testing.T, data []byte) string {
+	t.Helper()
+	var settings struct {
+		StatusLine struct {
+			Command string `json:"command"`
+		} `json:"statusLine"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		t.Fatal(err)
+	}
+	encoded, ok := strings.CutPrefix(settings.StatusLine.Command, statuslineChainPrefix)
+	if !ok {
+		t.Fatalf("not an installed chain: %q", settings.StatusLine.Command)
+	}
+	prior, ok := decodeStatuslineChain(encoded)
+	if !ok {
+		t.Fatal("invalid installed chain")
+	}
+	return prior
 }
 
 func TestClaudeBackupFailureAborts(t *testing.T) {
@@ -305,7 +334,7 @@ func TestClaudeSettingsAtomicReplacement(t *testing.T) {
 	}
 }
 
-func TestClaudeForceReplacesCustomStatusline(t *testing.T) {
+func TestClaudeForceStillPreservesCustomStatusline(t *testing.T) {
 	integrationTestHome(t)
 	path, err := claudeSettingsPath()
 	if err != nil {
@@ -330,8 +359,8 @@ func TestClaudeForceReplacesCustomStatusline(t *testing.T) {
 		t.Fatalf("force did not install: %#v", result)
 	}
 	got, _ = os.ReadFile(path)
-	if !strings.Contains(string(got), clawmeterStatuslineCommand) || !strings.Contains(string(got), "dark") {
-		t.Errorf("bad forced settings: %s", got)
+	if priorStatuslineForTest(t, got) != "custom" || !strings.Contains(string(got), "dark") {
+		t.Errorf("existing command or unrelated settings lost: %s", got)
 	}
 	backups, err := filepath.Glob(path + ".before-clawmeter-statusline.*")
 	if err != nil || len(backups) != 1 {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -321,8 +322,23 @@ func parseHistoryDuration(value string) (time.Duration, error) {
 func statuslineCmd(args []string) int {
 	fs := flag.NewFlagSet("statusline", flag.ExitOnError)
 	showAll := fs.Bool("all", false, "include unavailable providers")
+	chain := fs.String("chain", "", "preserve the prior Claude Code statusline command")
 	fs.Parse(args)
-	return cli.StatusLine(*showAll)
+	var input io.Reader
+	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice == 0 {
+		// Avoid waiting on a pipe that never publishes a complete payload.
+		_ = os.Stdin.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
+		input = os.Stdin
+	}
+	if *chain == "" {
+		return cli.StatusLineWithInput(*showAll, input)
+	}
+	payload := cli.ReadStatuslineInput(input)
+	code := cli.StatusLineWithInput(*showAll, bytes.NewReader(payload))
+	if previous, ok := decodeStatuslineChain(*chain); ok {
+		runPriorStatusline(previous, payload)
+	}
+	return code
 }
 
 func providerCmd(providerName string, args []string) int {
@@ -370,7 +386,7 @@ func setupCmd(args []string) int {
 	claudeFlag := fs.Bool("claude-statusline", false, "install Claude Code statusline integration")
 	extensionFlag := fs.Bool("browser-extension", false, "install the browser extension that reads Claude resets and API credits")
 	dryRun := fs.Bool("dry-run", false, "show changes without writing files or tmux settings")
-	force := fs.Bool("force", false, "replace an existing custom Claude Code statusline")
+	fs.Bool("force", false, "compatibility flag; existing Claude Code commands are still preserved")
 	fs.Parse(args)
 	if fs.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "clawmeter: setup does not take positional arguments\n")
@@ -394,7 +410,14 @@ func setupCmd(args []string) int {
 			printResult(setupTmuxIntegration(*dryRun))
 		}
 		if *claudeFlag {
-			printResult(setupClaudeStatuslineIntegration(*dryRun, *force))
+			cfg, err := config.LoadReadOnly(all.SourceValidator())
+			if err != nil {
+				printResult(integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()})
+			} else {
+				for _, result := range setupEnrolledClaudeStatuslines(cfg, *dryRun) {
+					printResult(result)
+				}
+			}
 		}
 		if *extensionFlag {
 			printResult(setupBrowserExtension(*dryRun))

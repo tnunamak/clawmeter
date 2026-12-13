@@ -401,6 +401,12 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 		return data, nil
 	}
 	addUsageWindows(data, apiResp)
+	for i := range data.Windows {
+		// The response may have been in flight when a local hook observed
+		// this same window. The request start is the conservative stamp.
+		data.Windows[i].ObservedAt = requestedAt.UTC()
+		data.Windows[i].ObservationSource = "api"
+	}
 
 	// Extra usage (overage) — only show if enabled
 	if apiResp.ExtraUsage != nil && apiResp.ExtraUsage.IsEnabled {

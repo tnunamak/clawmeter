@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"sort"
@@ -1192,8 +1193,11 @@ func Status(jsonMode, plainMode, showAll bool, noHistory ...bool) int {
 }
 
 // StatusLine prints one compact line for statusline/prompt/tmux integrations.
-func StatusLine(showAll bool) int {
-	output, code := loadCachedStatusOutput(showAll)
+func StatusLine(showAll bool) int { return StatusLineWithInput(showAll, nil) }
+
+// StatusLineWithInput consumes local statusline stdin and renders from cache only.
+func StatusLineWithInput(showAll bool, input io.Reader) int {
+	output, code := loadCachedStatusOutput(showAll, input)
 	if code != 0 {
 		return code
 	}
@@ -1322,8 +1326,8 @@ func attachResetAnnouncements(output *MultiProviderOutput, registry *provider.Re
 	}
 }
 
-func loadCachedStatusOutput(showAll bool) (*MultiProviderOutput, int) {
-	cfg, err := config.Load(all.SourceValidator())
+func loadCachedStatusOutput(showAll bool, inputs ...io.Reader) (*MultiProviderOutput, int) {
+	cfg, err := config.LoadReadOnly(all.SourceValidator())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "clawmeter: %v\n", err)
 		return nil, 1
@@ -1331,6 +1335,10 @@ func loadCachedStatusOutput(showAll bool) (*MultiProviderOutput, int) {
 
 	registry := provider.NewRegistry()
 	all.Register(registry, cfg)
+
+	if len(inputs) > 0 && inputs[0] != nil {
+		recordStatuslineInput(inputs[0], cfg, registry, time.Now())
+	}
 
 	cacheEntry, err := cache.Read()
 	if err != nil || cacheEntry == nil {

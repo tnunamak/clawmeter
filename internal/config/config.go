@@ -298,13 +298,26 @@ func legacyConfigPath() (string, error) {
 // by copying the legacy file to the canonical path. The legacy file is
 // left in place so a rollback to an older binary still works.
 func Load(validators ...SourceValidator) (*Config, error) {
+	return load(true, validators...)
+}
+
+// LoadReadOnly resolves the same configuration without migrating files.
+func LoadReadOnly(validators ...SourceValidator) (*Config, error) {
+	return load(false, validators...)
+}
+
+func load(migrate bool, validators ...SourceValidator) (*Config, error) {
 	path, err := configPath()
 	if err != nil {
 		return nil, err
 	}
 
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		if migrated, mErr := migrateLegacyConfig(path); mErr != nil {
+		if !migrate {
+			if legacy, err := legacyConfigPath(); err == nil {
+				path = legacy
+			}
+		} else if migrated, mErr := migrateLegacyConfig(path); mErr != nil {
 			fmt.Fprintf(os.Stderr, "clawmeter: legacy config migration failed: %v\n", mErr)
 		} else if migrated {
 			fmt.Fprintf(os.Stderr, "clawmeter: migrated config to %s\n", path)

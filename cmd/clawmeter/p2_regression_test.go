@@ -28,6 +28,13 @@ func TestP2SetupAndDoctorFailureExit(t *testing.T) {
 			args := []string{command}
 			if command == "setup" {
 				args = append(args, "--claude-statusline")
+				config := configPathForHome(home)
+				if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(config, []byte("providers:\n  claude:\n    enabled: true\n    sources:\n      - id: default\n        credential: {kind: native}\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			out, errout, code := runWithHome(t, bin, home, args...)
 			if code == 0 {

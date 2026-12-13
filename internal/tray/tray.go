@@ -2180,13 +2180,15 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 	shellpath.Init()
 	configured := r.registry.GetConfigured()
 	currentRevisions := providerSourceRevisions(configured)
+	entry, _ := cache.Read()
 	s.mu.Lock()
 	priorResults := resultsMatchingSourceRevisions(s.lastResults, s.lastSourceRevisions, currentRevisions)
+	priorRevisions := cloneSourceRevisions(s.lastSourceRevisions)
+	adoptStatuslineCache(entry, configured, currentRevisions, priorResults, priorRevisions)
 	toFetch, skipped := splitProvidersForRefresh(configured, s.failureGate, priorResults, force)
 	if only != nil {
 		toFetch, skipped = limitToDueSources(toFetch, skipped, priorResults, only)
 	}
-	priorRevisions := cloneSourceRevisions(s.lastSourceRevisions)
 	s.mu.Unlock()
 
 	// Credential discovery may recover allowlisted variables through a login
@@ -2993,6 +2995,43 @@ func cachedResultsForCurrentSources(entry *cache.Entry, providers []provider.Pro
 		}
 	}
 	return results, accepted
+}
+
+// A statusline process can write a fresher local reading while the tray's
+// API polling is in backoff. Use it on the next refresh, even if that account
+// is not polled, but never carry it across a source or login change.
+func adoptStatuslineCache(entry *cache.Entry, providers []provider.Provider, current map[string]string, results map[string]*provider.UsageData, revisions map[string]string) {
+	if entry == nil {
+		return
+	}
+	for _, p := range providers {
+		if p.Name() != "claude" {
+			continue
+		}
+		name := provider.SourceKey(p)
+		data := entry.ProviderData[name]
+		if !cache.SourceRevisionMatches(entry.SourceRevisions, name, current[name]) ||
+			!provider.UsageDataMatchesSource(data, "claude", provider.SourceID(p)) ||
+			data.IsExpired || data.Stale || data.Error != "" {
+			continue
+		}
+		before := results[name]
+		if before != nil && !data.FetchedAt.After(before.FetchedAt) &&
+			!(before.Stale && data.FetchedAt.Equal(before.FetchedAt)) {
+			continue
+		}
+		for _, w := range data.Windows {
+			if w.ObservationSource == "statusline" {
+				results[name] = data
+				if revision := current[name]; revision != "" {
+					revisions[name] = revision
+				} else {
+					delete(revisions, name)
+				}
+				break
+			}
+		}
+	}
 }
 
 func splitProvidersForRefresh(providers []provider.Provider, gate *provider.FailureGate, lastResults map[string]*provider.UsageData, force bool) ([]provider.Provider, map[string]*provider.UsageData) {
