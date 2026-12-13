@@ -136,6 +136,25 @@ test("open-openai reports false without opening a tab when optional permission i
   assert.deepEqual(w.opened, []);
 });
 
+test("open-openai opens the billing overview and reports true when optional permission is granted", async () => {
+  const w = worker(async () => ({ status: "ok", payloads: [] }));
+  await tick();
+  w.context.chrome.permissions = {
+    contains: async ({ origins }) => origins.includes("https://platform.openai.com/*"),
+    request: () => assert.fail("the worker must not request a browser permission"),
+  };
+  w.context.chrome.scripting.getRegisteredContentScripts = async () => [];
+  w.context.chrome.scripting.registerContentScripts = async () => {};
+
+  const result = await new Promise((resolve, reject) => {
+    const handled = w.listeners.message("open-openai", { id: "self" }, resolve);
+    if (handled !== true) reject(new Error("worker did not keep the response channel open"));
+  });
+  assert.equal(result, true);
+  assert.deepEqual(w.opened.map(tab => tab.url),
+    ["https://platform.openai.com/settings/organization/billing/overview"]);
+});
+
 test("authenticated GET and local JSON POST with failures quiet", async () => {
   const requests = [];
   const w = worker(async (getJSON, now, cache, post) => {
