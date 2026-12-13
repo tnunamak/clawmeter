@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -125,6 +126,82 @@ func TestStarRepoStarClickHidesItem(t *testing.T) {
 	}
 }
 
+func TestStarRepoCheckCannotShowAfterConcurrentStarSucceeds(t *testing.T) {
+	showStarted := make(chan struct{})
+	releaseShow := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseShow) }) }
+	t.Cleanup(release)
+
+	visibility := make(chan bool, 2)
+	r := newStarRepo(func(shown bool) {
+		if shown {
+			// Model a show waiting for the tray render lock before applying.
+			close(showStarted)
+			<-releaseShow
+		}
+		visibility <- shown
+	})
+	r.lookPath = (&fakeGH{}).lookPath
+	putStarted := make(chan struct{})
+	r.run = func(_ context.Context, args ...string) ([]byte, []byte, error) {
+		switch strings.Join(args, " ") {
+		case "auth status":
+			return nil, nil, nil
+		case "api user/starred/" + starRepoSlug:
+			return nil, notStarred, errExit1
+		case "api -X PUT user/starred/" + starRepoSlug:
+			close(putStarted)
+			return nil, nil, nil
+		default:
+			return nil, nil, errors.New("unexpected fake gh command")
+		}
+	}
+	wait := func(signal <-chan struct{}, description string) {
+		t.Helper()
+		select {
+		case <-signal:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for %s", description)
+		}
+	}
+	checkDone := make(chan struct{})
+	go func() {
+		defer close(checkDone)
+		r.Check()
+	}()
+	wait(showStarted, "background show to reach the tray")
+
+	starDone := make(chan struct{})
+	var starErr error
+	go func() {
+		defer close(starDone)
+		starErr = r.Star()
+	}()
+	wait(putStarted, "fake GitHub star request")
+	// Baseline: the click can hide and return even though the old show is
+	// blocked. A fixed click may wait for publication, so release the show
+	// after giving the competing operation a chance to finish.
+	select {
+	case <-starDone:
+	case <-time.After(250 * time.Millisecond):
+	}
+	release()
+	wait(checkDone, "background check to complete")
+	wait(starDone, "star click to complete")
+	if starErr != nil {
+		t.Fatalf("Star: %v", starErr)
+	}
+	close(visibility)
+	var applied []bool
+	for shown := range visibility {
+		applied = append(applied, shown)
+	}
+	if len(applied) == 0 || applied[len(applied)-1] {
+		t.Fatalf("a stale check re-showed the star item: %v", applied)
+	}
+}
+
 func TestStarRepoStarFailureKeepsItemAndShowsReason(t *testing.T) {
 	f := &fakeGH{
 		getErr:    errExit1,
@@ -147,6 +224,34 @@ func TestStarRepoStarFailureKeepsItemAndShowsReason(t *testing.T) {
 	}
 	if n := len(*shown); n != 1 {
 		t.Fatalf("visibility changed on failure: %v", *shown)
+	}
+}
+
+func TestStarRepoFailureDoesNotReturnTokensOrPrivatePaths(t *testing.T) {
+	const fakeToken = "ghp_FAKE_TEST_TOKEN_not_a_real_secret"
+	const fakePath = "/home/fake-private-user/.config/gh/hosts.yml"
+	for _, tc := range []struct {
+		name   string
+		stderr string
+		err    error
+	}{
+		{"gh stderr", "gh: can't access " + fakePath + " using " + fakeToken + " (HTTP 403)\n", errExit1},
+		{"execution error", "", errors.New("opening " + fakePath + " with " + fakeToken)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeGH{putErr: tc.err, putStderr: []byte(tc.stderr)}
+			r, _ := newTestStarRepo(f)
+			err := r.Star()
+			if err == nil {
+				t.Fatal("Star succeeded when fake gh failed")
+			}
+			if strings.Contains(err.Error(), fakeToken) || strings.Contains(err.Error(), fakePath) {
+				t.Fatal("Star returned fake sensitive input to the tray")
+			}
+			if !strings.Contains(err.Error(), "try again") {
+				t.Fatalf("error does not tell the user what to do: %v", err)
+			}
+		})
 	}
 }
 
