@@ -3053,7 +3053,7 @@ func adoptSharedCache(entry *cache.Entry, providers []provider.Provider, current
 // splitProvidersForRefresh partitions sources into those to fetch now and
 // those keeping their last reading. A source is kept when it is in failure
 // backoff, or when its freshest reading — its own or one just adopted from
-// the shared cache — is younger than half the poll interval, so about one
+// the shared cache — is younger than four fifths of the poll interval, so about one
 // call per account per poll interval happens machine-wide. A user-requested
 // refresh (force) and a due reset poll never skip. Local file sources
 // (reset observations, API-credit pools) make no network call and are always
@@ -3069,9 +3069,9 @@ func splitProvidersForRefresh(providers []provider.Provider, gate *provider.Fail
 			continue
 		}
 		if !force && !dueReset[name] && prev != nil && prev.Error == "" && !prev.Stale && !prev.IsExpired &&
-			!prev.FetchedAt.IsZero() && pollInterval > 0 && now.Sub(prev.FetchedAt) < pollInterval/2 &&
+			!prev.FetchedAt.IsZero() && pollInterval > 0 && now.Sub(prev.FetchedAt) < sharedReadingSkipAge(pollInterval) &&
 			p.Name() != provider.ClaudeResetSourceName && p.Name() != provider.ClaudeAPISourceName &&
-			!resetDueSince(prev, now) {
+			!prev.ResetPassedSinceFetch(now) {
 			skipped[name] = prev.Clone()
 			continue
 		}
@@ -3080,16 +3080,14 @@ func splitProvidersForRefresh(providers []provider.Provider, gate *provider.Fail
 	return toFetch, skipped
 }
 
-// resetDueSince reports whether a window reset has passed since the reading
-// was taken, so the reading no longer describes the current window and the
-// source must be fetched even though the reading is young.
-func resetDueSince(data *provider.UsageData, now time.Time) bool {
-	for _, w := range data.Windows {
-		if !w.ResetsAt.IsZero() && !w.ResetsAt.After(now) && data.FetchedAt.Before(w.ResetsAt) {
-			return true
-		}
-	}
-	return false
+// sharedReadingSkipAge is the age below which a normal tick reuses a reading
+// instead of fetching. It is four fifths of the poll interval. The tray's own
+// reading is a full interval old at its next tick, so a tray running alone
+// still fetches every tick. A reading another process fetched up to a minute
+// before the tick is reused, so the two processes don't both call within one
+// interval.
+func sharedReadingSkipAge(pollInterval time.Duration) time.Duration {
+	return pollInterval * 4 / 5
 }
 
 // limitToDueSources keeps only the due sources in the fetch. Each other source

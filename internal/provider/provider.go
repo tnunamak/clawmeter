@@ -886,6 +886,18 @@ func (u *UsageData) Clone() *UsageData {
 	return &clone
 }
 
+// ResetPassedSinceFetch reports whether a window reset has passed since the
+// reading was taken. Such a reading describes the previous window, so it must
+// not be reused as current, however young it is.
+func (u *UsageData) ResetPassedSinceFetch(now time.Time) bool {
+	for _, w := range u.Windows {
+		if !w.ResetsAt.IsZero() && !w.ResetsAt.After(now) && u.FetchedAt.Before(w.ResetsAt) {
+			return true
+		}
+	}
+	return false
+}
+
 // IsHealthy returns true if the usage data was fetched successfully.
 func (u *UsageData) IsHealthy() bool {
 	return u.Error == "" && !u.IsExpired

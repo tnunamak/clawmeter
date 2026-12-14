@@ -124,7 +124,8 @@ func freshCachedReading(entry *cache.Entry, p provider.Provider, cfg *config.Con
 	if !provider.UsageDataMatchesSource(data, p.Name(), provider.SourceID(p)) {
 		return nil
 	}
-	if data.FetchedAt.IsZero() || entry.IsProviderStale(key, config.PollInterval(cfg.Settings.PollInterval), now) {
+	if data.FetchedAt.IsZero() || entry.IsProviderStale(key, config.PollInterval(cfg.Settings.PollInterval), now) ||
+		data.ResetPassedSinceFetch(now) {
 		return nil
 	}
 	return data
@@ -178,23 +179,25 @@ func fetchProvidersSharedCache(ctx context.Context, fetchSet []provider.Provider
 	// mergeClaudeFetch keeps a newer statusline window) that cache consumers
 	// will see.
 	publish := func(part *provider.MultiFetchResult) {
-		wrote := false
+		// Only the readings written here are read back. A failed fetch keeps
+		// its own error, so an older clean cache entry never hides it.
+		var written []string
 		for name, data := range part.Results {
 			if data == nil || data.Error != "" || data.Stale || data.IsExpired {
 				continue
 			}
 			if err := cache.UpdateProvider(name, data, part.SourceRevisions[name]); err == nil {
-				wrote = true
+				written = append(written, name)
 			}
 		}
-		if !wrote {
+		if len(written) == 0 {
 			return
 		}
 		entry, err := cache.Read()
 		if err != nil || entry == nil {
 			return
 		}
-		for name := range part.Results {
+		for _, name := range written {
 			if cached := entry.ProviderData[name]; cached != nil &&
 				cache.SourceRevisionMatches(entry.SourceRevisions, name, part.SourceRevisions[name]) {
 				result.Results[name] = cached

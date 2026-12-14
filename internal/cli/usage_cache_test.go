@@ -198,6 +198,7 @@ type sharedStub struct {
 	name, id, revision string
 	fetches            *int
 	utilization        float64
+	expired            bool
 }
 
 func (p sharedStub) Name() string           { return p.name }
@@ -210,6 +211,9 @@ func (p sharedStub) SourceLabel() string    { return p.id }
 func (p sharedStub) SourceRevision() string { return p.revision }
 func (p sharedStub) FetchUsage(context.Context) (*provider.UsageData, error) {
 	*p.fetches++
+	if p.expired {
+		return &provider.UsageData{Provider: p.name, SourceID: p.id, FetchedAt: time.Now(), IsExpired: true, Error: "login expired"}, nil
+	}
 	return &provider.UsageData{
 		Provider: p.name, SourceID: p.id, FetchedAt: time.Now(),
 		Windows: []provider.UsageWindow{{Name: "5h", Utilization: p.utilization, ResetsAt: time.Now().Add(time.Hour)}},
@@ -325,5 +329,54 @@ func TestSharedCacheFetchesOnlyTheStaleSource(t *testing.T) {
 	}
 	if got := result.Results["claude:work"]; got == nil || got.Windows[0].Utilization != 66 {
 		t.Fatalf("stale source = %#v, want fetched 66%%", got)
+	}
+}
+
+// A young cached reading taken before a window reset describes the previous
+// window, so it is fetched again instead of served.
+func TestSharedCacheFetchesReadingTakenBeforeAReset(t *testing.T) {
+	useUsageCacheTestDir(t, time.Second)
+	now := time.Now().Truncate(time.Second)
+	seedSharedCache(t, now.Add(-time.Minute), map[string]*provider.UsageData{
+		"claude": {Provider: "claude", SourceID: "default", FetchedAt: now.Add(-time.Minute),
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: 100, ResetsAt: now.Add(-30 * time.Second)}}},
+	}, map[string]string{"claude": "rev-1"})
+	fetches := 0
+	p := sharedStub{name: "claude", id: "default", revision: "rev-1", fetches: &fetches, utilization: 3}
+	result, _, _, err := fetchProvidersSharedCache(context.Background(), []provider.Provider{p}, &config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fetches != 1 {
+		t.Fatalf("fetches = %d, want 1: a pre-reset reading must not be served", fetches)
+	}
+	if got := result.Results["claude"]; got == nil || got.Windows[0].Utilization != 3 {
+		t.Fatalf("result = %#v, want the fetched post-reset 3%% reading", got)
+	}
+}
+
+// When one account's fetch succeeds and another's login has expired, the
+// expired account keeps its error. An older clean cache entry never hides it.
+func TestSharedCacheKeepsAFailedSourcesErrorBesideAPublishedOne(t *testing.T) {
+	useUsageCacheTestDir(t, time.Second)
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	seedSharedCache(t, old, map[string]*provider.UsageData{
+		"claude": {Provider: "claude", SourceID: "default", FetchedAt: old,
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: 10, ResetsAt: old.Add(2 * time.Hour)}}},
+		"claude:work": {Provider: "claude", SourceID: "work", FetchedAt: old,
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: 20, ResetsAt: old.Add(2 * time.Hour)}}},
+	}, map[string]string{"claude": "rev-1", "claude:work": "rev-2"})
+	okFetches, badFetches := 0, 0
+	good := sharedStub{name: "claude", id: "default", revision: "rev-1", fetches: &okFetches, utilization: 55}
+	bad := sharedStub{name: "claude", id: "work", revision: "rev-2", fetches: &badFetches, expired: true}
+	result, _, _, err := fetchProvidersSharedCache(context.Background(), []provider.Provider{good, bad}, &config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := result.Results["claude"]; got == nil || got.Windows[0].Utilization != 55 {
+		t.Fatalf("good source = %#v, want the fetched 55%% reading", got)
+	}
+	if got := result.Results["claude:work"]; got == nil || !got.IsExpired || got.Error == "" {
+		t.Fatalf("expired source = %#v, want its login-expired error, not the old clean cache entry", got)
 	}
 }

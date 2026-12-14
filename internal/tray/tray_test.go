@@ -1935,7 +1935,7 @@ func TestTrayAdoptsNewerSharedCacheReadingFromAnySource(t *testing.T) {
 	}
 }
 
-// A source whose adopted reading is younger than half the poll interval is
+// A source whose adopted reading is younger than four fifths of the poll interval is
 // not fetched on a normal tick, is fetched on force, and is fetched when a
 // reset poll for it is due.
 func TestTraySkipsFetchForYoungAdoptedReadingUnlessForcedOrResetDue(t *testing.T) {
@@ -1959,11 +1959,26 @@ func TestTraySkipsFetchForYoungAdoptedReadingUnlessForcedOrResetDue(t *testing.T
 	if len(toFetch) != 1 || len(skipped) != 0 {
 		t.Fatalf("due reset poll did not fetch: toFetch=%v skipped=%v", toFetch, skipped)
 	}
-	// Older than half the poll interval: fetched on a normal tick.
+	// Another process fetched three minutes before this tick: still reused,
+	// so the two processes don't both call within one interval.
 	adopted.FetchedAt = now.Add(-3 * time.Minute)
 	toFetch, _ = splitProvidersForRefresh([]provider.Provider{p}, gate, results, false, 5*time.Minute, now, nil)
+	if len(toFetch) != 0 {
+		t.Fatalf("reading three minutes old fetched again: toFetch=%v", toFetch)
+	}
+	// The tray's own reading from its previous tick, a full interval old,
+	// is fetched, so a tray running alone still polls every tick.
+	adopted.FetchedAt = now.Add(-5*time.Minute + time.Second)
+	toFetch, _ = splitProvidersForRefresh([]provider.Provider{p}, gate, results, false, 5*time.Minute, now, nil)
 	if len(toFetch) != 1 {
-		t.Fatalf("reading older than half the poll interval not fetched: toFetch=%v", toFetch)
+		t.Fatalf("reading from the previous tick not fetched: toFetch=%v", toFetch)
+	}
+	// A young reading taken before a reset that has now passed is fetched.
+	adopted.FetchedAt = now.Add(-time.Minute)
+	adopted.Windows[0].ResetsAt = now.Add(-time.Second)
+	toFetch, _ = splitProvidersForRefresh([]provider.Provider{p}, gate, results, false, 5*time.Minute, now, nil)
+	if len(toFetch) != 1 {
+		t.Fatalf("pre-reset reading not fetched: toFetch=%v", toFetch)
 	}
 }
 
