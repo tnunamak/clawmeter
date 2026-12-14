@@ -58,15 +58,17 @@ func parseRetryAfter(value string) time.Duration {
 // Some usage endpoints are shared with the vendor's own tools and answer 429
 // with "retry-after: 0" (Claude does). Honoring that literally would make every
 // CLI call retry at once, so after a 429 a source is not called again for a
-// floor of 5 minutes, doubling per consecutive 429 up to 1 hour. The floor equals
+// floor of 5 minutes, doubling per consecutive 429 up to 10 minutes. The floor equals
 // the default poll interval, so after a 429 the next scheduled poll is usually
-// skipped. A Retry-After from the server is the server's own cooldown, so it wins
+// skipped. Claude's usage endpoint refuses many calls at random (measured 5 of 6
+// refused, then one accepted, on the same token), so a long cap only delays the
+// next lucky call: the old 1 hour cap left a reading stale for hours. A Retry-After from the server is the server's own cooldown, so it wins
 // over the local cap and is honored in full, up to the largest time.Duration (about
 // 292 years). A monthly quota can send days, and a retry before its reset is refused
 // again. The state lives on disk because the CLI and the tray are separate processes.
 const (
 	backoffFloor = 5 * time.Minute
-	backoffCap   = time.Hour
+	backoffCap   = 10 * time.Minute
 	// maxRetryAfterSeconds is the largest delay-seconds value a time.Duration
 	// holds. A larger value is clamped to it instead of overflowing.
 	maxRetryAfterSeconds = math.MaxInt64 / int64(time.Second)
@@ -154,11 +156,20 @@ func FetchSource(ctx context.Context, p Provider) (*UsageData, error) {
 	return data, err
 }
 
+// rateLimitedPrefix starts the Error of every reading that FetchSource built from a 429.
+const rateLimitedPrefix = "rate limited (429)"
+
+// IsRateLimited reports whether data is a reading refused by a 429. FetchSource
+// already paces those calls, so no second backoff should stack on top of it.
+func IsRateLimited(data *UsageData) bool {
+	return data != nil && strings.HasPrefix(data.Error, rateLimitedPrefix)
+}
+
 func rateLimitedData(p Provider, until time.Time) *UsageData {
 	return &UsageData{
 		Provider: p.Name(), SourceID: SourceID(p), SourceLabel: SourceLabel(p),
 		FetchedAt: time.Now(),
-		Error:     "rate limited (429), next try " + nextTryLabel(until, backoffNow()),
+		Error:     rateLimitedPrefix + ", next try " + nextTryLabel(until, backoffNow()),
 	}
 }
 

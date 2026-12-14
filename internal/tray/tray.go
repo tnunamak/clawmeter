@@ -2263,7 +2263,11 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 			prev := priorResults[name].Clone()
 			prev.MarkStale(data.Error)
 			result.Results[name] = prev
-			_ = s.failureGate.ShouldSurfaceError(name, true)
+			// A 429 is already paced by FetchSource; a second tray backoff on top
+			// of it skipped polls for up to 30 more minutes.
+			if !provider.IsRateLimited(data) {
+				_ = s.failureGate.ShouldSurfaceError(name, true)
+			}
 		} else if !s.failureGate.ShouldSurfaceError(name, hasPrior) {
 			// First failure with prior data — keep showing cache silently.
 			if prev, ok := priorResults[name]; ok && prev != nil && cache.SourceRevisionMatches(priorRevisions, name, result.SourceRevisions[name]) {
