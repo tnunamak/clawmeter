@@ -279,7 +279,7 @@ func MenuRows(snap view.Snapshot, limit int) map[string][]string {
 			rows = rows[:limit]
 		}
 		byAccount[acct.Key] = rows
-		retained[acct.Key] = retainedNote(acct)
+		retained[acct.Key] = retainedNote(acct, snap.At)
 		shown = append(shown, rows...)
 	}
 	widths := trayColumnWidths(shown)
@@ -292,16 +292,65 @@ func MenuRows(snap view.Snapshot, limit int) map[string][]string {
 	return out
 }
 
-// retainedNote marks the rows of a stale account with when its last good reading
-// was taken, so a forecast drawn from that reading is not read as live.
-func retainedNote(acct *view.Account) string {
+// Stale-reading levels. A retained reading is quiet while it is recent, and
+// loud only when it is old or the account is close to a limit.
+const (
+	staleNoticeAge   = 30 * time.Minute
+	staleRiskAge     = 2 * time.Hour
+	staleRiskUsedPct = 90.0
+	staleRiskFcstPct = 100.0
+)
+
+type staleLevel int
+
+const (
+	staleQuiet staleLevel = iota
+	staleNotice
+	staleRisky
+)
+
+// staleLevelFor decides how loudly the menu says that a retained reading is
+// old. The age comes from when the reading was taken; a zero time is unknown,
+// so it counts as risky. Near-limit windows make the reading risky once it is
+// past the quiet period.
+func staleLevelFor(observedAt, now time.Time, windows []view.Window) staleLevel {
+	if observedAt.IsZero() {
+		return staleRisky
+	}
+	age := now.Sub(observedAt)
+	if age < staleNoticeAge {
+		return staleQuiet
+	}
+	if age >= staleRiskAge {
+		return staleRisky
+	}
+	for _, w := range windows {
+		if w.Used >= staleRiskUsedPct || (w.Forecast.State == view.ForecastKnown && w.Forecast.Pct >= staleRiskFcstPct) {
+			return staleRisky
+		}
+	}
+	return staleNotice
+}
+
+// staleStatusText is the status line for a notice or risky stale reading.
+func staleStatusText(observedAt, now time.Time) string {
+	return fmt.Sprintf("Usage last read %s (%s ago)", observedAt.Local().Format("15:04"), format.FormatDuration(now.Sub(observedAt)))
+}
+
+// retainedNote marks the rows of a stale account with when its reading was
+// taken, so a forecast drawn from that reading is not read as live.
+func retainedNote(acct *view.Account, now time.Time) string {
 	if acct.Reading.State != view.ReadingStale {
 		return ""
 	}
 	if acct.Reading.ObservedAt.IsZero() {
 		return " (stale)"
 	}
-	return " (last good " + acct.Reading.ObservedAt.Local().Format("15:04") + ")"
+	at := acct.Reading.ObservedAt.Local().Format("15:04")
+	if staleLevelFor(acct.Reading.ObservedAt, now, acct.ShownWindows()) == staleQuiet {
+		return " (as of " + at + ")"
+	}
+	return " (last good " + at + ")"
 }
 
 // MenuMore counts, per account, the shown windows past the menu's row limit.
