@@ -719,3 +719,18 @@ func TestHeldCooldownFromAnInFlightRequestSurvivesItsSuccess(t *testing.T) {
 		t.Fatalf("after the success the cooldown ends %v (found %v), want %v", state.Until, ok, want)
 	}
 }
+
+func TestIsRateLimitedMatchesFetchSourceReading(t *testing.T) {
+	if !IsRateLimited(rateLimitedData(&limitedProvider{name: "claude", id: "work"}, time.Now().Add(time.Minute))) {
+		t.Fatal("a reading built from a 429 is not reported as rate limited")
+	}
+	if IsRateLimited(nil) || IsRateLimited(&UsageData{Error: "provider request failed"}) {
+		t.Fatal("other errors must not count as rate limited")
+	}
+}
+
+func TestBackoffCapKeepsUsageEndpointRetriesUnderTenMinutes(t *testing.T) {
+	if backoffCap > 10*time.Minute {
+		t.Fatalf("backoffCap = %v; a 429 streak must not leave a reading stale for hours", backoffCap)
+	}
+}
