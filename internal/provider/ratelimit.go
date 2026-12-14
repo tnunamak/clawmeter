@@ -141,6 +141,7 @@ func FetchSource(ctx context.Context, p Provider) (*UsageData, error) {
 	if backoffNow().Before(before.Until) {
 		return rateLimitedData(p, before.Until), nil
 	}
+	start := time.Now()
 	data, err := p.FetchUsage(ctx)
 	var limited *RateLimitError
 	if errors.As(err, &limited) {
@@ -152,6 +153,9 @@ func FetchSource(ctx context.Context, p Provider) (*UsageData, error) {
 	}
 	if err == nil && data != nil && data.Error == "" {
 		clearBackoff(key, before)
+		if data.PolledAt.IsZero() {
+			data.PolledAt = start
+		}
 	}
 	return data, err
 }

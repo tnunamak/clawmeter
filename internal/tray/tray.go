@@ -3070,7 +3070,7 @@ func splitProvidersForRefresh(providers []provider.Provider, gate *provider.Fail
 			continue
 		}
 		if !force && !dueReset[name] && p.Name() == "claude" && prev != nil && prev.Error == "" && !prev.Stale && !prev.IsExpired &&
-			!prev.PolledAt().IsZero() && pollInterval > 0 && now.Sub(prev.PolledAt()) < sharedReadingSkipAge(pollInterval) &&
+			!prev.LastPolled().IsZero() && pollInterval > 0 && now.Sub(prev.LastPolled()) < sharedReadingSkipAge(pollInterval) &&
 			!prev.ResetPassedSinceFetch(now) {
 			skipped[name] = prev.Clone()
 			continue
