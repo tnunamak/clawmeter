@@ -83,17 +83,17 @@ func TestTrayAdoptsMatchingStatuslineReadingDuringAPIPollBackoff(t *testing.T) {
 	current := providerSourceRevisions([]provider.Provider{p})
 	results := map[string]*provider.UsageData{name: previous}
 	revisions := cloneSourceRevisions(current)
-	adoptStatuslineCache(entry, []provider.Provider{p}, current, results, revisions)
+	adoptSharedCache(entry, []provider.Provider{p}, current, results, revisions)
 	if results[name] != previous {
 		t.Fatal("reading from another revision reached the tray")
 	}
 	entry.SourceRevisions[name] = p.revision
-	adoptStatuslineCache(entry, []provider.Provider{p}, current, results, revisions)
+	adoptSharedCache(entry, []provider.Provider{p}, current, results, revisions)
 	gate := provider.NewFailureGate()
 	for range 3 {
 		gate.ShouldSurfaceError(name, true)
 	}
-	toFetch, skipped := splitProvidersForRefresh([]provider.Provider{p}, gate, results, false)
+	toFetch, skipped := splitProvidersForRefresh([]provider.Provider{p}, gate, results, false, 5*time.Minute, now, nil)
 	if len(toFetch) != 0 || skipped[name] == nil || skipped[name].Windows[0].Utilization != 40 {
 		t.Fatalf("backoff should retain new local reading: toFetch=%v skipped=%v", toFetch, skipped[name])
 	}
@@ -778,7 +778,7 @@ func TestBackedOffProviderWithoutPriorWindowsStillFetches(t *testing.T) {
 		[]provider.Provider{trayStubProvider{name: "openai"}},
 		gate,
 		map[string]*provider.UsageData{},
-		false,
+		false, 5*time.Minute, time.Now(), nil,
 	)
 
 	if len(skipped) != 0 {
@@ -810,7 +810,7 @@ func TestBackedOffProviderWithPriorWindowsUsesClone(t *testing.T) {
 		[]provider.Provider{trayStubProvider{name: "openai"}},
 		gate,
 		map[string]*provider.UsageData{"openai": prev},
-		false,
+		false, 5*time.Minute, time.Now(), nil,
 	)
 
 	if len(toFetch) != 0 {
@@ -843,7 +843,7 @@ func TestForceRefreshIgnoresBackoff(t *testing.T) {
 				Windows:   []provider.UsageWindow{{Name: "7d", ResetsAt: time.Now().Add(24 * time.Hour)}},
 			},
 		},
-		true,
+		true, 5*time.Minute, time.Now(), nil,
 	)
 
 	if len(skipped) != 0 {
@@ -1879,5 +1879,178 @@ func TestTrayErrorReadingDoesNotAdvertiseQuotaOverflow(t *testing.T) {
 	snap.Accounts[0].Reading.State = view.ReadingError
 	if rows, more := MenuRows(snap, 0), MenuMore(snap, 0); len(rows) != 0 || len(more) != 0 {
 		t.Fatalf("error reading should show neither quota rows nor overflow: rows=%v more=%v", rows, more)
+	}
+}
+
+// The tray adopts a newer good cached reading from a non-statusline (api)
+// source published by another process, and refuses readings that are older,
+// errored, stale, expired, or at a different revision.
+func TestTrayAdoptsNewerSharedCacheReadingFromAnySource(t *testing.T) {
+	now := time.Now()
+	p := sourceMenuTestProvider{id: "work", revision: "work-revision"}
+	name := provider.SourceKey(p)
+	previous := &provider.UsageData{Provider: "claude", SourceID: "work", FetchedAt: now.Add(-4 * time.Minute),
+		Windows: []provider.UsageWindow{{Name: "5h", Utilization: 30, ObservationSource: "api"}}}
+	current := providerSourceRevisions([]provider.Provider{p})
+
+	adopt := func(cached *provider.UsageData, revision string) *provider.UsageData {
+		entry := &cache.Entry{
+			ProviderData:    map[string]*provider.UsageData{name: cached},
+			SourceRevisions: map[string]string{name: revision},
+		}
+		results := map[string]*provider.UsageData{name: previous}
+		revisions := cloneSourceRevisions(current)
+		adoptSharedCache(entry, []provider.Provider{p}, current, results, revisions)
+		return results[name]
+	}
+	good := func() *provider.UsageData {
+		return &provider.UsageData{Provider: "claude", SourceID: "work", FetchedAt: now.Add(-time.Minute),
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: 40, ObservationSource: "api"}}}
+	}
+	if got := adopt(good(), p.revision); got == previous || got.Windows[0].Utilization != 40 {
+		t.Fatalf("newer api reading not adopted: %#v", got)
+	}
+	older := good()
+	older.FetchedAt = now.Add(-5 * time.Minute)
+	if got := adopt(older, p.revision); got != previous {
+		t.Fatal("older reading adopted")
+	}
+	errored := good()
+	errored.Error = "boom"
+	if got := adopt(errored, p.revision); got != previous {
+		t.Fatal("errored reading adopted")
+	}
+	stale := good()
+	stale.Stale = true
+	if got := adopt(stale, p.revision); got != previous {
+		t.Fatal("stale reading adopted")
+	}
+	expired := good()
+	expired.IsExpired = true
+	if got := adopt(expired, p.revision); got != previous {
+		t.Fatal("expired reading adopted")
+	}
+	if got := adopt(good(), "other-revision"); got != previous {
+		t.Fatal("reading at another revision adopted")
+	}
+}
+
+// A source whose adopted reading is younger than four fifths of the poll interval is
+// not fetched on a normal tick, is fetched on force, and is fetched when a
+// reset poll for it is due.
+func TestTraySkipsFetchForYoungAdoptedReadingUnlessForcedOrResetDue(t *testing.T) {
+	now := time.Now()
+	p := sourceMenuTestProvider{id: "work", revision: "work-revision"}
+	name := provider.SourceKey(p)
+	adopted := &provider.UsageData{Provider: "claude", SourceID: "work", FetchedAt: now.Add(-time.Minute),
+		Windows: []provider.UsageWindow{{Name: "5h", Utilization: 40, ResetsAt: now.Add(time.Hour), ObservationSource: "api"}}}
+	results := map[string]*provider.UsageData{name: adopted}
+	gate := provider.NewFailureGate()
+
+	toFetch, skipped := splitProvidersForRefresh([]provider.Provider{p}, gate, results, false, 5*time.Minute, now, nil)
+	if len(toFetch) != 0 || skipped[name] == nil {
+		t.Fatalf("young adopted reading fetched on a normal tick: toFetch=%v skipped=%v", toFetch, skipped)
+	}
+	toFetch, skipped = splitProvidersForRefresh([]provider.Provider{p}, gate, results, true, 5*time.Minute, now, nil)
+	if len(toFetch) != 1 || len(skipped) != 0 {
+		t.Fatalf("force did not fetch: toFetch=%v skipped=%v", toFetch, skipped)
+	}
+	toFetch, skipped = splitProvidersForRefresh([]provider.Provider{p}, gate, results, false, 5*time.Minute, now, map[string]bool{name: true})
+	if len(toFetch) != 1 || len(skipped) != 0 {
+		t.Fatalf("due reset poll did not fetch: toFetch=%v skipped=%v", toFetch, skipped)
+	}
+	// Another process fetched three minutes before this tick: still reused,
+	// so the two processes don't both call within one interval.
+	adopted.FetchedAt = now.Add(-3 * time.Minute)
+	toFetch, _ = splitProvidersForRefresh([]provider.Provider{p}, gate, results, false, 5*time.Minute, now, nil)
+	if len(toFetch) != 0 {
+		t.Fatalf("reading three minutes old fetched again: toFetch=%v", toFetch)
+	}
+	// The tray's own reading from its previous tick, a full interval old,
+	// is fetched, so a tray running alone still polls every tick.
+	adopted.FetchedAt = now.Add(-5*time.Minute + time.Second)
+	toFetch, _ = splitProvidersForRefresh([]provider.Provider{p}, gate, results, false, 5*time.Minute, now, nil)
+	if len(toFetch) != 1 {
+		t.Fatalf("reading from the previous tick not fetched: toFetch=%v", toFetch)
+	}
+	// A young reading taken before a reset that has now passed is fetched.
+	adopted.FetchedAt = now.Add(-time.Minute)
+	adopted.Windows[0].ResetsAt = now.Add(-time.Second)
+	toFetch, _ = splitProvidersForRefresh([]provider.Provider{p}, gate, results, false, 5*time.Minute, now, nil)
+	if len(toFetch) != 1 {
+		t.Fatalf("pre-reset reading not fetched: toFetch=%v", toFetch)
+	}
+}
+
+// Only Claude accounts reuse a young reading. Other providers, including
+// local readers, are polled every tick as before.
+func TestTrayPollsNonClaudeSourcesEveryTick(t *testing.T) {
+	now := time.Now()
+	p := sourceMenuTestProvider{name: "jetbrains"}
+	name := provider.SourceKey(p)
+	results := map[string]*provider.UsageData{name: {Provider: "jetbrains", FetchedAt: now.Add(-time.Minute),
+		Windows: []provider.UsageWindow{{Name: "monthly", Utilization: 10, ResetsAt: now.Add(24 * time.Hour)}}}}
+	toFetch, _ := splitProvidersForRefresh([]provider.Provider{p}, provider.NewFailureGate(), results, false, 5*time.Minute, now, nil)
+	if len(toFetch) != 1 {
+		t.Fatalf("young non-Claude reading skipped: toFetch=%v", toFetch)
+	}
+}
+
+// A 429 in each of the three failure branches never starts a failure-gate
+// backoff, however often it repeats; a non-429 failure still does.
+func TestTrayRateLimitNeverStartsFailureGateBackoff(t *testing.T) {
+	now := time.Now()
+	prior := func() map[string]*provider.UsageData {
+		return map[string]*provider.UsageData{"claude": {
+			Provider: "claude", FetchedAt: now.Add(-time.Minute),
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: 30, ResetsAt: now.Add(time.Hour)}},
+		}}
+	}
+	rateLimited := func() *provider.UsageData {
+		return &provider.UsageData{Provider: "claude", FetchedAt: now, Error: "rate limited (429), next try 10:45"}
+	}
+	cases := map[string]func() *provider.UsageData{
+		// InvalidatesPriorUsage branch.
+		"invalidates prior": func() *provider.UsageData {
+			data := rateLimited()
+			data.InvalidatesPriorUsage = true
+			return data
+		},
+		// hasPrior && !HasPresentableUsage branch.
+		"prior kept stale": rateLimited,
+		// Final branch: presentable usage alongside the error.
+		"presentable error": func() *provider.UsageData {
+			data := rateLimited()
+			data.Windows = []provider.UsageWindow{{Name: "5h", Utilization: 31, ResetsAt: now.Add(time.Hour)}}
+			return data
+		},
+	}
+	for label, makeData := range cases {
+		gate := provider.NewFailureGate()
+		for range 5 {
+			result := &provider.MultiFetchResult{
+				Results:         map[string]*provider.UsageData{"claude": makeData()},
+				SourceRevisions: map[string]string{},
+				Errors:          map[string]error{},
+			}
+			applyTrayFailureGate(gate, "claude", result.Results["claude"], prior(), map[string]string{}, result)
+		}
+		if gate.InBackoff("claude") {
+			t.Fatalf("%s: repeated 429s started a failure-gate backoff", label)
+		}
+	}
+	// Control: the same shape without the 429 does back off.
+	gate := provider.NewFailureGate()
+	for range 5 {
+		data := &provider.UsageData{Provider: "claude", FetchedAt: now, Error: "boom", InvalidatesPriorUsage: true}
+		result := &provider.MultiFetchResult{
+			Results:         map[string]*provider.UsageData{"claude": data},
+			SourceRevisions: map[string]string{},
+			Errors:          map[string]error{},
+		}
+		applyTrayFailureGate(gate, "claude", data, prior(), map[string]string{}, result)
+	}
+	if !gate.InBackoff("claude") {
+		t.Fatal("control: repeated non-429 failures did not start a backoff")
 	}
 }

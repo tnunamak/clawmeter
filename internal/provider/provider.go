@@ -679,6 +679,7 @@ type UsageData struct {
 	SourceLabel        string                  `json:"source_label,omitempty"`
 	ResetCreditsTarget string                  `json:"reset_credits_target,omitempty"`
 	FetchedAt          time.Time               `json:"fetched_at"`                // When this data was fetched
+	PolledAt           time.Time               `json:"polled_at,omitzero"`        // Start of the last successful request; status-line merges keep it
 	Windows            []UsageWindow           `json:"windows"`                   // Usage windows (providers may have 1 or more)
 	Balances           []UsageBalance          `json:"balances,omitempty"`        // Non-resetting balances
 	CreditGrants       []UsageCreditGrant      `json:"credit_grants,omitempty"`   // Expiring, non-renewing allowances
@@ -884,6 +885,41 @@ func (u *UsageData) Clone() *UsageData {
 		clone.ResetCredits = &resetCredits
 	}
 	return &clone
+}
+
+// ResetPassedSinceFetch reports whether any window reset has passed since
+// that window was observed. Such a window describes the previous period, so
+// the reading must not be reused as current, however young the reading is.
+// Each window is judged by its own observation time, because a status-line
+// update can refresh one window and leave the others as they were.
+//
+// A window observed before the last poll started is ignored: that poll did
+// not return it, and a merge only kept it from an earlier reading, so polling
+// again cannot refresh it. Counting it would make every reader poll again on
+// every run. Windows a poll returns are stamped after it started. A reading
+// with no poll stamp counts every window.
+func (u *UsageData) ResetPassedSinceFetch(now time.Time) bool {
+	for _, w := range u.Windows {
+		seen := w.ReadingTime(u.FetchedAt)
+		if seen.Before(u.PolledAt) {
+			continue
+		}
+		if !w.ResetsAt.IsZero() && !w.ResetsAt.After(now) && seen.Before(w.ResetsAt) {
+			return true
+		}
+	}
+	return false
+}
+
+// LastPolled is when the provider itself was last asked successfully, as
+// opposed to the Claude Code status line, whose updates move FetchedAt but
+// refresh only the windows they carry. Readings stored before PolledAt
+// existed, and status-line-only readings, fall back to FetchedAt.
+func (u *UsageData) LastPolled() time.Time {
+	if !u.PolledAt.IsZero() {
+		return u.PolledAt
+	}
+	return u.FetchedAt
 }
 
 // IsHealthy returns true if the usage data was fetched successfully.

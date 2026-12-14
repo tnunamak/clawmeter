@@ -2184,8 +2184,12 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 	s.mu.Lock()
 	priorResults := resultsMatchingSourceRevisions(s.lastResults, s.lastSourceRevisions, currentRevisions)
 	priorRevisions := cloneSourceRevisions(s.lastSourceRevisions)
-	adoptStatuslineCache(entry, configured, currentRevisions, priorResults, priorRevisions)
-	toFetch, skipped := splitProvidersForRefresh(configured, s.failureGate, priorResults, force)
+	adoptSharedCache(entry, configured, currentRevisions, priorResults, priorRevisions)
+	pollInterval := config.PollInterval(0)
+	if r.pollSeconds != nil {
+		pollInterval = config.PollInterval(r.pollSeconds())
+	}
+	toFetch, skipped := splitProvidersForRefresh(configured, s.failureGate, priorResults, force, pollInterval, refreshClock(), only)
 	if only != nil {
 		toFetch, skipped = limitToDueSources(toFetch, skipped, priorResults, only)
 	}
@@ -2251,31 +2255,7 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 			}
 			continue
 		}
-		// Provider errored — keep showing last good windows, but label them
-		// stale so the tray never turns unavailable data into a clean 0%.
-		hasPrior := false
-		if prev, ok := priorResults[name]; ok && prev != nil && prev.HasPresentableUsage() && cache.SourceRevisionMatches(priorRevisions, name, result.SourceRevisions[name]) {
-			hasPrior = true
-		}
-		if data.InvalidatesPriorUsage {
-			_ = s.failureGate.ShouldSurfaceError(name, hasPrior)
-		} else if hasPrior && !data.HasPresentableUsage() {
-			prev := priorResults[name].Clone()
-			prev.MarkStale(data.Error)
-			result.Results[name] = prev
-			// A 429 is already paced by FetchSource; a second tray backoff on top
-			// of it skipped polls for up to 30 more minutes.
-			if !provider.IsRateLimited(data) {
-				_ = s.failureGate.ShouldSurfaceError(name, true)
-			}
-		} else if !s.failureGate.ShouldSurfaceError(name, hasPrior) {
-			// First failure with prior data — keep showing cache silently.
-			if prev, ok := priorResults[name]; ok && prev != nil && cache.SourceRevisionMatches(priorRevisions, name, result.SourceRevisions[name]) {
-				cached := prev.Clone()
-				cached.MarkStale(data.Error)
-				result.Results[name] = cached
-			}
-		}
+		applyTrayFailureGate(s.failureGate, name, data, priorResults, priorRevisions, result)
 	}
 	s.mu.Unlock()
 
@@ -2311,6 +2291,41 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 	r.scheduleResetPoll(result.Results, now)
 	r.render(result.Results, statuses)
 	r.finished(now)
+}
+
+// applyTrayFailureGate decides what one failed fetch does to the tray's
+// reading and its failure gate. A 429 is already paced by FetchSource, so it
+// never reaches the gate in any branch: a second tray backoff on top of it
+// skipped polls for up to 30 more minutes.
+func applyTrayFailureGate(gate *provider.FailureGate, name string, data *provider.UsageData, priorResults map[string]*provider.UsageData, priorRevisions map[string]string, result *provider.MultiFetchResult) {
+	// Provider errored — keep showing last good windows, but label them
+	// stale so the tray never turns unavailable data into a clean 0%.
+	hasPrior := false
+	if prev, ok := priorResults[name]; ok && prev != nil && prev.HasPresentableUsage() && cache.SourceRevisionMatches(priorRevisions, name, result.SourceRevisions[name]) {
+		hasPrior = true
+	}
+	keepPriorStale := func() {
+		if prev, ok := priorResults[name]; ok && prev != nil && cache.SourceRevisionMatches(priorRevisions, name, result.SourceRevisions[name]) {
+			cached := prev.Clone()
+			cached.MarkStale(data.Error)
+			result.Results[name] = cached
+		}
+	}
+	if data.InvalidatesPriorUsage {
+		if !provider.IsRateLimited(data) {
+			_ = gate.ShouldSurfaceError(name, hasPrior)
+		}
+	} else if hasPrior && !data.HasPresentableUsage() {
+		keepPriorStale()
+		if !provider.IsRateLimited(data) {
+			_ = gate.ShouldSurfaceError(name, true)
+		}
+	} else if provider.IsRateLimited(data) {
+		keepPriorStale()
+	} else if !gate.ShouldSurfaceError(name, hasPrior) {
+		// First failure with prior data — keep showing cache silently.
+		keepPriorStale()
+	}
 }
 
 func publishLocalResetSource(refreshing sync.Locker, registry *provider.Registry, sourceKey string, menus map[string]*providerMenuItems, mReauth *systray.MenuItem, iconPick *iconPicker, mEmpty, mProviderSetup *systray.MenuItem) bool {
@@ -3001,22 +3016,24 @@ func cachedResultsForCurrentSources(entry *cache.Entry, providers []provider.Pro
 	return results, accepted
 }
 
-// A statusline process can write a fresher local reading while the tray's
-// API polling is in backoff. Use it on the next refresh, even if that account
-// is not polled, but never carry it across a source or login change.
-func adoptStatuslineCache(entry *cache.Entry, providers []provider.Provider, current map[string]string, results map[string]*provider.UsageData, revisions map[string]string) {
+// Another process — the per-provider CLI command, a statusline write, a
+// second tray — can publish a fresher good reading to the shared cache while
+// this tray's own polling is in backoff or simply has not run yet. Adopt it
+// for every configured source, not only Claude statusline windows, so
+// whichever process fetches first, everyone else reuses the result. A reading
+// is adopted only when it is newer than the tray's own (or the same age as a
+// stale one, the statusline case), has no error, is not stale or expired, is
+// at the source's current revision, and matches the source.
+func adoptSharedCache(entry *cache.Entry, providers []provider.Provider, current map[string]string, results map[string]*provider.UsageData, revisions map[string]string) {
 	if entry == nil {
 		return
 	}
 	for _, p := range providers {
-		if p.Name() != "claude" {
-			continue
-		}
 		name := provider.SourceKey(p)
 		data := entry.ProviderData[name]
-		if !cache.SourceRevisionMatches(entry.SourceRevisions, name, current[name]) ||
-			!provider.UsageDataMatchesSource(data, "claude", provider.SourceID(p)) ||
-			data.IsExpired || data.Stale || data.Error != "" {
+		if data == nil || data.IsExpired || data.Stale || data.Error != "" ||
+			!cache.SourceRevisionMatches(entry.SourceRevisions, name, current[name]) ||
+			!provider.UsageDataMatchesSource(data, p.Name(), provider.SourceID(p)) {
 			continue
 		}
 		before := results[name]
@@ -3024,21 +3041,25 @@ func adoptStatuslineCache(entry *cache.Entry, providers []provider.Provider, cur
 			!(before.Stale && data.FetchedAt.Equal(before.FetchedAt)) {
 			continue
 		}
-		for _, w := range data.Windows {
-			if w.ObservationSource == "statusline" {
-				results[name] = data
-				if revision := current[name]; revision != "" {
-					revisions[name] = revision
-				} else {
-					delete(revisions, name)
-				}
-				break
-			}
+		results[name] = data
+		if revision := current[name]; revision != "" {
+			revisions[name] = revision
+		} else {
+			delete(revisions, name)
 		}
 	}
 }
 
-func splitProvidersForRefresh(providers []provider.Provider, gate *provider.FailureGate, lastResults map[string]*provider.UsageData, force bool) ([]provider.Provider, map[string]*provider.UsageData) {
+// splitProvidersForRefresh partitions sources into those to fetch now and
+// those keeping their last reading. A source is kept when it is in failure
+// backoff, or, for a Claude account, when its freshest polled reading — its
+// own or one just adopted from the shared cache — is younger than four fifths
+// of the poll interval. That keeps Claude's usage endpoint, whose small
+// per-account budget every process shares, to about one call per account per
+// poll interval machine-wide. Other providers, including local readers and
+// Claude's reset and API-credit files, are polled every tick as before. A
+// user-requested refresh (force) and a due reset poll never skip.
+func splitProvidersForRefresh(providers []provider.Provider, gate *provider.FailureGate, lastResults map[string]*provider.UsageData, force bool, pollInterval time.Duration, now time.Time, dueReset map[string]bool) ([]provider.Provider, map[string]*provider.UsageData) {
 	toFetch := make([]provider.Provider, 0, len(providers))
 	skipped := make(map[string]*provider.UsageData)
 	for _, p := range providers {
@@ -3048,9 +3069,25 @@ func splitProvidersForRefresh(providers []provider.Provider, gate *provider.Fail
 			skipped[name] = prev.Clone()
 			continue
 		}
+		if !force && !dueReset[name] && p.Name() == "claude" && prev != nil && prev.Error == "" && !prev.Stale && !prev.IsExpired &&
+			!prev.LastPolled().IsZero() && pollInterval > 0 && now.Sub(prev.LastPolled()) < sharedReadingSkipAge(pollInterval) &&
+			!prev.ResetPassedSinceFetch(now) {
+			skipped[name] = prev.Clone()
+			continue
+		}
 		toFetch = append(toFetch, p)
 	}
 	return toFetch, skipped
+}
+
+// sharedReadingSkipAge is the age below which a normal tick reuses a reading
+// instead of fetching. It is four fifths of the poll interval. The tray's own
+// reading is a full interval old at its next tick, so a tray running alone
+// still fetches every tick. A reading another process fetched up to a minute
+// before the tick is reused, so the two processes don't both call within one
+// interval.
+func sharedReadingSkipAge(pollInterval time.Duration) time.Duration {
+	return pollInterval * 4 / 5
 }
 
 // limitToDueSources keeps only the due sources in the fetch. Each other source
