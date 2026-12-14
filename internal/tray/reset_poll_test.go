@@ -302,6 +302,10 @@ func (c *fakeClock) now() time.Time { return time.Unix(0, c.ns.Load()) }
 // the refresh clock are restored when the test ends.
 func newResetPollFixture(t *testing.T, clock *fakeClock, lastResults map[string]*provider.UsageData, stubs ...resetPollStub) *usageRefresher {
 	t.Helper()
+	// Each fixture gets an empty shared cache: a refresh adopts newer good
+	// readings another process published, so a reading an earlier test fetched
+	// for a stub source must not leak into this one.
+	scopeUserDirs(t.TempDir(), func(key, value string) error { t.Setenv(key, value); return nil })
 	oldCfg := cfg
 	cfg = config.DefaultConfig()
 	s.mu.Lock()

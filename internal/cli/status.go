@@ -2002,10 +2002,15 @@ func SingleProviderStatusSource(providerName, sourceID string, jsonMode, plainMo
 	if api, ok := registry.Get(provider.ClaudeAPISourceName); ok && family == "claude" && api.IsConfigured() && !registry.IsDisabled(api) {
 		fetchSet = append(fetchSet, api)
 	}
-	result := provider.FetchProvidersParallel(ctx, fetchSet)
-	cacheEntry, _ := cache.Read()
+	result, cacheEntry, fetched, err := fetchProvidersSharedCache(ctx, fetchSet, cfg)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "clawmeter: %v\n", err)
+		return 1
+	}
 	hadFetchError := applySourceFallbacks(providers, result, cacheEntry)
-	recordUsageHistory(result.Results, cfg, noHistory...)
+	// History rows are observations: record only readings actually fetched,
+	// never a served cache reading another process already observed.
+	recordUsageHistory(fetched, cfg, noHistory...)
 	result.Results = provider.PresentResetCreditSources(result.Results)
 	var ps *status.ProviderStatus
 	done := make(chan struct{}, 1)

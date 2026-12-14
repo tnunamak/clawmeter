@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,5 +190,140 @@ func TestStatusFailsInsteadOfFetchingPastAnOverdueMarker(t *testing.T) {
 	output, _, code := loadStatusOutput(false)
 	if code != 1 || output != nil {
 		t.Fatalf("code=%d output-present=%v; want code 1 and no output", code, output != nil)
+	}
+}
+
+// sharedStub is a counting fake source for the shared-cache fetch tests.
+type sharedStub struct {
+	name, id, revision string
+	fetches            *int
+	utilization        float64
+}
+
+func (p sharedStub) Name() string           { return p.name }
+func (p sharedStub) DisplayName() string    { return p.name }
+func (p sharedStub) Description() string    { return "" }
+func (p sharedStub) DashboardURL() string   { return "" }
+func (p sharedStub) IsConfigured() bool     { return true }
+func (p sharedStub) SourceID() string       { return p.id }
+func (p sharedStub) SourceLabel() string    { return p.id }
+func (p sharedStub) SourceRevision() string { return p.revision }
+func (p sharedStub) FetchUsage(context.Context) (*provider.UsageData, error) {
+	*p.fetches++
+	return &provider.UsageData{
+		Provider: p.name, SourceID: p.id, FetchedAt: time.Now(),
+		Windows: []provider.UsageWindow{{Name: "5h", Utilization: p.utilization, ResetsAt: time.Now().Add(time.Hour)}},
+	}, nil
+}
+
+func seedSharedCache(t *testing.T, top time.Time, results map[string]*provider.UsageData, revisions map[string]string) {
+	t.Helper()
+	if err := cache.Write(&provider.MultiFetchResult{Results: results, SourceRevisions: revisions, FetchedAt: top}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A fresh cached reading is served with zero provider fetches, is not
+// recorded as a new observation, and the JSON output carries the reading
+// with its own fetched_at, so its age is the reading's true age.
+func TestSharedCacheServesFreshReadingWithoutFetching(t *testing.T) {
+	useUsageCacheTestDir(t, time.Second)
+	cachedAt := time.Now().Add(-time.Minute).Truncate(time.Second)
+	seedSharedCache(t, cachedAt, map[string]*provider.UsageData{
+		"claude": {Provider: "claude", SourceID: "default", FetchedAt: cachedAt,
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: 42, ResetsAt: cachedAt.Add(time.Hour)}}},
+	}, map[string]string{"claude": "rev-1"})
+	fetches := 0
+	p := sharedStub{name: "claude", id: "default", revision: "rev-1", fetches: &fetches, utilization: 99}
+	result, _, fetched, err := fetchProvidersSharedCache(context.Background(), []provider.Provider{p}, &config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fetches != 0 {
+		t.Fatalf("fetches = %d, want 0 for a fresh cached reading", fetches)
+	}
+	if len(fetched) != 0 {
+		t.Fatalf("fetched = %v, want none: a served cache reading is not a new observation", fetched)
+	}
+	got := result.Results["claude"]
+	if got == nil || len(got.Windows) != 1 || got.Windows[0].Utilization != 42 || !got.FetchedAt.Equal(cachedAt) {
+		t.Fatalf("served reading = %#v, want the cached 42%% reading fetched at %s", got, cachedAt)
+	}
+	output := &MultiProviderOutput{Providers: []ProviderFormatter{{Name: "claude", Family: "claude", SourceID: "default", DisplayName: "Claude", Data: got}}}
+	doc, err := output.JSON(nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(doc), `"utilization": 42`) || !strings.Contains(string(doc), cachedAt.Format(time.RFC3339)) {
+		t.Fatalf("JSON output does not show the cached reading at its true age: %s", doc)
+	}
+}
+
+// A stale cached reading is fetched once and merged into the cache; other
+// providers' entries and the top-level FetchedAt are unchanged.
+func TestSharedCacheFetchesStaleReadingAndMergesIntoCache(t *testing.T) {
+	useUsageCacheTestDir(t, time.Second)
+	top := time.Now().Add(-time.Hour).Truncate(time.Second)
+	seedSharedCache(t, top, map[string]*provider.UsageData{
+		"claude": {Provider: "claude", SourceID: "default", FetchedAt: top,
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: 10, ResetsAt: top.Add(2 * time.Hour)}}},
+		"openai": {Provider: "openai", FetchedAt: top,
+			Windows: []provider.UsageWindow{{Name: "7d", Utilization: 7, ResetsAt: top.Add(24 * time.Hour)}}},
+	}, map[string]string{"claude": "rev-1"})
+	fetches := 0
+	p := sharedStub{name: "claude", id: "default", revision: "rev-1", fetches: &fetches, utilization: 55}
+	result, _, fetched, err := fetchProvidersSharedCache(context.Background(), []provider.Provider{p}, &config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fetches != 1 || len(fetched) != 1 {
+		t.Fatalf("fetches = %d, fetched = %v; want one fetch recorded for history", fetches, fetched)
+	}
+	if got := result.Results["claude"]; got == nil || got.Windows[0].Utilization != 55 {
+		t.Fatalf("result = %#v, want the fetched 55%% reading", got)
+	}
+	entry, err := cache.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !entry.FetchedAt.Equal(top) {
+		t.Fatalf("top-level fetched_at = %s, want unchanged %s", entry.FetchedAt, top)
+	}
+	if other := entry.ProviderData["openai"]; other == nil || other.Windows[0].Utilization != 7 {
+		t.Fatalf("other provider entry = %#v, want untouched", other)
+	}
+	if merged := entry.ProviderData["claude"]; merged == nil || merged.Windows[0].Utilization != 55 {
+		t.Fatalf("cached claude = %#v, want the fetched reading published for other processes", merged)
+	}
+}
+
+// With two sources, only the stale one is fetched; the fresh one is served.
+func TestSharedCacheFetchesOnlyTheStaleSource(t *testing.T) {
+	useUsageCacheTestDir(t, time.Second)
+	now := time.Now().Truncate(time.Second)
+	seedSharedCache(t, now.Add(-time.Hour), map[string]*provider.UsageData{
+		"claude": {Provider: "claude", SourceID: "default", FetchedAt: now.Add(-time.Minute),
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: 42, ResetsAt: now.Add(time.Hour)}}},
+		"claude:work": {Provider: "claude", SourceID: "work", FetchedAt: now.Add(-time.Hour),
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: 10, ResetsAt: now.Add(time.Hour)}}},
+	}, map[string]string{"claude": "rev-1", "claude:work": "rev-2"})
+	freshFetches, staleFetches := 0, 0
+	fresh := sharedStub{name: "claude", id: "default", revision: "rev-1", fetches: &freshFetches, utilization: 99}
+	stale := sharedStub{name: "claude", id: "work", revision: "rev-2", fetches: &staleFetches, utilization: 66}
+	result, _, fetched, err := fetchProvidersSharedCache(context.Background(), []provider.Provider{fresh, stale}, &config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freshFetches != 0 || staleFetches != 1 {
+		t.Fatalf("fetches fresh=%d stale=%d, want 0 and 1", freshFetches, staleFetches)
+	}
+	if len(fetched) != 1 || fetched["claude:work"] == nil {
+		t.Fatalf("fetched = %v, want only the stale source", fetched)
+	}
+	if got := result.Results["claude"]; got == nil || got.Windows[0].Utilization != 42 {
+		t.Fatalf("fresh source = %#v, want served 42%%", got)
+	}
+	if got := result.Results["claude:work"]; got == nil || got.Windows[0].Utilization != 66 {
+		t.Fatalf("stale source = %#v, want fetched 66%%", got)
 	}
 }
