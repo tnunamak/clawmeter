@@ -674,27 +674,25 @@ func announcementTime(t, now time.Time) string {
 
 // UsageData contains usage information for a provider.
 type UsageData struct {
-	Provider           string    `json:"provider"` // Provider name
-	SourceID           string    `json:"source_id,omitempty"`
-	SourceLabel        string    `json:"source_label,omitempty"`
-	ResetCreditsTarget string    `json:"reset_credits_target,omitempty"`
-	FetchedAt          time.Time `json:"fetched_at"` // When this data was fetched
-	// PolledAt is when the successful request to the provider started.
-	// FetchSource sets it; status-line merges leave it unchanged.
-	PolledAt          time.Time               `json:"polled_at,omitzero"`
-	Windows           []UsageWindow           `json:"windows"`                   // Usage windows (providers may have 1 or more)
-	Balances          []UsageBalance          `json:"balances,omitempty"`        // Non-resetting balances
-	CreditGrants      []UsageCreditGrant      `json:"credit_grants,omitempty"`   // Expiring, non-renewing allowances
-	CreditBenefits    []UsageCreditBenefit    `json:"credit_benefits,omitempty"` // Offers to claim; never funded balances.
-	LocalModels       []LocalModelUsage       `json:"local_models,omitempty"`    // Local activity, never a measured quota.
-	APICreditBalances []UsageAPICreditBalance `json:"api_credit_balances,omitempty"`
-	CreditPools       []UsageCreditPool       `json:"credit_pools,omitempty"`    // Prepaid API credit pools
-	ResetCredits      *UsageResetCredits      `json:"reset_credits,omitempty"`   // Optional banked usage-limit reset metadata
-	AnnouncedReset    *ResetAnnouncement      `json:"announced_reset,omitempty"` // Unofficial announced reset that bears on this account
-	IsExpired         bool                    `json:"is_expired,omitempty"`      // True if credentials are expired
-	Error             string                  `json:"error,omitempty"`           // Error message if fetch failed
-	Stale             bool                    `json:"stale,omitempty"`           // True if showing last good data after refresh failed
-	Warning           string                  `json:"warning,omitempty"`         // Short non-blocking data quality note
+	Provider           string                  `json:"provider"` // Provider name
+	SourceID           string                  `json:"source_id,omitempty"`
+	SourceLabel        string                  `json:"source_label,omitempty"`
+	ResetCreditsTarget string                  `json:"reset_credits_target,omitempty"`
+	FetchedAt          time.Time               `json:"fetched_at"`                // When this data was fetched
+	PolledAt           time.Time               `json:"polled_at,omitzero"`        // Start of the last successful request; status-line merges keep it
+	Windows            []UsageWindow           `json:"windows"`                   // Usage windows (providers may have 1 or more)
+	Balances           []UsageBalance          `json:"balances,omitempty"`        // Non-resetting balances
+	CreditGrants       []UsageCreditGrant      `json:"credit_grants,omitempty"`   // Expiring, non-renewing allowances
+	CreditBenefits     []UsageCreditBenefit    `json:"credit_benefits,omitempty"` // Offers to claim; never funded balances.
+	LocalModels        []LocalModelUsage       `json:"local_models,omitempty"`    // Local activity, never a measured quota.
+	APICreditBalances  []UsageAPICreditBalance `json:"api_credit_balances,omitempty"`
+	CreditPools        []UsageCreditPool       `json:"credit_pools,omitempty"`    // Prepaid API credit pools
+	ResetCredits       *UsageResetCredits      `json:"reset_credits,omitempty"`   // Optional banked usage-limit reset metadata
+	AnnouncedReset     *ResetAnnouncement      `json:"announced_reset,omitempty"` // Unofficial announced reset that bears on this account
+	IsExpired          bool                    `json:"is_expired,omitempty"`      // True if credentials are expired
+	Error              string                  `json:"error,omitempty"`           // Error message if fetch failed
+	Stale              bool                    `json:"stale,omitempty"`           // True if showing last good data after refresh failed
+	Warning            string                  `json:"warning,omitempty"`         // Short non-blocking data quality note
 	// InvalidatesPriorUsage means the current response disproves the semantic
 	// validity of earlier readings, so callers must not use stale fallback.
 	InvalidatesPriorUsage bool `json:"-"`
