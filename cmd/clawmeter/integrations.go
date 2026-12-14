@@ -113,8 +113,13 @@ func setupEnrolledClaudeStatuslines(cfg *config.Config, dryRun bool) []integrati
 }
 
 func setupClaudeStatuslineAt(path string, dryRun, force bool) integrationResult {
+	target, err := resolveClaudeSettingsTarget(path)
+	if err != nil {
+		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}
+	}
+
 	var data []byte
-	if existing, err := os.ReadFile(path); err == nil {
+	if existing, err := os.ReadFile(target); err == nil {
 		data = existing
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}
@@ -145,19 +150,34 @@ func setupClaudeStatuslineAt(path string, dryRun, force bool) integrationResult 
 	}
 
 	if len(data) > 0 {
-		backup, err := backupFile(path, "before-clawmeter-statusline")
+		backup, err := backupFileContents(path, "before-clawmeter-statusline", data)
 		if err != nil {
 			return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: fmt.Sprintf("backup Claude settings: %v", err)}
 		}
 		fmt.Printf("Claude backup: %s\n", backup)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}
 	}
-	if err := writeClaudeSettings(path, next); err != nil {
+	if err := writeClaudeSettings(target, next); err != nil {
 		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}
 	}
 	return integrationResult{Name: "Claude Code statusline", Status: "installed", Detail: detail, Changed: true}
+}
+
+// Resolve an existing settings file once so the merge and atomic replacement
+// use the same target. A dangling symlink is not a missing settings file.
+func resolveClaudeSettingsTarget(path string) (string, error) {
+	target, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return target, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if _, statErr := os.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("resolve Claude settings: %w", err)
 }
 
 func tmuxStatusRightWithClawmeter(existing string) (string, bool) {
@@ -294,6 +314,10 @@ func backupFile(path, suffix string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return backupFileContents(path, suffix, data)
+}
+
+func backupFileContents(path, suffix string, data []byte) (string, error) {
 	backup := fmt.Sprintf("%s.%s.%s", path, suffix, time.Now().Format("20060102150405"))
 	file, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {

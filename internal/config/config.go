@@ -15,8 +15,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// MinimumPollIntervalSeconds bounds automatic tray polling. Manual refreshes
-// remain available when the user needs an immediate reading.
+// MinimumPollIntervalSeconds bounds automatic tray polling. The Claude usage
+// endpoint observes the same minimum even for an explicit refresh.
 const MinimumPollIntervalSeconds = 300
 
 // ReadingSlack is operational slack on top of two poll intervals. It covers the

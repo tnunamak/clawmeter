@@ -28,6 +28,10 @@ func TestOAuthUsageDuetBonusIsRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
+	pollTime := now
+	oldClock := usageGateNow
+	usageGateNow = func() time.Time { return pollTime }
+	t.Cleanup(func() { usageGateNow = oldClock })
 	bonus := map[string]any{"limit_dollars": 500, "remaining_dollars": 400, "state": "available", "locked_reason": nil,
 		"resets_at": now.Add(24 * time.Hour).UTC().Format(time.RFC3339), "ends_at": now.Add(30 * 24 * time.Hour).UTC().Format(time.RFC3339),
 		"listed_only": true, "started": false}
@@ -42,6 +46,7 @@ func TestOAuthUsageDuetBonusIsRecorded(t *testing.T) {
 	key := provider.SourceKey(p)
 	fetch := func(sundial any) *provider.UsageData {
 		t.Helper()
+		pollTime = pollTime.Add(config.PollInterval(0))
 		data, _ := json.Marshal(map[string]any{"five_hour": map[string]any{"utilization": 12, "resets_at": now.Add(time.Hour).UTC().Format(time.RFC3339)}, "maple_sundial": sundial})
 		body = string(data)
 		usage, err := p.FetchUsage(t.Context())

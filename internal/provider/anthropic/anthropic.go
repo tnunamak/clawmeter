@@ -45,7 +45,8 @@ type Provider struct {
 	// pinnedNative makes the native source ignore ambient CLAUDE_CONFIG_DIR and
 	// CLAUDE_CODE_OAUTH_TOKEN. Set when other sources exist, so the Default
 	// label cannot silently resolve to whichever account the shell is set up for.
-	pinnedNative bool
+	pinnedNative     bool
+	usagePollSeconds int
 
 	rawMu   sync.Mutex
 	lastRaw *provider.RawResponse
@@ -336,6 +337,15 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 		}
 	}
 
+	p.rawMu.Lock()
+	p.lastRaw = nil
+	p.rawMu.Unlock()
+	return p.limitedUsage(ctx, creds, func() (*provider.UsageData, error) {
+		return p.fetchUsageEndpoint(ctx, creds)
+	})
+}
+
+func (p *Provider) fetchUsageEndpoint(ctx context.Context, creds *Credentials) (*provider.UsageData, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", usageEndpoint, nil)
 	if err != nil {
 		return nil, err
@@ -343,7 +353,9 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 	req.Header.Set("Authorization", "Bearer "+creds.AccessToken())
 	req.Header.Set("anthropic-beta", betaHeader)
 
-	client := &http.Client{Timeout: timeout}
+	client := &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
 	duetOrg, duetLogin := p.ClaudeOrganizationUUID(), p.SourceRevision()
 	requestedAt := time.Now()
 	resp, err := client.Do(req)
@@ -353,7 +365,12 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	// A truncated/error body must not discard a 429's Retry-After.
 	if err != nil {
+		if limit := provider.RateLimitFromResponse(resp); limit != nil {
+			p.recordRaw(resp.StatusCode, resp.Header.Get("Retry-After"), "")
+			return nil, limit
+		}
 		return nil, fmt.Errorf("read response: %w", err)
 	}
 	p.recordRaw(resp.StatusCode, resp.Header.Get("Retry-After"), string(body))

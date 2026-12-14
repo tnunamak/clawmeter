@@ -391,6 +391,8 @@ clawmeter config set warning_threshold 80
 clawmeter config set critical_threshold 95
 ```
 
+The Claude usage endpoint shares this minimum interval across Clawmeter processes using the same user cache. A manual refresh or status command cannot skip it. If Claude returns a rate limit, Clawmeter waits at least as long as `Retry-After` and keeps the last good reading at its original age.
+
 </details>
 
 <details>
