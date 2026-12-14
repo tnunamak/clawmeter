@@ -554,7 +554,7 @@ func TestExtraUsageNonUSDCurrency(t *testing.T) {
 	}
 }
 
-// Claude only reports the 429; provider.FetchSource owns the backoff.
+// A direct endpoint call records the 429 for all readers, including FetchSource.
 func TestRateLimitIsReportedWithRetryAfterAndThenBackedOff(t *testing.T) {
 	p := newTestProvider(t, `{"type":"error","error":{"type":"rate_limit_error"}}`, http.StatusTooManyRequests, "1800")
 	_, err := p.FetchUsage(context.Background())
@@ -571,8 +571,8 @@ func TestRateLimitIsReportedWithRetryAfterAndThenBackedOff(t *testing.T) {
 			t.Fatalf("fetch %d: data=%#v err=%v", i, data, err)
 		}
 	}
-	if requests.Load() != 2 {
-		t.Fatalf("requests=%d, want the backed-off fetch to make no request", requests.Load())
+	if requests.Load() != 1 {
+		t.Fatalf("requests=%d, want the initially observed 429 to suppress both retries", requests.Load())
 	}
 }
 
@@ -739,7 +739,8 @@ func TestNativeDefaultBackoffFollowsClaudeConfigDir(t *testing.T) {
 	native := config.SourceConfig{ID: "default", Credential: config.CredentialRef{Kind: "native"}}
 	fetchWithConfigDir := func() {
 		dir := t.TempDir()
-		writeTestCredentials(t, dir, "token", "")
+		// A separate account has a different credential, not just a different path.
+		writeTestCredentials(t, dir, "fixture-token-"+filepath.Base(dir), "")
 		t.Setenv("CLAUDE_CONFIG_DIR", dir)
 		p, err := (sourceCapability{}).NewSource(config.ProviderConfig{Sources: []config.SourceConfig{native}}, native)
 		if err != nil {

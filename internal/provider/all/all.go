@@ -96,6 +96,9 @@ func Register(registry *provider.Registry, cfg *config.Config, resolvers ...prov
 		}
 	}
 	for _, source := range registry.GetFamily("claude") {
+		if claude, ok := source.(*anthropic.Provider); ok {
+			claude.SetUsagePollInterval(cfg.Settings.PollInterval)
+		}
 		if err := registry.Register(claudewebprovider.NewFor(source)); err != nil {
 			fmt.Fprintf(os.Stderr, "clawmeter: provider registration: %v\n", err)
 		}
