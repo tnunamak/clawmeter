@@ -260,3 +260,40 @@ func TestReadRejectsCacheWrittenWithOldClaudeUnits(t *testing.T) {
 		t.Fatalf("Read of current-version cache: %v", err)
 	}
 }
+
+// A CLI-fetched Claude reading merged with UpdateProvider cannot clobber a
+// newer statusline window already in the cache: mergeClaudeFetch keeps the
+// later observation per window.
+func TestUpdateProviderKeepsNewerStatuslineWindow(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", dir)
+	t.Setenv("LOCALAPPDATA", dir)
+	t.Setenv("HOME", dir)
+	now := time.Now().Truncate(time.Second)
+	reset := now.Add(time.Hour)
+	if err := Write(&provider.MultiFetchResult{
+		Results: map[string]*provider.UsageData{"claude": {
+			Provider: "claude", SourceID: "default", FetchedAt: now,
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: 40, ResetsAt: reset, ObservedAt: now, ObservationSource: "statusline"}},
+		}},
+		FetchedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// An API fetch that started earlier lands after the statusline write.
+	fetched := &provider.UsageData{
+		Provider: "claude", SourceID: "default", FetchedAt: now.Add(-time.Minute),
+		Windows: []provider.UsageWindow{{Name: "5h", Utilization: 35, ResetsAt: reset, ObservedAt: now.Add(-time.Minute), ObservationSource: "api"}},
+	}
+	if err := UpdateProvider("claude", fetched, ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	window := got.ProviderData["claude"].Windows[0]
+	if window.Utilization != 40 || window.ObservationSource != "statusline" {
+		t.Fatalf("window = %#v, want the newer statusline observation kept", window)
+	}
+}
