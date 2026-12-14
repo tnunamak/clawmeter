@@ -68,6 +68,37 @@ func TestTrayCacheAndPriorResultsRequireMatchingSourceRevision(t *testing.T) {
 	}
 }
 
+func TestTrayAdoptsMatchingStatuslineReadingDuringAPIPollBackoff(t *testing.T) {
+	now := time.Now()
+	p := sourceMenuTestProvider{id: "work", revision: "work-revision"}
+	name := provider.SourceKey(p)
+	previous := &provider.UsageData{Provider: "claude", SourceID: "work", FetchedAt: now.Add(-time.Minute),
+		Windows: []provider.UsageWindow{{Name: "5h", Utilization: 30}}}
+	seen := &provider.UsageData{Provider: "claude", SourceID: "work", FetchedAt: now,
+		Windows: []provider.UsageWindow{{Name: "5h", Utilization: 40, ObservationSource: "statusline"}}}
+	entry := &cache.Entry{
+		ProviderData:    map[string]*provider.UsageData{name: seen},
+		SourceRevisions: map[string]string{name: "other-revision"},
+	}
+	current := providerSourceRevisions([]provider.Provider{p})
+	results := map[string]*provider.UsageData{name: previous}
+	revisions := cloneSourceRevisions(current)
+	adoptStatuslineCache(entry, []provider.Provider{p}, current, results, revisions)
+	if results[name] != previous {
+		t.Fatal("reading from another revision reached the tray")
+	}
+	entry.SourceRevisions[name] = p.revision
+	adoptStatuslineCache(entry, []provider.Provider{p}, current, results, revisions)
+	gate := provider.NewFailureGate()
+	for range 3 {
+		gate.ShouldSurfaceError(name, true)
+	}
+	toFetch, skipped := splitProvidersForRefresh([]provider.Provider{p}, gate, results, false)
+	if len(toFetch) != 0 || skipped[name] == nil || skipped[name].Windows[0].Utilization != 40 {
+		t.Fatalf("backoff should retain new local reading: toFetch=%v skipped=%v", toFetch, skipped[name])
+	}
+}
+
 func TestTrayCacheRejectsDataFromAnotherSource(t *testing.T) {
 	data := &provider.UsageData{FetchedAt: time.Now(), Provider: "claude", SourceID: "default", Windows: []provider.UsageWindow{{Name: "5h", Utilization: 80}}}
 	entry := &cache.Entry{

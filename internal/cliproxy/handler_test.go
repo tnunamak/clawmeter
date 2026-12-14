@@ -595,6 +595,23 @@ func TestCachedReadingFreshness(t *testing.T) {
 		}
 	})
 
+	t.Run("statusline weekly observation does not refresh an omitted short window", func(t *testing.T) {
+		h, source := setup(t)
+		now := time.Now()
+		data := freshClaudeReading(sourceID, now)
+		data.Windows[0].ObservedAt = now.Add(-testMaxAge - time.Minute)
+		data.Windows[0].ObservationSource = "api"
+		data.Windows[1].ObservedAt = now
+		data.Windows[1].ObservationSource = "statusline"
+		writeCache(t, "claude:"+sourceID, data, source.revision)
+		env := call(t, h)
+		var body claudeUsageResponse
+		decodeEnvelopeBody(t, env, &body)
+		if env.StatusCode != http.StatusOK || body.FiveHour != nil || body.SevenDay == nil {
+			t.Fatalf("status = %d, body %s, want only the observed weekly window", env.StatusCode, env.Body)
+		}
+	})
+
 	t.Run("reading less than a minute in the future is 200 for clock skew", func(t *testing.T) {
 		h, source := setup(t)
 		writeCache(t, "claude:"+sourceID, freshClaudeReading(sourceID, time.Now().Add(30*time.Second)), source.revision)

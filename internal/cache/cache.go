@@ -140,10 +140,40 @@ func (e *Entry) GetProvider(name string) (*provider.UsageData, bool) {
 func Write(result *provider.MultiFetchResult) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
-	return writeEntry(Entry{
-		ProviderData: result.Results, SourceRevisions: result.SourceRevisions,
-		FetchedAt: result.FetchedAt,
-	})
+	unlock, err := lockUsageWrite(usageWriteWait)
+	if err != nil {
+		return wrapUsageLockError(err)
+	}
+	defer unlock()
+	entry := Entry{FetchedAt: result.FetchedAt}
+	for name, data := range result.Results {
+		putProvider(&entry, name, data, result.SourceRevisions[name])
+	}
+	if prior, err := Read(); err == nil {
+		for name, data := range entry.ProviderData {
+			if old := sameClaudeSource(prior, name, data, entry.SourceRevisions[name]); old != nil {
+				entry.ProviderData[name] = mergeClaudeFetch(old, data)
+			}
+		}
+		// A partial fetch is not evidence about a different configured account.
+		for name, data := range prior.ProviderData {
+			if _, fetched := entry.ProviderData[name]; !fetched && hasClaudeStatusline(data) {
+				putProvider(&entry, name, data, prior.SourceRevisions[name])
+			}
+		}
+	}
+	if entry.ProviderData == nil {
+		entry.ProviderData = result.Results
+	}
+	if err := writeEntry(entry); err != nil {
+		return err
+	}
+	// Consumers drawing this refresh should see the same reconciled windows
+	// as cache-only consumers, not the losing in-flight fetch.
+	for name := range result.Results {
+		result.Results[name] = entry.ProviderData[name]
+	}
+	return nil
 }
 
 // UpdateProvider merges one locally observed provider source without extending
@@ -151,6 +181,11 @@ func Write(result *provider.MultiFetchResult) error {
 func UpdateProvider(name string, data *provider.UsageData, sourceRevision string) error {
 	writeMu.Lock()
 	defer writeMu.Unlock()
+	unlock, err := lockUsageWrite(usageWriteWait)
+	if err != nil {
+		return wrapUsageLockError(err)
+	}
+	defer unlock()
 	entry, err := Read()
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -158,11 +193,19 @@ func UpdateProvider(name string, data *provider.UsageData, sourceRevision string
 		}
 		entry = &Entry{ProviderData: make(map[string]*provider.UsageData)}
 	}
+	if old := sameClaudeSource(entry, name, data, sourceRevision); old != nil {
+		data = mergeClaudeFetch(old, data)
+	}
+	putProvider(entry, name, data, sourceRevision)
+	return writeEntry(*entry)
+}
+
+func putProvider(entry *Entry, name string, data *provider.UsageData, sourceRevision string) {
 	if entry.ProviderData == nil {
 		entry.ProviderData = make(map[string]*provider.UsageData)
 	}
 	entry.ProviderData[name] = data
-	if entry.SourceRevisions == nil {
+	if entry.SourceRevisions == nil && sourceRevision != "" {
 		entry.SourceRevisions = make(map[string]string)
 	}
 	if sourceRevision == "" {
@@ -170,7 +213,6 @@ func UpdateProvider(name string, data *provider.UsageData, sourceRevision string
 	} else {
 		entry.SourceRevisions[name] = sourceRevision
 	}
-	return writeEntry(*entry)
 }
 
 func writeEntry(entry Entry) error {

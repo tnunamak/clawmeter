@@ -31,23 +31,34 @@ var beforeCompactRename = func() {}
 
 // Reading is the stable line format written to the local history.
 type Reading struct {
-	SchemaVersion int       `json:"schema_version"`
-	ReadingTime   time.Time `json:"reading_time"`
-	RecordedAt    time.Time `json:"recorded_at"`
-	Provider      string    `json:"provider"`
-	Account       string    `json:"account"`
-	Source        string    `json:"source"`
-	Window        string    `json:"window"`
-	WindowMinutes int       `json:"window_minutes"`
-	UsedPercent   float64   `json:"used_percent"`
-	ResetsAt      time.Time `json:"resets_at"`
-	AgeSeconds    int64     `json:"age_seconds"`
+	SchemaVersion     int       `json:"schema_version"`
+	ReadingTime       time.Time `json:"reading_time"`
+	RecordedAt        time.Time `json:"recorded_at"`
+	Provider          string    `json:"provider"`
+	Account           string    `json:"account"`
+	Source            string    `json:"source"`
+	ObservationSource string    `json:"observation_source,omitempty"`
+	Window            string    `json:"window"`
+	WindowMinutes     int       `json:"window_minutes"`
+	UsedPercent       float64   `json:"used_percent"`
+	ResetsAt          time.Time `json:"resets_at"`
+	AgeSeconds        int64     `json:"age_seconds"`
 }
 
 // Append records changed windows and writes an hourly heartbeat for unchanged
 // readings. dir is the history directory, which keeps storage policy testable.
 func Append(dir string, results map[string]*provider.UsageData, now time.Time) error {
-	lock, err := acquireLock(dir)
+	return appendWithLock(dir, results, now, lockTimeout)
+}
+
+// AppendStatusline uses the same series and retention rules without waiting
+// behind a busy tray/CLI history writer.
+func AppendStatusline(dir string, results map[string]*provider.UsageData, now time.Time) error {
+	return appendWithLock(dir, results, now, 25*time.Millisecond)
+}
+
+func appendWithLock(dir string, results map[string]*provider.UsageData, now time.Time, timeout time.Duration) error {
+	lock, err := acquireLockWithTimeout(dir, timeout)
 	if err != nil {
 		return err
 	}
@@ -108,17 +119,25 @@ func Append(dir string, results map[string]*provider.UsageData, now time.Time) e
 			if windowName == "" || length < 0 || window.Utilization < 0 || math.IsNaN(window.Utilization) || math.IsInf(window.Utilization, 0) {
 				continue
 			}
+			observedAt := window.ReadingTime(data.FetchedAt)
 			reading := Reading{
 				SchemaVersion: SchemaVersion,
-				ReadingTime:   data.FetchedAt.UTC(), RecordedAt: now.UTC(),
-				Provider: providerName, Account: account, Source: source,
+				ReadingTime:   observedAt.UTC(), RecordedAt: now.UTC(),
+				ObservationSource: safeValue(window.ObservationSource),
+				Provider:          providerName, Account: account, Source: source,
 				Window: windowName, WindowMinutes: int(length.Minutes()),
 				UsedPercent: window.Utilization, ResetsAt: window.ResetsAt.UTC(),
-				AgeSeconds: int64(max(0, now.Sub(data.FetchedAt).Seconds())),
+				AgeSeconds: int64(max(0, now.Sub(observedAt).Seconds())),
 			}
 			key := historyKey(reading)
-			if previous, ok := last[key]; ok && sameUsage(previous, reading) && now.Sub(previous.RecordedAt) < time.Hour {
-				continue
+			if previous, ok := last[key]; ok {
+				if reading.ObservationSource != "" && (reading.ReadingTime.Before(previous.ReadingTime) ||
+					(!reading.ResetsAt.IsZero() && !previous.ResetsAt.IsZero() && reading.ResetsAt.Unix() < previous.ResetsAt.Unix())) {
+					continue
+				}
+				if sameUsage(previous, reading) && now.Sub(previous.RecordedAt) < time.Hour {
+					continue
+				}
 			}
 			line, err := json.Marshal(reading)
 			if err != nil {
@@ -439,7 +458,7 @@ func historyKey(reading Reading) string {
 func sameUsage(a, b Reading) bool {
 	return a.Account == b.Account && a.Provider == b.Provider && a.Source == b.Source &&
 		a.Window == b.Window && a.WindowMinutes == b.WindowMinutes &&
-		a.UsedPercent == b.UsedPercent && a.ResetsAt.Equal(b.ResetsAt)
+		a.UsedPercent == b.UsedPercent && a.ResetsAt.Equal(b.ResetsAt) && a.ObservationSource == b.ObservationSource
 }
 
 func safeValue(value string) string {

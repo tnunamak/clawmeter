@@ -331,14 +331,19 @@ func buildAccount(in Inputs, key string, data *provider.UsageData, at time.Time)
 			account.Reading.Reason = "reading too old"
 		}
 	}
-	usable := forecastable(in, account.Reading.State, data.FetchedAt, age)
-
 	for _, grant := range data.CreditGrants {
 		account.CreditGrants = append(account.CreditGrants, buildCreditGrant(grant, account.Reading, at, in.MaxReadingAge))
 	}
 	account.Windows = make([]Window, 0, len(data.Windows))
 	for _, w := range data.Windows {
-		account.Windows = append(account.Windows, buildWindow(in, key, w, usable, account.Reading.State == ReadingFresh, data.FetchedAt, at))
+		observed := w.ReadingTime(data.FetchedAt)
+		windowAge := at.Sub(observed)
+		state := account.Reading.State
+		if state == ReadingFresh && (observed.IsZero() || windowAge < 0 || windowAge > in.MaxReadingAge) {
+			state = ReadingStale
+		}
+		usable := forecastable(in, state, observed, windowAge)
+		account.Windows = append(account.Windows, buildWindow(in, key, w, usable, state == ReadingFresh, observed, at))
 	}
 	showAll := allIdle(data.Windows, at)
 	for i, w := range data.Windows {

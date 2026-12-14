@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -444,6 +445,24 @@ func cachedUsage(account account, listed string, maxAge time.Duration) (*provide
 	// the reading cannot describe; T3 would present the old numbers as
 	// current.
 	now := time.Now()
+	if data.Provider == "claude" && slices.ContainsFunc(data.Windows, func(w provider.UsageWindow) bool {
+		return !w.ObservedAt.IsZero()
+	}) {
+		// A retained, missing-on-this-read window must not hide the other
+		// fresh window, nor be served as fresh itself.
+		filtered := data.Clone()
+		filtered.Windows = filtered.Windows[:0]
+		for _, w := range data.Windows {
+			windowAge := now.Sub(w.ReadingTime(data.FetchedAt))
+			if windowAge >= -time.Minute && windowAge <= maxAge && (w.ResetsAt.IsZero() || w.ResetsAt.After(now)) {
+				filtered.Windows = append(filtered.Windows, w)
+			}
+		}
+		if len(filtered.Windows) == 0 {
+			return nil, false
+		}
+		return filtered, true
+	}
 	for _, w := range data.Windows {
 		if !w.ResetsAt.IsZero() && !w.ResetsAt.After(now) {
 			return nil, false
