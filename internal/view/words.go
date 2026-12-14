@@ -19,7 +19,7 @@ func (w Window) ForecastWords() string {
 		if w.Forecast.Basis == "used_pct" {
 			return usedEstimateWords(w)
 		}
-		return "forecast stale"
+		return "forecast warming"
 	case ForecastPending:
 		return "forecast pending"
 	case ForecastNone:
