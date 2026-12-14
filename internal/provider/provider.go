@@ -891,9 +891,18 @@ func (u *UsageData) Clone() *UsageData {
 // the reading must not be reused as current, however young the reading is.
 // Each window is judged by its own observation time, because a status-line
 // update can refresh one window and leave the others as they were.
+//
+// A window older than the last poll is ignored: that poll did not return it,
+// and a merge only kept it from an earlier reading, so polling again cannot
+// refresh it. Counting it would make every reader poll again on every run.
 func (u *UsageData) ResetPassedSinceFetch(now time.Time) bool {
+	polled := u.PolledAt()
 	for _, w := range u.Windows {
-		if !w.ResetsAt.IsZero() && !w.ResetsAt.After(now) && w.ReadingTime(u.FetchedAt).Before(w.ResetsAt) {
+		seen := w.ReadingTime(u.FetchedAt)
+		if seen.Before(polled) {
+			continue
+		}
+		if !w.ResetsAt.IsZero() && !w.ResetsAt.After(now) && seen.Before(w.ResetsAt) {
 			return true
 		}
 	}

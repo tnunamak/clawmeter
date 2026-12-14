@@ -42,3 +42,20 @@ func TestPolledAtFallsBackToFetchedAt(t *testing.T) {
 		t.Fatal("future reset reported as passed")
 	}
 }
+
+// A window the last poll did not return, kept only by a merge, cannot be
+// refreshed by polling again, so its passed reset must not trigger a poll on
+// every run.
+func TestResetCheckIgnoresWindowsTheLastPollOmitted(t *testing.T) {
+	now := time.Now()
+	data := &UsageData{
+		Provider: "claude", FetchedAt: now.Add(-time.Minute),
+		Windows: []UsageWindow{
+			{Name: "7d", Utilization: 40, ResetsAt: now.Add(72 * time.Hour), ObservedAt: now.Add(-time.Minute), ObservationSource: "api"},
+			{Name: "5h", Utilization: 100, ResetsAt: now.Add(-10 * time.Minute), ObservedAt: now.Add(-time.Hour), ObservationSource: "api"},
+		},
+	}
+	if data.ResetPassedSinceFetch(now) {
+		t.Fatal("a window the last poll omitted made the reading look pre-reset")
+	}
+}
