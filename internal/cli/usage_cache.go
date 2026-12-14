@@ -124,7 +124,8 @@ func freshCachedReading(entry *cache.Entry, p provider.Provider, cfg *config.Con
 	if !provider.UsageDataMatchesSource(data, p.Name(), provider.SourceID(p)) {
 		return nil
 	}
-	if data.FetchedAt.IsZero() || entry.IsProviderStale(key, config.PollInterval(cfg.Settings.PollInterval), now) ||
+	polled := data.PolledAt()
+	if polled.IsZero() || now.Sub(polled) > config.PollInterval(cfg.Settings.PollInterval) ||
 		data.ResetPassedSinceFetch(now) {
 		return nil
 	}
@@ -279,7 +280,12 @@ func fetchProvidersSharedCache(ctx context.Context, fetchSet []provider.Provider
 					!provider.UsageDataMatchesSource(data, p.Name(), provider.SourceID(p)) {
 					return result, before, fetched, errFetchInProgress
 				}
-				result.Results[key] = data.Clone()
+				served := data.Clone()
+				if served.Error == "" && !served.Stale && served.ResetPassedSinceFetch(time.Now()) {
+					// Young but from before a reset: show it, labelled as old.
+					served.MarkStale("taken before the last reset; another process is still fetching")
+				}
+				result.Results[key] = served
 				if revision := provider.SourceRevision(p); revision != "" {
 					result.SourceRevisions[key] = revision
 				}

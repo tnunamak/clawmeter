@@ -3052,12 +3052,13 @@ func adoptSharedCache(entry *cache.Entry, providers []provider.Provider, current
 
 // splitProvidersForRefresh partitions sources into those to fetch now and
 // those keeping their last reading. A source is kept when it is in failure
-// backoff, or when its freshest reading — its own or one just adopted from
-// the shared cache — is younger than four fifths of the poll interval, so about one
-// call per account per poll interval happens machine-wide. A user-requested
-// refresh (force) and a due reset poll never skip. Local file sources
-// (reset observations, API-credit pools) make no network call and are always
-// read, so a fresh extension reading shows at once.
+// backoff, or, for a Claude account, when its freshest polled reading — its
+// own or one just adopted from the shared cache — is younger than four fifths
+// of the poll interval. That keeps Claude's usage endpoint, whose small
+// per-account budget every process shares, to about one call per account per
+// poll interval machine-wide. Other providers, including local readers and
+// Claude's reset and API-credit files, are polled every tick as before. A
+// user-requested refresh (force) and a due reset poll never skip.
 func splitProvidersForRefresh(providers []provider.Provider, gate *provider.FailureGate, lastResults map[string]*provider.UsageData, force bool, pollInterval time.Duration, now time.Time, dueReset map[string]bool) ([]provider.Provider, map[string]*provider.UsageData) {
 	toFetch := make([]provider.Provider, 0, len(providers))
 	skipped := make(map[string]*provider.UsageData)
@@ -3068,9 +3069,8 @@ func splitProvidersForRefresh(providers []provider.Provider, gate *provider.Fail
 			skipped[name] = prev.Clone()
 			continue
 		}
-		if !force && !dueReset[name] && prev != nil && prev.Error == "" && !prev.Stale && !prev.IsExpired &&
-			!prev.FetchedAt.IsZero() && pollInterval > 0 && now.Sub(prev.FetchedAt) < sharedReadingSkipAge(pollInterval) &&
-			p.Name() != provider.ClaudeResetSourceName && p.Name() != provider.ClaudeAPISourceName &&
+		if !force && !dueReset[name] && p.Name() == "claude" && prev != nil && prev.Error == "" && !prev.Stale && !prev.IsExpired &&
+			!prev.PolledAt().IsZero() && pollInterval > 0 && now.Sub(prev.PolledAt()) < sharedReadingSkipAge(pollInterval) &&
 			!prev.ResetPassedSinceFetch(now) {
 			skipped[name] = prev.Clone()
 			continue

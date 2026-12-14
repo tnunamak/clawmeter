@@ -1982,6 +1982,20 @@ func TestTraySkipsFetchForYoungAdoptedReadingUnlessForcedOrResetDue(t *testing.T
 	}
 }
 
+// Only Claude accounts reuse a young reading. Other providers, including
+// local readers, are polled every tick as before.
+func TestTrayPollsNonClaudeSourcesEveryTick(t *testing.T) {
+	now := time.Now()
+	p := sourceMenuTestProvider{name: "jetbrains"}
+	name := provider.SourceKey(p)
+	results := map[string]*provider.UsageData{name: {Provider: "jetbrains", FetchedAt: now.Add(-time.Minute),
+		Windows: []provider.UsageWindow{{Name: "monthly", Utilization: 10, ResetsAt: now.Add(24 * time.Hour)}}}}
+	toFetch, _ := splitProvidersForRefresh([]provider.Provider{p}, provider.NewFailureGate(), results, false, 5*time.Minute, now, nil)
+	if len(toFetch) != 1 {
+		t.Fatalf("young non-Claude reading skipped: toFetch=%v", toFetch)
+	}
+}
+
 // A 429 in each of the three failure branches never starts a failure-gate
 // backoff, however often it repeats; a non-429 failure still does.
 func TestTrayRateLimitNeverStartsFailureGateBackoff(t *testing.T) {

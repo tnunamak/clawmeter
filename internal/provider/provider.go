@@ -886,16 +886,39 @@ func (u *UsageData) Clone() *UsageData {
 	return &clone
 }
 
-// ResetPassedSinceFetch reports whether a window reset has passed since the
-// reading was taken. Such a reading describes the previous window, so it must
-// not be reused as current, however young it is.
+// ResetPassedSinceFetch reports whether any window reset has passed since
+// that window was observed. Such a window describes the previous period, so
+// the reading must not be reused as current, however young the reading is.
+// Each window is judged by its own observation time, because a status-line
+// update can refresh one window and leave the others as they were.
 func (u *UsageData) ResetPassedSinceFetch(now time.Time) bool {
 	for _, w := range u.Windows {
-		if !w.ResetsAt.IsZero() && !w.ResetsAt.After(now) && u.FetchedAt.Before(w.ResetsAt) {
+		if !w.ResetsAt.IsZero() && !w.ResetsAt.After(now) && w.ReadingTime(u.FetchedAt).Before(w.ResetsAt) {
 			return true
 		}
 	}
 	return false
+}
+
+// PolledAt is when the provider itself was last asked, as opposed to the
+// Claude Code status line. A status-line update moves FetchedAt but
+// refreshes only the windows it carries, so the freshness of a polled reading
+// is measured from its newest polled window. A reading with only status-line
+// windows falls back to FetchedAt.
+func (u *UsageData) PolledAt() time.Time {
+	var polled time.Time
+	for _, w := range u.Windows {
+		if w.ObservationSource == "statusline" {
+			continue
+		}
+		if t := w.ReadingTime(u.FetchedAt); t.After(polled) {
+			polled = t
+		}
+	}
+	if polled.IsZero() {
+		return u.FetchedAt
+	}
+	return polled
 }
 
 // IsHealthy returns true if the usage data was fetched successfully.
