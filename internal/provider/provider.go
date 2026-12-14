@@ -895,16 +895,15 @@ func (u *UsageData) Clone() *UsageData {
 // Each window is judged by its own observation time, because a status-line
 // update can refresh one window and leave the others as they were.
 //
-// A window observed well before the last poll is ignored: that poll did not
-// return it, and a merge only kept it from an earlier reading, so polling
+// A window observed before the last poll started is ignored: that poll did
+// not return it, and a merge only kept it from an earlier reading, so polling
 // again cannot refresh it. Counting it would make every reader poll again on
-// every run. The minute of slack covers windows stamped while the request
-// was in flight.
+// every run. Windows a poll returns are stamped after it started. A reading
+// with no poll stamp counts every window.
 func (u *UsageData) ResetPassedSinceFetch(now time.Time) bool {
-	lastPoll := u.LastPolled().Add(-time.Minute)
 	for _, w := range u.Windows {
 		seen := w.ReadingTime(u.FetchedAt)
-		if seen.Before(lastPoll) {
+		if seen.Before(u.PolledAt) {
 			continue
 		}
 		if !w.ResetsAt.IsZero() && !w.ResetsAt.After(now) && seen.Before(w.ResetsAt) {

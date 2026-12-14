@@ -48,13 +48,15 @@ func TestResetCheckCountsWindowsStampedDuringThePoll(t *testing.T) {
 
 // A window the last poll did not return, kept only by a merge, cannot be
 // refreshed by polling again, so its passed reset must not trigger a poll on
-// every run. This holds when the poll returned only credit grants too.
+// every run. This holds when the poll returned only credit grants too, and
+// when the kept window was observed only seconds before that poll.
 func TestResetCheckIgnoresWindowsTheLastPollOmitted(t *testing.T) {
 	now := time.Now()
+	poll := now.Add(-time.Minute)
 	data := &UsageData{
-		Provider: "claude", FetchedAt: now.Add(-time.Minute), PolledAt: now.Add(-time.Minute),
+		Provider: "claude", FetchedAt: poll.Add(time.Second), PolledAt: poll,
 		Windows: []UsageWindow{
-			{Name: "5h", Utilization: 100, ResetsAt: now.Add(-10 * time.Minute), ObservedAt: now.Add(-time.Hour), ObservationSource: "api"},
+			{Name: "5h", Utilization: 100, ResetsAt: poll.Add(-time.Second), ObservedAt: poll.Add(-11 * time.Second), ObservationSource: "api"},
 		},
 	}
 	if data.ResetPassedSinceFetch(now) {
