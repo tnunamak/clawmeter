@@ -44,12 +44,11 @@ const (
 	// DuetMaxSessions is the assumed number of concurrent Duet sessions per
 	// account.
 	DuetMaxSessions = 2
-	// DuetMarginUSD is the balance kept in reserve. The owner chose to spend
-	// the bonus down to $0, so there is no reserve. A reading up to
-	// DuetExposure old can overshoot by up to the worst-case spend over that
-	// window (5 min x $5/min x 2 sessions = $50), which would land in the
-	// plan's limits.
-	DuetMarginUSD = 0.0
+	// DuetMarginUSD is the balance kept in reserve. Interim reserve while
+	// per-job spend is measured: one in-flight Duet job at the observed peak
+	// of about $2.3 a minute, over a 5-minute exposure, is about $12, plus a
+	// margin. The owner never wants Duet to spend past $0 into the plan.
+	DuetMarginUSD = 15.0
 )
 
 // Reasons DuetBonus.DispatchAllowed is false.
