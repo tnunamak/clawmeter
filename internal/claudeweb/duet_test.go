@@ -125,7 +125,7 @@ func TestEvaluateDuet(t *testing.T) {
 		{"zero balance", with(func(m map[string]any) { m["remaining_dollars"] = 0 }), time.Time{}, fresh, DuetBelowMargin, true},
 		{"at the margin", with(func(m map[string]any) { m["remaining_dollars"] = DuetMarginUSD }), time.Time{}, fresh, DuetBelowMargin, true},
 		{"just above the margin", with(func(m map[string]any) { m["remaining_dollars"] = DuetMarginUSD + 0.01 }), time.Time{}, fresh, DuetOK, true},
-		{"daily remainder under the margin", with(func(m map[string]any) { m["daily_remaining_dollars"] = 10 }), time.Time{}, fresh, DuetBelowMargin, true},
+		{"daily remainder at the margin", with(func(m map[string]any) { m["daily_remaining_dollars"] = 0 }), time.Time{}, fresh, DuetBelowMargin, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := EvaluateDuet(tc.reading, tc.signedOut, tc.now)
@@ -142,17 +142,17 @@ func TestEvaluateDuet(t *testing.T) {
 			if got.Live && got.Balance == nil {
 				t.Fatal("a live reading must show its balance")
 			}
-			if got.MaxAgeSecs != 180 || got.MarginUSD != 50 {
+			if got.MaxAgeSecs != 180 || got.MarginUSD != 0 {
 				t.Fatalf("limits = %d s, $%v", got.MaxAgeSecs, got.MarginUSD)
 			}
 		})
 	}
 }
 
-func TestDuetMarginCoversTheExposureWindow(t *testing.T) {
-	worst := DuetExposure.Minutes() * DuetWorstSpendPerMinuteUSD * DuetMaxSessions
-	if DuetMarginUSD < worst {
-		t.Fatalf("margin $%v is under the worst-case spend $%v over %v", DuetMarginUSD, worst, DuetExposure)
+func TestDuetMarginIsZeroAndExposureIsFiveMinutes(t *testing.T) {
+	// The owner chose to spend the bonus to $0: no reserve is kept.
+	if DuetMarginUSD != 0 {
+		t.Fatalf("margin = $%v, want 0", DuetMarginUSD)
 	}
 	if DuetExposure != 5*time.Minute {
 		t.Fatalf("exposure = %v", DuetExposure)
