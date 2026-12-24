@@ -146,9 +146,11 @@ func TestReadAPICreditBenefitsKeepsIneligibilityWithoutAmounts(t *testing.T) {
 }
 
 func TestReadAPICreditBenefitsReportsTermsForTheLinkedActiveBenefit(t *testing.T) {
+	// The cycle must still be running when the test runs.
+	renews := time.Now().UTC().Truncate(time.Second).Add(10 * 24 * time.Hour)
 	benefitServer(t, map[string]string{
 		"/discovery": discoveryTwoOrgs,
-		"/accounts/acct-1" + apiCreditBenefitPath: activeBenefit,
+		"/accounts/acct-1" + apiCreditBenefitPath: strings.Replace(activeBenefit, "2026-12-15T17:40:08Z", renews.Format(time.RFC3339), 1),
 		"/organizations/org-personal":             `{"link":{"source_account_id":"acct-1"},"can_link":false}`,
 		"/organizations/org-team":                 `{"link":null,"can_link":true}`,
 	})
@@ -159,7 +161,7 @@ func TestReadAPICreditBenefitsReportsTermsForTheLinkedActiveBenefit(t *testing.T
 	personal, team := got[0], got[1]
 	if personal.Eligibility != "ineligible" || personal.LinkState != "linked" || personal.PeriodCredit == nil ||
 		*personal.PeriodCredit != 20000 || personal.Cadence != "monthly" ||
-		!personal.ExpiresAt.Equal(time.Date(2026, 12, 15, 17, 40, 8, 0, time.UTC)) {
+		!personal.ExpiresAt.Equal(renews) {
 		t.Fatalf("active benefit = %+v", personal)
 	}
 	now := time.Now()
