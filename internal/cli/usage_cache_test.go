@@ -380,3 +380,87 @@ func TestSharedCacheKeepsAFailedSourcesErrorBesideAPublishedOne(t *testing.T) {
 		t.Fatalf("expired source = %#v, want its login-expired error, not the old clean cache entry", got)
 	}
 }
+
+// notDueStub is a source whose login another process asked about a moment ago,
+// and which may have published its answer while this command was fetching.
+type notDueStub struct {
+	sharedStub
+	publish func()
+}
+
+func (p notDueStub) FetchUsage(context.Context) (*provider.UsageData, error) {
+	*p.fetches++
+	if p.publish != nil {
+		p.publish()
+	}
+	return nil, &provider.NotDueError{Next: time.Now().Add(time.Minute)}
+}
+
+// A source that was not asked again shows the last reading as it is, with its
+// true age and no word of a refusal, and prefers what the other process has
+// published since. Only a reading from before a reset is called stale.
+func TestSharedCacheShowsTheLastReadingWhenTheSourceIsNotDue(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	reading := func(at, resets time.Time, used float64) *provider.UsageData {
+		return &provider.UsageData{Provider: "claude", SourceID: "default", FetchedAt: at,
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: used, ResetsAt: resets}}}
+	}
+	for _, tc := range []struct {
+		name      string
+		cached    *provider.UsageData
+		published *provider.UsageData
+		wantUsed  float64
+		wantStale bool
+	}{
+		{"kept", reading(now.Add(-6*time.Minute), now.Add(time.Hour), 42), nil, 42, false},
+		{"published meanwhile", reading(now.Add(-6*time.Minute), now.Add(time.Hour), 42), reading(now, now.Add(time.Hour), 55), 55, false},
+		{"before a reset", reading(now.Add(-time.Minute), now.Add(-30*time.Second), 100), nil, 100, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useUsageCacheTestDir(t, time.Second)
+			seedSharedCache(t, tc.cached.FetchedAt, map[string]*provider.UsageData{"claude": tc.cached}, map[string]string{"claude": "rev-1"})
+			fetches := 0
+			p := notDueStub{sharedStub: sharedStub{name: "claude", id: "default", revision: "rev-1", fetches: &fetches}}
+			if tc.published != nil {
+				p.publish = func() {
+					if err := cache.UpdateProvider("claude", tc.published, "rev-1"); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			result, entry, fetched, err := fetchProvidersSharedCache(context.Background(), []provider.Provider{p}, &config.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if applySourceFallbacks([]provider.Provider{p}, result, entry) {
+				t.Error("a request that was not sent counts as a failure")
+			}
+			got := result.Results["claude"]
+			if got == nil || got.Error != "" || len(got.Windows) != 1 || got.Windows[0].Utilization != tc.wantUsed || got.Stale != tc.wantStale {
+				t.Fatalf("shown = %#v, want %v%% stale=%v", got, tc.wantUsed, tc.wantStale)
+			}
+			if data := fetched["claude"]; data != nil && data.Error == "" {
+				t.Fatalf("history would record %#v, which was not observed", data)
+			}
+		})
+	}
+}
+
+// Every reading says when it was taken and how old it is, fresh or stale, in
+// both layouts. A window older than the rest is named with its own age.
+func TestStatusAlwaysSaysHowOldAReadingIs(t *testing.T) {
+	now := time.Now()
+	for _, stale := range []bool{false, true} {
+		data := &provider.UsageData{Provider: "claude", Stale: stale, FetchedAt: now.Add(-3 * time.Minute), Windows: []provider.UsageWindow{
+			{Name: "5h", Utilization: 12, ResetsAt: now.Add(time.Hour), ObservedAt: now.Add(-3 * time.Minute)},
+			{Name: "7d Fable", Utilization: 7, ResetsAt: now.Add(30 * time.Hour), ObservedAt: now.Add(-11 * time.Minute)},
+		}}
+		pf := ProviderFormatter{Name: "claude", Display: "Claude", Data: data}
+		color := strings.Join((&MultiProviderOutput{Providers: []ProviderFormatter{pf}}).buildView(now).colorTable(), "\n")
+		for layout, text := range map[string]string{"plain": pf.FormatPlain(), "color": color} {
+			if !strings.Contains(text, "updated "+data.FetchedAt.Local().Format("15:04")+", 3m ago; 7d Fable 11m ago") {
+				t.Errorf("stale=%v %s output has no age: %q", stale, layout, text)
+			}
+		}
+	}
+}

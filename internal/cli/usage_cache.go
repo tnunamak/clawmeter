@@ -144,8 +144,8 @@ func freshCachedReading(entry *cache.Entry, p provider.Provider, cfg *config.Con
 // the tray and every other process can reuse it. Local file sources are read
 // live every run (see isLocalUsageSource).
 //
-// It returns the merged result, the cache entry as it stood before any fetch
-// (for stale fallback), and the readings actually fetched, which are the only
+// It returns the merged result, the cache entry to fall back to for a source
+// that brought no reading, and the readings actually fetched, which are the only
 // ones history may record.
 func fetchProvidersSharedCache(ctx context.Context, fetchSet []provider.Provider, cfg *config.Config) (*provider.MultiFetchResult, *cache.Entry, map[string]*provider.UsageData, error) {
 	result := &provider.MultiFetchResult{
@@ -205,6 +205,7 @@ func fetchProvidersSharedCache(ctx context.Context, fetchSet []provider.Provider
 			}
 		}
 	}
+	var before *cache.Entry
 	fetch := func(providers []provider.Provider) {
 		if len(providers) == 0 {
 			return
@@ -216,12 +217,23 @@ func fetchProvidersSharedCache(ctx context.Context, fetchSet []provider.Provider
 		part := provider.FetchProvidersParallel(fetchCtx, providers)
 		merge(part)
 		publish(part)
+		for _, data := range part.Results {
+			if !provider.IsNotDue(data) {
+				continue
+			}
+			// Another process asked a moment ago. Fall back to what it
+			// published, not to the entry read before this fetch.
+			if latest, err := cache.Read(); err == nil && latest != nil {
+				before = latest
+			}
+			break
+		}
 	}
 
 	fetch(local)
 
 	entry, _ := cache.Read()
-	before := entry
+	before = entry
 	serveFresh := func() []provider.Provider {
 		var need []provider.Provider
 		for _, p := range remote {

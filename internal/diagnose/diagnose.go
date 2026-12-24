@@ -214,6 +214,9 @@ func probe(ctx context.Context, p provider.Provider) (Probe, *UsageSummary) {
 		result.Message = safeMessage("parse")
 		return result, nil
 	}
+	if provider.IsNotDue(data) {
+		return Probe{Outcome: "skipped", Message: "Not asked: this machine asked a moment ago. See the status command for that reading."}, nil
+	}
 	if data.Error != "" || data.IsExpired {
 		result.Outcome = "error"
 		result.ErrorCategory, result.Message = safeError(data.Error)

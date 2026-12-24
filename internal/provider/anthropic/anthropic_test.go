@@ -471,6 +471,8 @@ func tokenOf(c *Credentials) string {
 func TestMain(m *testing.M) {
 	keychainRead = func() ([]byte, error) { return nil, errors.New("keychain disabled in tests") }
 	doctorRunner = func(context.Context, string, []string) error { return errors.New("doctor disabled in tests") }
+	// Tests ask with the same few tokens again and again. pace_test.go covers the spacing.
+	requestSpacing = 0
 	os.Exit(m.Run())
 }
 

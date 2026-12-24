@@ -296,7 +296,38 @@ func (v outputView) colorLines(i int, layout tableLayout) []string {
 	if note != "" {
 		addSpan(dim + note + reset)
 	}
+	if pf.Data != nil && (acct.Reading.State == view.ReadingFresh || acct.Reading.State == view.ReadingStale) {
+		if shown := acct.ShownWindows(); len(shown) > 0 || pf.Data.Stale {
+			addSpan(dim + updatedLabel(pf.Data, shown, now) + reset)
+		}
+	}
 	return lines
+}
+
+// updatedLabel says when a reading was taken and how old it is. Claude Code's
+// status line can refresh some windows between polls, so a shown window whose
+// number is a minute or more older than the reading is named with its own age.
+func updatedLabel(data *provider.UsageData, shown []view.Window, now time.Time) string {
+	ago := func(at time.Time) string {
+		if age := now.Sub(at); age >= time.Minute {
+			return format.FormatDuration(age) + " ago"
+		}
+		return "just now"
+	}
+	at := data.FetchedAt.Local()
+	layout := "15:04"
+	if today := now.Local(); at.YearDay() != today.YearDay() || at.Year() != today.Year() {
+		layout = "Jan 2 15:04"
+	}
+	label := "updated " + at.Format(layout) + ", " + ago(at)
+	for _, window := range shown {
+		for _, w := range data.Windows {
+			if seen := w.ReadingTime(data.FetchedAt); w.Name == window.Name && data.FetchedAt.Sub(seen) >= time.Minute {
+				label += "; " + window.Name + " " + ago(seen)
+			}
+		}
+	}
+	return label
 }
 
 // colorBar draws a bar in the tray icon's colors.
@@ -392,9 +423,11 @@ func (v outputView) sourcePlainLine(i int) string {
 		parts = append(parts, plainWindow(window))
 	}
 
-	prefix := ""
+	prefix, updated := "", updatedLabel(pf.Data, shown, now)
 	if acct.Reading.State == view.ReadingStale {
-		prefix = fmt.Sprintf("stale (updated %s) - ", pf.Data.FetchedAt.Local().Format("15:04"))
+		prefix = "stale (" + updated + ") - "
+	} else if len(shown) > 0 {
+		prefix = updated + " - "
 	}
 	if resetSummary := resetCreditSummary(pf.Data, now); resetSummary != "" {
 		parts = append(parts, resetSummary)
@@ -1258,6 +1291,8 @@ func loadStatusOutput(showAll bool, noHistory ...bool) (*MultiProviderOutput, *c
 
 	go func() {
 		result = provider.FetchAllParallel(ctx, registry)
+		// Before the fallback: a reading taken from the cache is not observed again.
+		recordUsageHistory(result.Results, cfg, noHistory...)
 
 		// For providers that errored, fall back to cached data if available
 		if cacheEntry, err := cache.Read(); err == nil && cacheEntry != nil {
@@ -1270,7 +1305,6 @@ func loadStatusOutput(showAll bool, noHistory ...bool) (*MultiProviderOutput, *c
 			}
 		}
 
-		recordUsageHistory(result.Results, cfg, noHistory...)
 		_ = cache.Write(result)
 		done <- struct{}{}
 	}()
@@ -1404,7 +1438,13 @@ func staleFallback(cacheEntry *cache.Entry, name string, current *provider.Usage
 		}
 	}
 	cached = cached.Clone()
-	cached.MarkStale(current.Error)
+	switch {
+	case !provider.IsNotDue(current):
+		cached.MarkStale(current.Error)
+	case !cached.Stale && cached.ResetPassedSinceFetch(time.Now()):
+		// Nothing was refused, but the numbers belong to the window before.
+		cached.MarkStale("taken before the last reset")
+	}
 	return cached, true
 }
 
@@ -1454,6 +1494,8 @@ func Check(noHistory ...bool) int {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		result := provider.FetchAllParallel(ctx, registry)
+		// Before the fallback: a reading taken from the cache is not observed again.
+		recordUsageHistory(result.Results, cfg, noHistory...)
 		if cacheEntry, err := cache.Read(); err == nil && cacheEntry != nil {
 			for name, data := range result.Results {
 				if data != nil && data.Error != "" && !data.HasPresentableUsage() {
@@ -1463,7 +1505,6 @@ func Check(noHistory ...bool) int {
 				}
 			}
 		}
-		recordUsageHistory(result.Results, cfg, noHistory...)
 		_ = cache.Write(result)
 		output = buildOutputFromResult(registry, cfg, result, nil)
 	}

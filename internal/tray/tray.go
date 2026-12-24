@@ -2212,6 +2212,7 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 		r.servedAt[provider.SourceKey(p)] = fetchStart
 	}
 	result := provider.FetchProvidersParallel(ctx, toFetch)
+	keepNotDue(result, skipped, priorResults, priorRevisions, configured, currentRevisions)
 	if cfg != nil && cfg.Settings.ShouldRecordUsageHistory() {
 		if dir, err := cache.Path("history"); err == nil {
 			if err := localhistory.Append(dir, result.Results, time.Now()); err != nil {
@@ -2242,8 +2243,8 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 		if _, wasSkipped := skipped[name]; wasSkipped {
 			continue // already using cached data
 		}
-		if data == nil {
-			continue
+		if data == nil || provider.IsNotDue(data) {
+			continue // not asked, so neither a success nor a failure
 		}
 		if data.Error != "" {
 			log.Printf("provider refresh failed: provider=%s error=%s", name, data.Error)
@@ -2291,6 +2292,31 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 	r.scheduleResetPoll(result.Results, now)
 	r.render(result.Results, statuses)
 	r.finished(now)
+}
+
+// keepNotDue moves each source that was not asked, because another process
+// asked about the same login a moment ago, from the fetched results to the
+// skipped ones, with its last reading. The other process may have published its
+// answer since this refresh began, so the shared cache is adopted once more. A
+// source with no last reading stays in the results and shows why it has none.
+func keepNotDue(result *provider.MultiFetchResult, skipped, priorResults map[string]*provider.UsageData, priorRevisions map[string]string, configured []provider.Provider, currentRevisions map[string]string) {
+	var waiting []string
+	for name, data := range result.Results {
+		if provider.IsNotDue(data) {
+			waiting = append(waiting, name)
+		}
+	}
+	if len(waiting) == 0 {
+		return
+	}
+	entry, _ := cache.Read()
+	adoptSharedCache(entry, configured, currentRevisions, priorResults, priorRevisions)
+	for _, name := range waiting {
+		if prev := priorResults[name]; prev != nil && prev.HasPresentableUsage() {
+			delete(result.Results, name)
+			skipped[name] = prev.Clone()
+		}
+	}
 }
 
 // applyTrayFailureGate decides what one failed fetch does to the tray's
@@ -3058,7 +3084,9 @@ func adoptSharedCache(entry *cache.Entry, providers []provider.Provider, current
 // per-account budget every process shares, to about one call per account per
 // poll interval machine-wide. Other providers, including local readers and
 // Claude's reset and API-credit files, are polled every tick as before. A
-// user-requested refresh (force) and a due reset poll never skip.
+// user-requested refresh (force) and a due reset poll never skip here; the
+// provider itself still sends nothing within a few minutes of its last request
+// (see provider.ClaimRequest).
 func splitProvidersForRefresh(providers []provider.Provider, gate *provider.FailureGate, lastResults map[string]*provider.UsageData, force bool, pollInterval time.Duration, now time.Time, dueReset map[string]bool) ([]provider.Provider, map[string]*provider.UsageData) {
 	toFetch := make([]provider.Provider, 0, len(providers))
 	skipped := make(map[string]*provider.UsageData)

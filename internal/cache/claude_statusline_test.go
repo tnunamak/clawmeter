@@ -96,3 +96,34 @@ func TestClaudeStatuslineDoesNotCarryAnotherLoginAcrossRevisions(t *testing.T) {
 		t.Fatalf("old login leaked across revisions: %#v, %v", entry, err)
 	}
 }
+
+// A process that kept its last reading writes it after another process has
+// published a newer one. The newer poll stays, whole.
+func TestOlderPollDoesNotReplaceANewerOne(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	now := time.Now().Truncate(time.Second)
+	reading := func(polled time.Time, used float64) *provider.UsageData {
+		return &provider.UsageData{Provider: "claude", SourceID: "default", FetchedAt: polled, PolledAt: polled, Windows: []provider.UsageWindow{
+			{Name: "7d All", Utilization: used, ObservedAt: polled, ObservationSource: "api", ResetsAt: now.Add(time.Hour)},
+			{Name: "7d Fable", Utilization: used, ObservedAt: polled, ObservationSource: "api", ResetsAt: now.Add(time.Hour)},
+		}}
+	}
+	write := func(data *provider.UsageData) {
+		t.Helper()
+		if err := Write(&provider.MultiFetchResult{Results: map[string]*provider.UsageData{"claude": data}, FetchedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(reading(now, 50))
+	write(reading(now.Add(-5*time.Minute), 40))
+	entry, err := Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := entry.ProviderData["claude"]
+	if !got.PolledAt.Equal(now) || got.Windows[0].Utilization != 50 || got.Windows[1].Utilization != 50 {
+		t.Fatalf("cached reading = %#v, want the newer poll", got)
+	}
+}

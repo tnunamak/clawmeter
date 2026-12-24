@@ -410,7 +410,7 @@ func TestStaleNoteSaysLocalTime(t *testing.T) {
 		Windows: []provider.UsageWindow{{Name: "7d", Utilization: 75, ResetsAt: time.Now().Add(24 * time.Hour)}}}
 	pf := ProviderFormatter{Display: "Codex", Data: data}
 	plain := pf.FormatPlain()
-	if !strings.Contains(plain, "stale (updated 06:55)") {
+	if !strings.Contains(plain, "stale (updated Dec 8 06:55, ") {
 		t.Fatalf("plain output %q, want the local time 06:55", plain)
 	}
 }
@@ -875,7 +875,7 @@ func TestPlainOutputShowsExtraUsageMoney(t *testing.T) {
 	pf := &ProviderFormatter{Display: "Claude", Data: &provider.UsageData{FetchedAt: time.Now(), Windows: []provider.UsageWindow{
 		{Name: "extra", DisplayName: "Extra usage", Utilization: 83, Used: 1658, Limit: 2000, Currency: "USD"},
 	}}}
-	if got := pf.FormatPlain(); got != "Claude: Extra usage: $16.58 / $20.00" {
+	if got := pf.FormatPlain(); !strings.HasSuffix(got, ", just now - Extra usage: $16.58 / $20.00") {
 		t.Fatalf("plain = %q", got)
 	}
 }

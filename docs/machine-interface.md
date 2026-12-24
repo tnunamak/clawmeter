@@ -159,6 +159,8 @@ The response follows [`diagnose-v1.schema.json`](schemas/diagnose-v1.schema.json
 Diagnosing one provider performs a live probe through Clawmeter's normal quota-fetch path
 when its setup is ready, even if normal polling is disabled. Diagnosing `all` probes only
 providers Clawmeter would normally poll and reports setup state for the others.
+Claude is asked at most once per login every 4 minutes on one machine. A probe within that
+time sends nothing and reports `attempted: false` with outcome `skipped`.
 
 Diagnostic output is designed for local troubleshooting and issue reports. It includes
 quota percentages, reset times, balance remaining values, and reset-credit counts that

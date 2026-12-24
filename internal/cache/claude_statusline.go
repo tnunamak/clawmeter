@@ -208,6 +208,12 @@ func mergeClaudeFetch(prior, incoming *provider.UsageData) *provider.UsageData {
 	if prior.IsExpired {
 		return incoming
 	}
+	// A process that kept its last reading can write it after another process
+	// published a newer one. The newer poll is then the one to build on.
+	if prior.Error == "" && !prior.Stale && !incoming.PolledAt.IsZero() &&
+		prior.PolledAt.After(incoming.PolledAt) && !prior.PolledAt.After(time.Now()) {
+		prior, incoming = incoming, prior
+	}
 	out := incoming.Clone()
 	for i, w := range out.Windows {
 		out.Windows[i] = normalizeObservation(w, incoming.FetchedAt)
