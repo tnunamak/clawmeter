@@ -28,7 +28,7 @@ func TestDuetPlainLine(t *testing.T) {
 		{"cents", claudeweb.EvaluateDuet(reading(73.5, now), time.Time{}, now),
 			"Claude Duet bonus: $73.50 of $500 left (resets " + resets.Local().Format("Mon 15:04") + ")"},
 		{"below margin", claudeweb.EvaluateDuet(reading(12, now), time.Time{}, now),
-			"Claude Duet bonus: $12 of $500 left (resets " + resets.Local().Format("Mon 15:04") + ") · Duet paused: $50 or less left"},
+			"Claude Duet bonus: $12 of $500 left (resets " + resets.Local().Format("Mon 15:04") + ") · Duet paused: $15 or less left"},
 		{"stale", claudeweb.EvaluateDuet(reading(420, now.Add(-time.Hour)), time.Time{}, now), "Claude Duet bonus: no reading"},
 		{"signed out", claudeweb.EvaluateDuet(reading(420, now.Add(-time.Minute)), now, now), "Claude Duet bonus: no reading"},
 		{"never read", claudeweb.EvaluateDuet(nil, time.Time{}, now), ""},

@@ -24,8 +24,7 @@ import (
 // The gate assumes a consumer contract: the consumer reads the flag at least
 // once every DuetRecheckInterval while Duet work runs, and stops that work
 // within DuetStopLatency of the flag turning false. Under that contract, Duet
-// can spend at most DuetExposure of work on a balance Clawmeter last saw,
-// which DuetMarginUSD covers.
+// can spend at most DuetExposure of work on a balance Clawmeter last saw.
 const (
 	// DuetMaxAge is how long a reading counts. The extension reads claude.ai
 	// every minute from an open tab, so a live tab is never more than about a
@@ -45,9 +44,11 @@ const (
 	// DuetMaxSessions is the assumed number of concurrent Duet sessions per
 	// account.
 	DuetMaxSessions = 2
-	// DuetMarginUSD is the balance kept in reserve: the worst-case spend over
-	// DuetExposure, 5 min x $5/min x 2 sessions = $50.
-	DuetMarginUSD = 50.0
+	// DuetMarginUSD is the balance kept in reserve. Interim reserve while
+	// per-job spend is measured: one in-flight Duet job at the observed peak
+	// of about $2.3 a minute, over a 5-minute exposure, is about $12, plus a
+	// margin. The owner never wants Duet to spend past $0 into the plan.
+	DuetMarginUSD = 15.0
 )
 
 // Reasons DuetBonus.DispatchAllowed is false.
