@@ -113,8 +113,12 @@ func setupEnrolledClaudeStatuslines(cfg *config.Config, dryRun bool) []integrati
 }
 
 func setupClaudeStatuslineAt(path string, dryRun, force bool) integrationResult {
+	target, err := resolveClaudeSettingsTarget(path)
+	if err != nil {
+		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}
+	}
 	var data []byte
-	if existing, err := os.ReadFile(path); err == nil {
+	if existing, err := os.ReadFile(target); err == nil {
 		data = existing
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}
@@ -151,13 +155,28 @@ func setupClaudeStatuslineAt(path string, dryRun, force bool) integrationResult 
 		}
 		fmt.Printf("Claude backup: %s\n", backup)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}
 	}
-	if err := writeClaudeSettings(path, next); err != nil {
+	if err := writeClaudeSettings(target, next); err != nil {
 		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}
 	}
 	return integrationResult{Name: "Claude Code statusline", Status: "installed", Detail: detail, Changed: true}
+}
+
+// resolveClaudeSettingsTarget follows a linked settings file, so that setup
+// updates the real file and keeps the link. A link to nothing is an error.
+func resolveClaudeSettingsTarget(path string) (string, error) {
+	target, err := filepath.EvalSymlinks(path)
+	if err == nil {
+		return target, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if _, statErr := os.Lstat(path); errors.Is(statErr, os.ErrNotExist) {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("resolve Claude settings: %w", err)
 }
 
 func tmuxStatusRightWithClawmeter(existing string) (string, bool) {

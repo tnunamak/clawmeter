@@ -82,3 +82,19 @@ func TestAuditN2SubminuteExhaustionRemainsFuture(t *testing.T) {
 		t.Fatalf("future exhaustion=%+v words=%q", w.Exhaustion, w.ExhaustionWords())
 	}
 }
+
+func TestAuditForecastWarmingWithoutUsedBasisSaysWarming(t *testing.T) {
+	w := Window{Forecast: Forecast{State: ForecastWarming}}
+	if got := w.ForecastWords(); got != "forecast warming" {
+		t.Fatalf("warming without a used-percent basis: words=%q, want %q", got, "forecast warming")
+	}
+}
+
+func TestAuditAgedResetlessForecastKeepsStaleFallback(t *testing.T) {
+	data := &provider.UsageData{Provider: "claude", FetchedAt: at, Windows: []provider.UsageWindow{{Name: "5h", Utilization: 20}}}
+	in := Inputs{Results: map[string]*provider.UsageData{"a": data}, MaxReadingAge: 10 * time.Minute}
+	w := Build(in, at.Add(time.Hour)).Accounts[0].Windows[0]
+	if w.Forecast.State != ForecastStale || w.ForecastWords() != "forecast stale" {
+		t.Fatalf("aged resetless window: forecast=%+v words=%q, want stale fallback", w.Forecast, w.ForecastWords())
+	}
+}
