@@ -67,8 +67,7 @@ func TestResetCheckIgnoresWindowsTheLastPollOmitted(t *testing.T) {
 	}
 }
 
-// Readings without a poll stamp, as older caches and status-line-only
-// readings hold, fall back to FetchedAt.
+// Legacy API-only readings without a poll stamp fall back to FetchedAt.
 func TestLastPolledFallsBackToFetchedAt(t *testing.T) {
 	now := time.Now()
 	plain := &UsageData{FetchedAt: now}
@@ -110,5 +109,15 @@ func TestFetchSourceStampsPolledAt(t *testing.T) {
 	}
 	if !back.PolledAt.Equal(data.PolledAt) {
 		t.Fatalf("PolledAt after JSON = %s, want %s", back.PolledAt, data.PolledAt)
+	}
+}
+
+func TestStatuslineOnlyClaudeReadingWasNeverPolled(t *testing.T) {
+	now := time.Now().UTC()
+	data := &UsageData{Provider: "claude", FetchedAt: now, Windows: []UsageWindow{
+		{Name: "5h", ObservationSource: "statusline", ObservedAt: now, ResetsAt: now.Add(time.Hour)},
+	}}
+	if got := data.LastPolled(); !got.IsZero() {
+		t.Fatalf("statusline-only LastPolled = %s, want zero", got)
 	}
 }

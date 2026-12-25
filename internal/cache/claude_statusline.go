@@ -117,16 +117,19 @@ func normalizeObservation(w provider.UsageWindow, fallback time.Time) provider.U
 	return w
 }
 
-// The later reset identifies a new window. Within the same reset time, use
-// the later observation; passing seconds through stdin may round API fractions.
+// A materially later reset identifies a new window. Within one period, a
+// passive status line can advance usage but cannot establish a decrease;
+// only a later provider reading can do that.
 func windowWins(incoming, previous provider.UsageWindow) bool {
 	if incoming.ObservedAt.Before(previous.ObservedAt) {
 		return false
 	}
 	if !incoming.ResetsAt.IsZero() && !previous.ResetsAt.IsZero() {
-		left, right := incoming.ResetsAt.Unix(), previous.ResetsAt.Unix()
-		if left != right {
-			return left > right
+		if order := provider.CompareClaudeResetPeriod(incoming.ResetsAt, previous.ResetsAt); order != 0 {
+			return order > 0
+		}
+		if incoming.ObservationSource == "statusline" && incoming.Utilization < previous.Utilization {
+			return false
 		}
 	}
 	return incoming.ObservedAt.After(previous.ObservedAt)
@@ -145,6 +148,9 @@ func mergeClaudeStatusline(prior, current *provider.UsageData) (*provider.UsageD
 	var data *provider.UsageData
 	if prior != nil && !prior.IsExpired {
 		data = prior.Clone()
+		// Preserve the legacy API poll time before a passive observation
+		// can move FetchedAt or replace its last API window.
+		data.PolledAt = prior.LastPolled()
 		for i, w := range data.Windows {
 			data.Windows[i] = normalizeObservation(w, data.FetchedAt)
 		}

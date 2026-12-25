@@ -228,3 +228,37 @@ func countLines(t *testing.T, dir string) int {
 	}
 	return count
 }
+
+func TestClaudeHistoryRejectsLowerPassiveAndAcceptsJitteredAPI(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC)
+	reset := at.Add(4*time.Hour + 157*time.Millisecond)
+	for i, item := range []struct {
+		used   float64
+		source string
+		reset  time.Time
+	}{
+		{55, "api", reset},
+		{40, "statusline", reset},
+		{53, "api", reset.Add(-169 * time.Millisecond)},
+		{42, "statusline", reset.Add(-169 * time.Millisecond)},
+		{8, "statusline", reset.Add(5 * time.Hour)},
+	} {
+		seen := at.Add(time.Duration(i) * time.Minute)
+		data := dataAt(item.used, seen)
+		data.Windows[0].Name = "7d All"
+		data.Windows[0].ObservedAt = seen
+		data.Windows[0].ObservationSource = item.source
+		data.Windows[0].ResetsAt = item.reset
+		if err := Append(dir, map[string]*provider.UsageData{"claude:work": data}, seen); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readings, err := Read(dir, time.Time{}, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(readings) != 3 || readings[0].UsedPercent != 55 || readings[1].UsedPercent != 53 || readings[2].UsedPercent != 8 {
+		t.Fatalf("history values = %#v; want 55, 53, 8", readings)
+	}
+}
