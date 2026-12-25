@@ -107,6 +107,14 @@ func TestParseRateLimitsExplicitUpstreamStatus(t *testing.T) {
 	}
 }
 
+func TestParseRateLimitsKeepsTheAPIKeyExplanation(t *testing.T) {
+	raw := `{"id":3,"error":{"code":-1,"message":"failed to read rate limits: failed: 403"}}`
+	data, err := New(config.ProviderConfig{}).parseRateLimits([]byte(raw), &accountResponse{Account: &accountDetails{Type: "apiKey"}})
+	if err != nil || data == nil || !strings.Contains(data.Error, "spends API credit") {
+		t.Fatalf("data=%#v err=%v; want the API key explanation", data, err)
+	}
+}
+
 func TestParseRateLimitsOperationNameIsNotThrottleEvidence(t *testing.T) {
 	for _, raw := range []string{
 		`{"id":3,"error":{"code":-1,"message":"failed to read rate limits: invalid response"}}`,

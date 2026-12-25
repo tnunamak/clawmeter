@@ -417,7 +417,9 @@ func (p *Provider) parseRateLimits(data []byte, acct *accountResponse) (*provide
 	}
 
 	if resp.Error != nil {
-		if match := rpcFailedStatus.FindStringSubmatch(resp.Error.Message); match != nil {
+		// An API key is always refused here; the message below explains why.
+		apiKey := acct.Account != nil && acct.Account.Type == "apiKey"
+		if match := rpcFailedStatus.FindStringSubmatch(resp.Error.Message); match != nil && !apiKey {
 			code, _ := strconv.Atoi(match[1])
 			if code == 429 {
 				// The RPC does not provide a reliable Retry-After header here.
@@ -429,7 +431,7 @@ func (p *Provider) parseRateLimits(data []byte, acct *accountResponse) (*provide
 		msg := rpcUsageOperation.ReplaceAllString(resp.Error.Message, "usage check failed")
 		// An API key has no plan limits to read: its usage spends the
 		// key's organization credit, which the OpenAI API provider shows.
-		if acct.Account != nil && acct.Account.Type == "apiKey" {
+		if apiKey {
 			msg = "API key · spends API credit, not plan limits (codex login for ChatGPT)"
 		}
 		return &provider.UsageData{
