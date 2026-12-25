@@ -4,7 +4,7 @@ This document describes the modular, extensible architecture for supporting mult
 
 ## Overview
 
-The new architecture is built around the **Provider** interface, allowing easy addition of new AI services without modifying core code.
+The architecture is built around the **Provider** interface and a shared registration table. Providers are added there rather than by modifying each client separately.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
@@ -20,7 +20,7 @@ The new architecture is built around the **Provider** interface, allowing easy a
         │               │               │
 ┌───────▼──────┐ ┌──────▼──────┐ ┌──────▼──────┐
 │   Claude/    │ │   OpenAI    │ │   Gemini    │  ...
-│  Anthropic   │ │  (future)   │ │  (future)   │
+│  Anthropic   │ │             │ │             │
 └──────────────┘ └─────────────┘ └─────────────┘
 ```
 
@@ -32,9 +32,11 @@ All providers implement this interface:
 
 ```go
 type Provider interface {
-    Name() string                    // Unique identifier (e.g., "claude")
-    DisplayName() string             // Human-readable name (e.g., "Claude")
-    IsConfigured() bool              // Check if credentials are available
+    Name() string
+    DisplayName() string
+    Description() string
+    DashboardURL() string
+    IsConfigured() bool
     FetchUsage(ctx context.Context) (*UsageData, error)
 }
 ```
@@ -62,16 +64,10 @@ type UsageWindow struct {
 
 ### 3. Provider Registry (`internal/provider/provider.go`)
 
-Manages all available providers:
-
-```go
-registry := provider.NewRegistry()
-registry.Register(claudeProvider)
-registry.Register(openaiProvider)
-
-// Fetch from all configured providers in parallel
-results := provider.FetchAllParallel(ctx, registry)
-```
+The shared provider registry is populated by `internal/provider/all.Register`.
+The provider registrations, direct providers and aliases are maintained in
+`internal/provider/all/all.go`. The CLI and tray use that shared entry point;
+other clients should use the same canonical list rather than keep their own.
 
 ### 4. Configuration (`internal/config/config.go`)
 
@@ -112,124 +108,43 @@ cache.Write(result)
 
 ## Adding a New Provider
 
-To add a new provider (e.g., OpenAI):
+New providers implement the interface above and are registered centrally.
+OpenAI, Gemini and many other providers already have implementations; use an
+existing provider as the example to follow.
 
 ### 1. Create Provider Implementation
 
-Create `internal/provider/openai/openai.go`:
+Add a provider implementation in its own package. Supply its canonical name,
+display name, description and dashboard URL, and preserve the existing
+configuration/source authorization contract. Return truthful usage data or a
+typed error; do not invent a usage window or turn a failed fresh read into a
+successful zero reading. Test with synthetic responses and an injected
+transport; no real account or provider call is required.
 
-```go
-package openai
+### 2. Register the provider
 
-import (
-    "context"
-    "github.com/tnunamak/clawmeter/internal/config"
-    "github.com/tnunamak/clawmeter/internal/provider"
-)
+Maintain registration in `internal/provider/all/all.go`:
 
-type Provider struct {
-    cfg       config.ProviderConfig
-    globalCfg *config.Config
-}
+- Providers supporting enrolled sources belong to the `registrations` table,
+  which the shared `Register` function consumes. They must also implement
+  `provider.SourceCapability` (in `internal/provider/provider.go`); without it
+  a configured source is refused with "does not support enrolled sources".
+- Providers without that capability belong to `directProviders` for canonical
+  listing and the corresponding construction in `Register`.
+- Optional canonical-name aliases belong in `aliases` in the same file.
 
-func New(cfg config.ProviderConfig, globalCfg *config.Config) *Provider {
-    return &Provider{cfg: cfg, globalCfg: globalCfg}
-}
-
-func (p *Provider) Name() string {
-    return "openai"
-}
-
-func (p *Provider) DisplayName() string {
-    return "OpenAI"
-}
-
-func (p *Provider) IsConfigured() bool {
-    return p.cfg.APIKey != "" || os.Getenv("OPENAI_API_KEY") != ""
-}
-
-func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) {
-    // Implementation here
-    // 1. Get API key from config or env
-    // 2. Call OpenAI API (e.g., to get rate limit headers)
-    // 3. Transform to UsageData format
-    
-    return &provider.UsageData{
-        Provider:  p.Name(),
-        FetchedAt: time.Now(),
-        Windows: []provider.UsageWindow{
-            {
-                Name:        "rpm",
-                DisplayName: "Requests/min",
-                Utilization: calculateRpmUsage(),
-                ResetsAt:    time.Now().Add(time.Minute),
-            },
-            {
-                Name:        "tpm",
-                DisplayName: "Tokens/min",
-                Utilization: calculateTpmUsage(),
-                ResetsAt:    time.Now().Add(time.Minute),
-            },
-        },
-    }, nil
-}
-
-func Register(registry *provider.Registry, cfg *config.Config) error {
-    providerCfg, _ := cfg.GetProvider("openai")
-    return registry.Register(New(providerCfg, cfg))
-}
-```
-
-### 2. Register in CLI (`cmd/clawmeter/main.go`)
-
-Add to the registry setup:
-
-```go
-import "github.com/tnunamak/clawmeter/internal/provider/openai"
-
-// In statusCmd or initialization:
-registry := provider.NewRegistry()
-anthropic.Register(registry, cfg)
-openai.Register(registry, cfg)  // Add this
-```
-
-### 3. Register in Tray (`internal/tray/tray.go`)
-
-Same registration in `onReady()`:
-
-```go
-registry := provider.NewRegistry()
-anthropic.Register(registry, cfg)
-openai.Register(registry, cfg)  // Add this
-```
-
-### 4. Update Provider List (`cmd/clawmeter/main.go`)
-
-Add to `isProviderCommand()` and `providersCmd()`:
-
-```go
-func isProviderCommand(cmd string) bool {
-    knownProviders := []string{"claude", "openai", "gemini", "kimi", ...}
-    // ...
-}
-```
+The CLI resolves names through this list and both the CLI and tray populate
+their registry using the shared entry point. Other clients should follow the
+same contract. No separate per-provider CLI command lookup or tray
+registration list is needed.
 
 ## Provider Auto-Discovery
 
-Providers can auto-enable if credentials are detected:
-
-```go
-func (p *Provider) IsConfigured() bool {
-    if !p.cfg.Enabled {
-        // Auto-enable if we can find credentials
-        _, err := p.findCredentials()
-        return err == nil
-    }
-    return p.findCredentials() == nil
-}
-```
-
-This allows the app to "just work" if Claude Code is installed, without explicit configuration.
+Configured source availability is provider-specific and accounted for by the
+shared registry. `IsConfigured()` reports existing usable configuration;
+it is not a grant of permission to discover, access or use another source.
+Keep explicit source enrollment and access decisions intact, and report
+unavailable or indeterminate data as such.
 
 ## Parallel Fetching
 
@@ -286,14 +201,16 @@ clawmeter config enable openai
 clawmeter config disable claude
 ```
 
+In automated tests, use made-up replies and an injected transport, never a real account.
+
 ## Error Handling
 
 Each provider's errors are isolated:
 
-- One provider failing doesn't break others
-- Errors are displayed inline with provider name
-- Expired tokens show special "expired" state
-- Gray icon indicates no healthy providers
+- One provider failing does not break the other providers.
+- Present the provider's error and distinguish last-known data from a fresh successful read.
+- Report HTTP 429 as the existing typed `provider.RateLimitError` (in `internal/provider/ratelimit.go`); the shared fetch policy manages the provider's requested cooldown. Do not retry around the limit or present a cached reading as a successful fresh check.
+- Expired or unavailable data and indeterminate status should not be presented as healthy.
 
 ## Backward Compatibility
 
