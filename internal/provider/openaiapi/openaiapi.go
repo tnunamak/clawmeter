@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -112,7 +113,11 @@ func (p *Provider) readBenefits(ctx context.Context) ([]provider.UsageCreditBene
 	for _, reader := range p.readers() {
 		benefits, err := reader.ReadAPICreditBenefits(ctx)
 		if err != nil {
-			if firstErr == nil {
+			// Keep rate-limit evidence even if another reader failed first.
+			// If more than one was limited, honor the longest requested wait.
+			var limited, previous *provider.RateLimitError
+			if firstErr == nil || (errors.As(err, &limited) &&
+				(!errors.As(firstErr, &previous) || limited.RetryAfter > previous.RetryAfter)) {
 				firstErr = err
 			}
 			continue
@@ -252,5 +257,9 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 		}
 	}
 	provider.MarkBenefitGrants(data.APICreditBalances, data.CreditBenefits)
+	var limited *provider.RateLimitError
+	if errors.As(directErr, &limited) {
+		return data, directErr
+	}
 	return data, nil
 }
