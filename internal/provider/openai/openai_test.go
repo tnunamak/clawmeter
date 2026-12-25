@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tnunamak/clawmeter/internal/config"
+	"github.com/tnunamak/clawmeter/internal/provider"
 )
 
 func TestParseRateLimitsLabelsWeeklyOnlyPrimaryByResetHorizon(t *testing.T) {
@@ -71,6 +72,62 @@ func TestParseRateLimitsDoesNotTurnMissingUsageIntoZero(t *testing.T) {
 		}
 		if len(data.Windows) != 0 || data.Error == "" {
 			t.Fatalf("data = %#v, want unavailable usage", data)
+		}
+	}
+}
+
+func TestParseRateLimitsExplicitUpstreamStatus(t *testing.T) {
+	for _, want := range []struct {
+		status   int
+		category string
+	}{
+		{401, "auth"}, {403, "auth"}, {429, "rate_limited"}, {500, "api"}, {503, "api"},
+	} {
+		t.Run(strconv.Itoa(want.status), func(t *testing.T) {
+			raw := `{"id":3,"error":{"code":-1,"message":"failed to read rate limits: failed: ` + strconv.Itoa(want.status) + `"}}`
+			data, err := New(config.ProviderConfig{}).parseRateLimits([]byte(raw), &accountResponse{})
+			if err == nil || data != nil {
+				t.Fatalf("explicit upstream status: data=%#v err=%v; want typed error", data, err)
+			}
+			if got := provider.ClassifyError(err); got != want.category {
+				t.Fatalf("category=%s, want %s", got, want.category)
+			}
+			if want.status == 429 {
+				var limited *provider.RateLimitError
+				if !errors.As(err, &limited) {
+					t.Fatalf("error=%T, want shared rate-limit error", err)
+				}
+			} else {
+				var status *provider.HTTPError
+				if !errors.As(err, &status) || status.StatusCode != want.status {
+					t.Fatalf("error=%v, want typed HTTP status %d", err, want.status)
+				}
+			}
+		})
+	}
+}
+
+func TestParseRateLimitsKeepsTheAPIKeyExplanation(t *testing.T) {
+	raw := `{"id":3,"error":{"code":-1,"message":"failed to read rate limits: failed: 403"}}`
+	data, err := New(config.ProviderConfig{}).parseRateLimits([]byte(raw), &accountResponse{Account: &accountDetails{Type: "apiKey"}})
+	if err != nil || data == nil || !strings.Contains(data.Error, "spends API credit") {
+		t.Fatalf("data=%#v err=%v; want the API key explanation", data, err)
+	}
+}
+
+func TestParseRateLimitsOperationNameIsNotThrottleEvidence(t *testing.T) {
+	for _, raw := range []string{
+		`{"id":3,"error":{"code":-1,"message":"failed to read rate limits: invalid response"}}`,
+		`{"id":3,"error":{"code":-1,"message":"failed to fetch codex rate limits: error sending request"}}`,
+		`{"id":3,"error":{"code":-1,"message":"failed to read rate limits: failed: 4290"}}`,
+		`{"id":3,"result":{}}`,
+	} {
+		data, err := New(config.ProviderConfig{}).parseRateLimits([]byte(raw), &accountResponse{})
+		if err != nil || data == nil || data.Error == "" {
+			t.Fatalf("data=%#v err=%v; want unavailable usage", data, err)
+		}
+		if got := provider.ClassifyError(errors.New(data.Error)); got == "rate_limited" {
+			t.Fatalf("operation failure classified as throttle: %s", data.Error)
 		}
 	}
 }

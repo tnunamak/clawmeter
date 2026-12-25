@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -177,6 +179,14 @@ appServerAttempts:
 	for attempt := 1; attempt <= maxFetchAttempts; attempt++ {
 		data, err := p.fetchUsageOnce(appCtx, codexPath)
 		if err != nil {
+			// An explicit upstream response is authoritative. In particular, a
+			// rate limit must reach FetchSource's shared wait instead of another
+			// attempt or another transport.
+			var limited *provider.RateLimitError
+			var status *provider.HTTPError
+			if errors.As(err, &limited) || errors.As(err, &status) {
+				return nil, err
+			}
 			lastErr = err
 		} else if data == nil {
 			lastErr = errors.New("codex app-server returned no usage data")
@@ -391,6 +401,12 @@ func parseAccountResponse(data []byte) (*accountResponse, error) {
 
 // Rate limits parsing
 
+// Only a status explicitly identified as the failed HTTP response is evidence
+// of throttling or another upstream status. Do not infer it from arbitrary
+// numbers or from the name of the operation.
+var rpcFailedStatus = regexp.MustCompile(`(?i)\bfailed:[ \t]*([1-5][0-9]{2})\b`)
+var rpcUsageOperation = regexp.MustCompile(`(?i)\bfailed to (read|fetch|get) (codex )?rate limits?\b`)
+
 func (p *Provider) parseRateLimits(data []byte, acct *accountResponse) (*provider.UsageData, error) {
 	var resp struct {
 		Result *rateLimitsResult `json:"result"`
@@ -401,10 +417,21 @@ func (p *Provider) parseRateLimits(data []byte, acct *accountResponse) (*provide
 	}
 
 	if resp.Error != nil {
-		msg := resp.Error.Message
+		// An API key is always refused here; the message below explains why.
+		apiKey := acct.Account != nil && acct.Account.Type == "apiKey"
+		if match := rpcFailedStatus.FindStringSubmatch(resp.Error.Message); match != nil && !apiKey {
+			code, _ := strconv.Atoi(match[1])
+			if code == 429 {
+				// The RPC does not provide a reliable Retry-After header here.
+				// FetchSource applies the shared default minimum wait.
+				return nil, &provider.RateLimitError{}
+			}
+			return nil, &provider.HTTPError{StatusCode: code}
+		}
+		msg := rpcUsageOperation.ReplaceAllString(resp.Error.Message, "usage check failed")
 		// An API key has no plan limits to read: its usage spends the
 		// key's organization credit, which the OpenAI API provider shows.
-		if acct.Account != nil && acct.Account.Type == "apiKey" {
+		if apiKey {
 			msg = "API key · spends API credit, not plan limits (codex login for ChatGPT)"
 		}
 		return &provider.UsageData{
@@ -418,7 +445,7 @@ func (p *Provider) parseRateLimits(data []byte, acct *accountResponse) (*provide
 		return &provider.UsageData{
 			Provider: p.Name(), SourceID: p.SourceID(), SourceLabel: p.SourceLabel(),
 			FetchedAt: time.Now(),
-			Error:     "no rate limit data",
+			Error:     "missing usage data",
 		}, nil
 	}
 
@@ -456,7 +483,7 @@ func (p *Provider) parseRateLimits(data []byte, acct *accountResponse) (*provide
 		result.Windows = appendLimitWindows(result.Windows, label, buckets[i].limit(), now)
 	}
 	if len(result.Windows) == 0 {
-		result.Error = "no complete rate limit data"
+		result.Error = "missing complete usage data"
 	}
 
 	return result, nil
