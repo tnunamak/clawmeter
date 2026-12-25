@@ -42,3 +42,24 @@ func TestWatchedComponentStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenAICodexComponentOutage(t *testing.T) {
+	for _, component := range []string{"Codex API", "CLI", "Codex on Web", "VS Code extension", "Codex in ChatGPT Desktop"} {
+		t.Run(component, func(t *testing.T) {
+			old := http.DefaultTransport
+			t.Cleanup(func() { http.DefaultTransport = old })
+			http.DefaultTransport = statusTestTransport(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path != "/api/v2/components.json" {
+					t.Errorf("unexpected request: %s", req.URL.Path)
+				}
+				body := `{"components":[{"name":"Chat Completions","status":"operational"},{"name":"` + component + `","status":"major_outage"}]}`
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			})
+			cfg := StatusPages["openai"]
+			cfg.BaseURL = "https://status.invalid"
+			if got := fetchComponents(context.Background(), cfg); got.Indicator != Major {
+				t.Errorf("%s outage: got %s, want %s", component, got.Indicator, Major)
+			}
+		})
+	}
+}
