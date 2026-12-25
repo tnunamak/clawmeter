@@ -71,7 +71,9 @@ other clients should use the same canonical list rather than keep their own.
 
 ### 4. Configuration (`internal/config/config.go`)
 
-YAML-based configuration at `~/.config/clawmeter/config.yaml`:
+YAML-based configuration at `~/.config/clawmeter/config.yaml` on Linux (or under `$XDG_CONFIG_HOME`),
+`~/Library/Application Support/clawmeter/config.yaml` on macOS and
+`%APPDATA%\clawmeter\config.yaml` on Windows:
 
 ```yaml
 providers:
@@ -96,8 +98,8 @@ Multi-provider aware caching:
 
 ```go
 // Cache stores data for all providers
-entry := &cache.Entry{
-    ProviderData: map[string]*provider.UsageData{
+result := &provider.MultiFetchResult{
+    Results: map[string]*provider.UsageData{
         "claude": claudeData,
         "openai": openaiData,
     },
@@ -176,10 +178,10 @@ OpenAI   rpm ████████████████░░░░  80%  
 
 ### Tray
 
-- **Title**: Compact summary (e.g., "5h:17% 7d:60%")
+- **Title**: "Clawmeter", with a dot when an update is available; empty on macOS
 - **Menu**: Provider sections with window details
 - **Tooltip**: Full multi-line breakdown
-- **Icon color**: Based on worst projected usage across all providers
+- **Icon color**: Based on the quota pinned to the icon, otherwise on the most at-risk quota
 
 ## Testing a Provider
 

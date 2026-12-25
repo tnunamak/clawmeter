@@ -24,7 +24,7 @@ Source enrollment changes apply after restarting a running tray.
 The top-level `view` object names every source in display order, and its
 `accounts` keys are source keys. A single source with no reading yet has a
 provider object that carries only `maturity`, a `view` whose reading state is
-`unavailable` and, when known, `duet_bonus`, so `view.accounts` never names a source that `providers` omits.
+`unavailable` and, for a Claude source, `duet_bonus`, so `view.accounts` never names a source that `providers` omits.
 Its `usage` is absent, which means no reading, not zero use. `view.worst` names the
 most at-risk window. Urgency is that one fact; `accounts` and each account's
 `windows` stay in display order.
