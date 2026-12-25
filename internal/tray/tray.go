@@ -2213,7 +2213,7 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 	fetchStart := refreshClock()
 	result := provider.FetchProvidersParallel(ctx, toFetch)
 	r.recordFetches(toFetch, result.NotDue, fetchStart)
-	keepNotDue(result, skipped, priorResults, priorRevisions, configured, currentRevisions)
+	keepNotDue(result, skipped, priorResults, priorRevisions, configured)
 	if cfg != nil && cfg.Settings.ShouldRecordUsageHistory() {
 		if dir, err := cache.Path("history"); err == nil {
 			if err := localhistory.Append(dir, result.Results, time.Now()); err != nil {
@@ -2320,21 +2320,31 @@ func (r *usageRefresher) recordFetches(fetched []provider.Provider, notDue map[s
 // keepNotDue moves each source that was not asked, because another process
 // asked about the same login a moment ago, from the fetched results to the
 // skipped ones, with its last reading. The other process may have published its
-// answer since this refresh began, so the shared cache is adopted once more. A
-// source with no last reading stays in the results and shows why it has none.
-func keepNotDue(result *provider.MultiFetchResult, skipped, priorResults map[string]*provider.UsageData, priorRevisions map[string]string, configured []provider.Provider, currentRevisions map[string]string) {
-	var waiting []string
-	for name, data := range result.Results {
-		if provider.IsNotDue(data) {
-			waiting = append(waiting, name)
+// answer since this refresh began, so the shared cache is adopted once more. The
+// login may have changed during the fetch, so a reading counts only if it belongs
+// to the login the fetch ended with. A source with no such reading stays in the
+// results and shows why it has none.
+func keepNotDue(result *provider.MultiFetchResult, skipped, priorResults map[string]*provider.UsageData, priorRevisions map[string]string, configured []provider.Provider) {
+	var waiting []provider.Provider
+	for _, p := range configured {
+		name := provider.SourceKey(p)
+		if !provider.IsNotDue(result.Results[name]) {
+			continue
+		}
+		waiting = append(waiting, p)
+		// Dropped before adopting, or a newer reading of the old login would
+		// keep out the new login's.
+		if !cache.SourceRevisionMatches(priorRevisions, name, result.SourceRevisions[name]) {
+			delete(priorResults, name)
 		}
 	}
 	if len(waiting) == 0 {
 		return
 	}
 	entry, _ := cache.Read()
-	adoptSharedCache(entry, configured, currentRevisions, priorResults, priorRevisions)
-	for _, name := range waiting {
+	adoptSharedCache(entry, waiting, result.SourceRevisions, priorResults, priorRevisions)
+	for _, p := range waiting {
+		name := provider.SourceKey(p)
 		if prev := priorResults[name]; prev != nil && prev.HasPresentableUsage() {
 			delete(result.Results, name)
 			skipped[name] = prev.Clone()

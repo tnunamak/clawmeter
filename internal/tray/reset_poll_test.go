@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tnunamak/clawmeter/internal/cache"
 	"github.com/tnunamak/clawmeter/internal/config"
 	"github.com/tnunamak/clawmeter/internal/provider"
 	"github.com/tnunamak/clawmeter/internal/status"
@@ -256,6 +257,8 @@ type resetPollStub struct {
 	hold    <-chan struct{}
 	// usage replaces the default reading when set.
 	usage func() (*provider.UsageData, error)
+	// login names the login the source has now, when set.
+	login func() string
 }
 
 func (p resetPollStub) Name() string         { return p.name }
@@ -263,6 +266,13 @@ func (p resetPollStub) DisplayName() string  { return p.name }
 func (p resetPollStub) Description() string  { return "" }
 func (p resetPollStub) DashboardURL() string { return "" }
 func (p resetPollStub) IsConfigured() bool   { return true }
+
+func (p resetPollStub) SourceRevision() string {
+	if p.login == nil {
+		return ""
+	}
+	return p.login()
+}
 
 func (p resetPollStub) FetchUsage(ctx context.Context) (*provider.UsageData, error) {
 	p.fetches.Add(1)
@@ -590,5 +600,83 @@ func TestNotDueDoesNotCountAsAFailedPoll(t *testing.T) {
 	}
 	if gate.ShouldSurfaceError("claude", false); !gate.InBackoff("claude") {
 		t.Fatal("control: a third real failure did not start a backoff")
+	}
+}
+
+// The login changes while the tray is asking, and another process asked with the
+// new login a moment ago. The tray and the shared cache then show the new login's
+// reading, or none, and never the old login's.
+func TestLoginChangedWhileTheTrayAsksAndTheNewLoginIsNotDue(t *testing.T) {
+	now := time.Now().Round(0)
+	reading := func(age time.Duration, used float64) *provider.UsageData {
+		return &provider.UsageData{Provider: "claude", SourceID: "default", FetchedAt: now.Add(-age),
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: used, ResetsAt: now.Add(time.Hour)}}}
+	}
+	for _, tc := range []struct {
+		name      string
+		old       *provider.UsageData
+		published *provider.UsageData
+	}{
+		{"new login published", reading(6*time.Minute, 10), reading(2*time.Minute, 90)},
+		{"old login read later", reading(time.Minute, 10), reading(2*time.Minute, 90)},
+		{"nothing published yet", reading(6*time.Minute, 10), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var fetches atomic.Int32
+			var switched atomic.Bool
+			r := newResetPollFixture(t, newFakeClock(now), map[string]*provider.UsageData{"claude": tc.old}, resetPollStub{
+				name: "claude", fetches: &fetches,
+				login: func() string {
+					if switched.Load() {
+						return "new"
+					}
+					return "old"
+				},
+				usage: func() (*provider.UsageData, error) {
+					if !switched.Swap(true) {
+						return reading(0, 10), nil // the old login's answer
+					}
+					return nil, &provider.NotDueError{Next: now.Add(time.Minute)}
+				},
+			})
+			s.mu.Lock()
+			s.lastSourceRevisions = map[string]string{"claude": "old"}
+			s.mu.Unlock()
+			saved, login := tc.old, "old"
+			if tc.published != nil {
+				saved, login = tc.published, "new"
+			}
+			if err := cache.UpdateProvider("claude", saved, login); err != nil {
+				t.Fatal(err)
+			}
+
+			r.refresh(true)
+			if fetches.Load() != 2 {
+				t.Fatalf("%d fetches, want one for each login", fetches.Load())
+			}
+			s.mu.Lock()
+			shown, shownLogin := s.lastResults["claude"], s.lastSourceRevisions["claude"]
+			s.mu.Unlock()
+			entry, err := cache.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			shared := entry.ProviderData["claude"]
+			if shownLogin != "new" {
+				t.Fatalf("tray shows login %q, want new", shownLogin)
+			}
+			if tc.published == nil {
+				if !provider.IsNotDue(shown) || len(shown.Windows) != 0 || shared != nil {
+					t.Fatalf("tray = %+v, cache = %+v, want no reading", shown, shared)
+				}
+				return
+			}
+			if shown == nil || shown.Error != "" || shown.Stale || len(shown.Windows) != 1 || shown.Windows[0].Utilization != 90 {
+				t.Fatalf("tray = %+v, want the new login's 90%%", shown)
+			}
+			if shared == nil || len(shared.Windows) != 1 || shared.Windows[0].Utilization != 90 || entry.SourceRevisions["claude"] != "new" {
+				t.Fatalf("cache = %+v of login %q, want the new login's 90%%", shared, entry.SourceRevisions["claude"])
+			}
+		})
 	}
 }

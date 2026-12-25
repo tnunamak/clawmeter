@@ -2072,9 +2072,9 @@ func TestTrayKeepsItsReadingWhenASourceIsNotDue(t *testing.T) {
 	run := func(prior map[string]*provider.UsageData) (*provider.MultiFetchResult, map[string]*provider.UsageData) {
 		t.Helper()
 		notDue := (&provider.NotDueError{Next: now.Add(time.Minute)}).Error()
-		result := &provider.MultiFetchResult{Results: map[string]*provider.UsageData{name: {Provider: "claude", SourceID: "work", Error: notDue}}}
+		result := &provider.MultiFetchResult{Results: map[string]*provider.UsageData{name: {Provider: "claude", SourceID: "work", Error: notDue}}, SourceRevisions: current}
 		skipped := map[string]*provider.UsageData{}
-		keepNotDue(result, skipped, prior, cloneSourceRevisions(current), configured, current)
+		keepNotDue(result, skipped, prior, cloneSourceRevisions(current), configured)
 		return result, skipped
 	}
 
