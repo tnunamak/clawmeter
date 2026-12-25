@@ -83,7 +83,7 @@ var StatusPages = map[string]statusPageConfig{
 	},
 	"openai": {
 		BaseURL:    "https://status.openai.com",
-		Components: []string{"Chat Completions", "Codex", "Responses"},
+		Components: []string{"Chat Completions", "Responses", "Codex API", "CLI", "Codex on Web", "VS Code extension", "Codex in ChatGPT Desktop"},
 	},
 	"copilot": {
 		BaseURL:    "https://www.githubstatus.com",

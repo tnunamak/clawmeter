@@ -101,6 +101,31 @@ func TestExtensionSavesAndLinksPrivately(t *testing.T) {
 	}
 }
 
+func TestExtensionAcknowledgesSavedReadingBeforeNotification(t *testing.T) {
+	isolateUserCache(t)
+	response := httptest.NewRecorder()
+	called := false
+	handler := ExtensionHandler(func() []Account { return testAccounts }, func(Result) {
+		called = true
+		if response.Code != http.StatusNoContent || !response.Flushed {
+			t.Errorf("saved notification before acknowledgement: status=%d flushed=%t", response.Code, response.Flushed)
+		}
+		if pools, err := ReadAPICreditPools(); err != nil || len(pools) != 1 {
+			t.Errorf("notification before reading persisted: %v", err)
+		}
+	}, noToken)
+	body, err := json.Marshal(extensionBody(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest("POST", "http://"+extensionAddress+"/v1/api-credits", strings.NewReader(string(body)))
+	request.Header.Set("Origin", ExtensionOrigins[0])
+	handler.ServeHTTP(response, request)
+	if !called {
+		t.Fatal("saved notification was not called")
+	}
+}
+
 func TestExtensionAmbiguousOrMissingLinkSavesUnlinked(t *testing.T) {
 	for _, accounts := range [][]Account{
 		nil,

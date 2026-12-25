@@ -213,7 +213,7 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 				http.Error(w, msgUnreadable, http.StatusBadRequest)
 				return
 			}
-			w.WriteHeader(http.StatusNoContent)
+			acknowledgeSavedReading(w)
 			for _, notify := range openAISaved {
 				if notify != nil {
 					notify()
@@ -245,10 +245,10 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 				http.Error(w, msgSaveFailed, http.StatusInternalServerError)
 				return
 			}
+			acknowledgeSavedReading(w)
 			if saved != nil {
 				saved(Result{Duet: true})
 			}
-			w.WriteHeader(http.StatusNoContent)
 			return
 		} else if r.URL.Path == "/v1/resets" {
 			var payload extensionResetsPayload
@@ -359,11 +359,19 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 				return
 			}
 		}
+		acknowledgeSavedReading(w)
 		if saved != nil {
 			saved(result)
 		}
-		w.WriteHeader(http.StatusNoContent)
 	})
+}
+
+// The reading is already durably saved. Flush the response before notifying
+// the tray; a slow refresh must not turn a successful save into a timeout.
+// Keep the existing synchronous callback ordering and bounds.
+func acknowledgeSavedReading(w http.ResponseWriter) {
+	w.WriteHeader(http.StatusNoContent)
+	_ = http.NewResponseController(w).Flush()
 }
 
 func parseNextCreditAt(value any) *time.Time {
