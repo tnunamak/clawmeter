@@ -194,6 +194,38 @@ func TestFailedPollFallsBackToSavedReadings(t *testing.T) {
 	}
 }
 
+func TestRateLimitedPollKeepsSavedBalanceAndReportsLimit(t *testing.T) {
+	now := time.Now().UTC()
+	store := &openaicredits.Store{Dir: t.TempDir()}
+	pool := strings.Repeat("e", 64)
+	if err := store.Save(openaicredits.Snapshot{Pool: pool, Name: "Synthetic org", Credits: &openaicredits.Credits{Currency: "USD", Balance: 10, ObservedAt: now, Grants: []openaicredits.Grant{}}}, now); err != nil {
+		t.Fatal(err)
+	}
+	limit := &provider.RateLimitError{RetryAfter: 8 * time.Minute}
+	for _, tc := range []struct {
+		name    string
+		sources []provider.Provider
+	}{
+		{"single", []provider.Provider{&fakeCodex{key: "first", err: limit}}},
+		{"after ordinary failure", []provider.Provider{&fakeCodex{key: "first", err: errors.New("synthetic unavailable")}, &fakeCodex{key: "second", err: errors.Join(errors.New("synthetic check"), limit)}}},
+		{"longest wait", []provider.Provider{&fakeCodex{key: "first", err: &provider.RateLimitError{RetryAfter: time.Minute}}, &fakeCodex{key: "second", err: limit}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := New(tc.sources, 11*time.Minute)
+			p.Store = store
+			data, err := p.FetchUsage(context.Background())
+			var got *provider.RateLimitError
+			if !errors.As(err, &got) || got.RetryAfter != limit.RetryAfter {
+				t.Fatalf("rate limit hidden by saved balance: %v", err)
+			}
+			if data == nil || len(data.APICreditBalances) != 1 || data.APICreditBalances[0].Balance != 10 ||
+				!data.APICreditBalances[0].ObservedAt.Equal(now) || !data.FetchedAt.Equal(now) {
+				t.Fatalf("saved balance or observation time changed: %+v", data)
+			}
+		})
+	}
+}
+
 func TestTwoLoginsShowOneOrganizationOnce(t *testing.T) {
 	now := time.Now().UTC()
 	pool := strings.Repeat("f", 64)
