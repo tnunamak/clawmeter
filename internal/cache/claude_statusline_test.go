@@ -245,3 +245,63 @@ func TestNotDueIsNeverSaved(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeStatuslineCannotLowerUsageInSamePeriod(t *testing.T) {
+	at := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	reset := at.Add(4 * time.Hour)
+	prior := &provider.UsageData{Provider: "claude", FetchedAt: at, PolledAt: at, Windows: []provider.UsageWindow{
+		{Name: "5h", Utilization: 55, ResetsAt: reset, ObservedAt: at, ObservationSource: "api"},
+	}}
+	next := at.Add(time.Minute)
+	incoming := &provider.UsageData{Provider: "claude", FetchedAt: next, Windows: []provider.UsageWindow{
+		{Name: "5h", Utilization: 40, ResetsAt: reset, ObservedAt: next, ObservationSource: "statusline"},
+	}}
+	merged, accepted := mergeClaudeStatusline(prior, incoming)
+	if len(accepted) != 0 || merged.Windows[0].Utilization != 55 || !merged.FetchedAt.Equal(at) {
+		t.Fatalf("lower passive reading accepted: utilization=%v accepted=%d age=%v", merged.Windows[0].Utilization, len(accepted), merged.FetchedAt)
+	}
+	// A successful later API correction is allowed to lower the number.
+	correction := incoming.Clone()
+	correction.Windows[0].ObservationSource = "api"
+	correction.PolledAt = next
+	if got := mergeClaudeFetch(prior, correction); got.Windows[0].Utilization != 40 {
+		t.Fatalf("API correction = %v, want 40", got.Windows[0].Utilization)
+	}
+	// A genuinely later reset is a new period even for passive data.
+	incoming.Windows[0].ResetsAt = reset.Add(5 * time.Hour)
+	if got, accepted := mergeClaudeStatusline(prior, incoming); got.Windows[0].Utilization != 40 || len(accepted) != 1 {
+		t.Fatalf("new period not accepted: utilization=%v accepted=%d", got.Windows[0].Utilization, len(accepted))
+	}
+}
+
+func TestClaudeResetJitterAcrossSecondKeepsNewerAPIReading(t *testing.T) {
+	at := time.Date(2026, 12, 24, 18, 0, 0, 0, time.UTC)
+	reset := at.Add(4*time.Hour + 157*time.Millisecond)
+	old := &provider.UsageData{Provider: "claude", FetchedAt: at, PolledAt: at, Windows: []provider.UsageWindow{
+		{Name: "5h", Utilization: 40, ResetsAt: reset, ObservedAt: at, ObservationSource: "api"},
+	}}
+	next := old.Clone()
+	next.FetchedAt = at.Add(time.Minute)
+	next.PolledAt = next.FetchedAt
+	next.Windows[0].ObservedAt = next.FetchedAt
+	next.Windows[0].ResetsAt = reset.Add(-169 * time.Millisecond)
+	next.Windows[0].Utilization = 55
+	if got := mergeClaudeFetch(old, next); got.Windows[0].Utilization != 55 {
+		t.Fatalf("newest jittered API reading = %v, want 55", got.Windows[0].Utilization)
+	}
+}
+
+func TestClaudeStatuslinePreservesLegacyPollAge(t *testing.T) {
+	at := time.Now().UTC()
+	old := &provider.UsageData{Provider: "claude", FetchedAt: at, Windows: []provider.UsageWindow{
+		{Name: "5h", Utilization: 40, ResetsAt: at.Add(time.Hour)},
+	}}
+	next := old.Clone()
+	next.FetchedAt = at.Add(time.Minute)
+	next.Windows[0].ObservationSource = "statusline"
+	next.Windows[0].Utilization = 45
+	merged, _ := mergeClaudeStatusline(old, next)
+	if got := merged.LastPolled(); !got.Equal(at) {
+		t.Fatalf("poll time = %s, want original legacy API age %s", got, at)
+	}
+}

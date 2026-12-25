@@ -131,9 +131,20 @@ func appendWithLock(dir string, results map[string]*provider.UsageData, now time
 			}
 			key := historyKey(reading)
 			if previous, ok := last[key]; ok {
-				if reading.ObservationSource != "" && (reading.ReadingTime.Before(previous.ReadingTime) ||
-					(!reading.ResetsAt.IsZero() && !previous.ResetsAt.IsZero() && reading.ResetsAt.Unix() < previous.ResetsAt.Unix())) {
-					continue
+				if reading.ObservationSource != "" {
+					if reading.ReadingTime.Before(previous.ReadingTime) {
+						continue
+					}
+					if !reading.ResetsAt.IsZero() && !previous.ResetsAt.IsZero() {
+						if reading.Provider == "claude" {
+							order := provider.CompareClaudeResetPeriod(reading.ResetsAt, previous.ResetsAt)
+							if order < 0 || (order == 0 && reading.ObservationSource == "statusline" && reading.UsedPercent < previous.UsedPercent) {
+								continue
+							}
+						} else if reading.ResetsAt.Unix() < previous.ResetsAt.Unix() {
+							continue
+						}
+					}
 				}
 				if sameUsage(previous, reading) && now.Sub(previous.RecordedAt) < time.Hour {
 					continue

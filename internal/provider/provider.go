@@ -911,13 +911,42 @@ func (u *UsageData) ResetPassedSinceFetch(now time.Time) bool {
 	return false
 }
 
+// CompareClaudeResetPeriod orders known reset times. Reports rounded to
+// seconds and API timestamps with fractions can differ by up to one second
+// within the same period. A zero reset cannot establish period ordering.
+func CompareClaudeResetPeriod(a, b time.Time) int {
+	if a.IsZero() || b.IsZero() {
+		return 0
+	}
+	if delta := a.Sub(b); delta > time.Second {
+		return 1
+	} else if delta < -time.Second {
+		return -1
+	}
+	return 0
+}
+
 // LastPolled is when the provider itself was last asked successfully, as
 // opposed to the Claude Code status line, whose updates move FetchedAt but
-// refresh only the windows they carry. Readings stored before PolledAt
-// existed, and status-line-only readings, fall back to FetchedAt.
+// refresh only the windows they carry. Legacy API-only readings fall back
+// to FetchedAt. A partial passive reading cannot establish a poll time.
 func (u *UsageData) LastPolled() time.Time {
 	if !u.PolledAt.IsZero() {
 		return u.PolledAt
+	}
+	if u.Provider == "claude" {
+		passive := false
+		var apiObserved time.Time
+		for _, w := range u.Windows {
+			if w.ObservationSource == "statusline" {
+				passive = true
+			} else if w.ObservationSource == "api" && w.ObservedAt.After(apiObserved) {
+				apiObserved = w.ObservedAt
+			}
+		}
+		if passive {
+			return apiObserved
+		}
 	}
 	return u.FetchedAt
 }
