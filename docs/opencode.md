@@ -57,10 +57,11 @@ When both routes fail, the status line names each failure and the step to run.
 | --- | --- | --- |
 | 5 hours | 5 hours, from first use | Yes, from average use since the window began |
 | 7 days | 7 days, resets Monday 00:00 UTC | Yes, from average use since the window began |
-| 1M (monthly) | Not published; OpenCode gives only the reset time | None; clawmeter shows use and reset only |
+| 1M (monthly) | Not published; assumed one calendar month until measured from two resets | Yes, from average use since the window began |
 
-A length worked out from the monthly reset time would be a guess, so clawmeter
-claims no length for the monthly window and makes no projection from it.
+OpenCode does not publish the monthly length. Clawmeter assumes the calendar
+month before the reset until it has seen two resets, and says so beside the
+forecast.
 
 A forecast needs a warm-up. The 5-hour forecast appears after 30 minutes, and
 the 7-day forecast after one hour. The one-hour cap on warm-up is shared by all
@@ -77,8 +78,7 @@ says what the budget counts, for example `Budget (all models)` or
 is shared with the workspace, where reaching it pauses model use for everyone, or
 whether it is pooled across members. OpenCode Console shows both.
 
-A budget has no published length, so its row has no forecast, like the monthly
-window. Spend over the limit is shown as it is, with `over cap`. For a per-model
+A budget has no published length, so its row has no forecast. Spend over the limit is shown as it is, with `over cap`. For a per-model
 budget, the spent figure is the most spent on any one model, so the row tracks
 the model nearest its limit.
 
