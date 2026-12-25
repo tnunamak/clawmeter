@@ -95,7 +95,8 @@ establish a 30-day interval.
 
 Each Claude source in `clawmeter status --json` and `clawmeter claude --json`
 carries `duet_bonus` (schema `$defs/duet_bonus`). A tool that runs Claude Duet
-work must start it only while `duet_dispatch_allowed` is `true`. While that work
+work must start it only while `duet_dispatch_allowed` is `true`, and must run at
+most one Duet job at a time per account. While that work
 runs, the tool must read the flag at least once a minute and stop the work
 within a minute of the flag turning `false`. Clawmeter can't stop running work;
 its margin holds only under this contract.
@@ -129,14 +130,15 @@ left out, when the reading is missing, 3 minutes old or older
 followed by a claude.ai sign-out. It is also `false` on a live reading when the
 weekly reset time is unknown, within 5 minutes of the promotion's end, when
 claude.ai marks the bonus unavailable, or when the spendable balance (the weekly
-remainder, or the daily remainder if smaller) is $50 (`margin_usd`) or less.
+remainder, or the daily remainder if smaller) is $15 (`margin_usd`) or less.
 `reason` names the cause.
 
-The $50 margin is the assumed worst-case spend over the longest time Duet can
-run on one reading: 3 minutes of reading age, plus 1 minute to recheck, plus
-1 minute to stop. That is 5 minutes × $5 a minute per session × 2 concurrent
-sessions. $5 a minute is an uncached 200k-token Claude Opus 5.5 prompt every
-12 seconds.
+The $15 margin covers one Duet job over the longest time Duet can run on one
+reading: 3 minutes of reading age, plus 1 minute to recheck, plus 1 minute to
+stop. At the highest spend seen so far, about $2.30 a minute, one job spends
+about $12 in those 5 minutes. Two jobs at that rate spend about $23, which can
+pass $0 and use plan limits, so the margin does not cover a second job at the
+same time. The amount is interim while spend per job is measured.
 
 When the browser closes, claude.ai stops answering, or the Clawmeter app
 stops, no new reading arrives. Within 3 minutes the flag turns `false` and
@@ -159,6 +161,9 @@ The response follows [`diagnose-v1.schema.json`](schemas/diagnose-v1.schema.json
 Diagnosing one provider performs a live probe through Clawmeter's normal quota-fetch path
 when its setup is ready, even if normal polling is disabled. Diagnosing `all` probes only
 providers Clawmeter would normally poll and reports setup state for the others.
+Claude is asked at most once per login every 4 minutes on one machine. A probe within that
+time sends nothing and reports `attempted: false` with outcome `skipped`. A good reading
+from a probe is saved, so `clawmeter status` and the tray show it.
 
 Diagnostic output is designed for local troubleshooting and issue reports. It includes
 quota percentages, reset times, balance remaining values, and reset-credit counts that

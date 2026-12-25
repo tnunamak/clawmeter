@@ -33,6 +33,14 @@ const (
 // usageEndpoint is a variable so tests can point it at a local server.
 var usageEndpoint = usageURL
 
+// requestSpacing is the least time between two usage requests with one login,
+// whoever on this machine sends them. The service gives each login a small
+// allowance, which Claude Code and other tools signed in to the account also
+// use, and refuses the rest with a 429. It is four fifths of the default poll
+// interval, so a tray running alone still asks on every tick. Tests set it to
+// zero to ask without waiting.
+var requestSpacing = 4 * time.Minute
+
 // Provider implements the provider.Provider interface for Anthropic/Claude.
 type Provider struct {
 	cfg                        config.ProviderConfig
@@ -345,8 +353,13 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 
 	client := &http.Client{Timeout: timeout}
 	duetOrg, duetLogin := p.ClaudeOrganizationUUID(), p.SourceRevision()
+	sent, err := provider.ClaimRequest(ctx, "claude-usage", creds.AccessToken(), requestSpacing)
+	if err != nil {
+		return nil, err
+	}
 	requestedAt := time.Now()
 	resp, err := client.Do(req)
+	sent(err)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}

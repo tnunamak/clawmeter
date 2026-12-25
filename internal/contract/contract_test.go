@@ -97,6 +97,10 @@ func TestDiagnoseV1FixturesMatchGoContract(t *testing.T) {
 }
 
 func TestEmittedDiagnosticsMatchPublishedSchema(t *testing.T) {
+	// A diagnostic saves its reading, so keep it out of the user's cache.
+	for _, key := range []string{"HOME", "XDG_CACHE_HOME", "LOCALAPPDATA"} {
+		t.Setenv(key, t.TempDir())
+	}
 	now := time.Date(2026, 7, 16, 18, 0, 0, 0, time.UTC)
 	providers := []provider.Provider{
 		&contractProvider{name: "success", ready: true, data: &provider.UsageData{

@@ -380,3 +380,173 @@ func TestSharedCacheKeepsAFailedSourcesErrorBesideAPublishedOne(t *testing.T) {
 		t.Fatalf("expired source = %#v, want its login-expired error, not the old clean cache entry", got)
 	}
 }
+
+// notDueStub is a source whose login another process asked about a moment ago,
+// and which may have published its answer while this command was fetching.
+type notDueStub struct {
+	sharedStub
+	publish func()
+}
+
+func (p notDueStub) FetchUsage(context.Context) (*provider.UsageData, error) {
+	*p.fetches++
+	if p.publish != nil {
+		p.publish()
+	}
+	return nil, &provider.NotDueError{Next: time.Now().Add(time.Minute)}
+}
+
+// A source that was not asked again shows the last reading as it is, with its
+// true age and no word of a refusal, and prefers what the other process has
+// published since. Only a reading from before a reset is called stale.
+func TestSharedCacheShowsTheLastReadingWhenTheSourceIsNotDue(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	reading := func(at, resets time.Time, used float64) *provider.UsageData {
+		return &provider.UsageData{Provider: "claude", SourceID: "default", FetchedAt: at,
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: used, ResetsAt: resets}}}
+	}
+	for _, tc := range []struct {
+		name      string
+		cached    *provider.UsageData
+		published *provider.UsageData
+		wantUsed  float64
+		wantStale bool
+	}{
+		{"kept", reading(now.Add(-6*time.Minute), now.Add(time.Hour), 42), nil, 42, false},
+		{"published meanwhile", reading(now.Add(-6*time.Minute), now.Add(time.Hour), 42), reading(now, now.Add(time.Hour), 55), 55, false},
+		{"before a reset", reading(now.Add(-time.Minute), now.Add(-30*time.Second), 100), nil, 100, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			useUsageCacheTestDir(t, time.Second)
+			seedSharedCache(t, tc.cached.FetchedAt, map[string]*provider.UsageData{"claude": tc.cached}, map[string]string{"claude": "rev-1"})
+			fetches := 0
+			p := notDueStub{sharedStub: sharedStub{name: "claude", id: "default", revision: "rev-1", fetches: &fetches}}
+			if tc.published != nil {
+				p.publish = func() {
+					if err := cache.UpdateProvider("claude", tc.published, "rev-1"); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			result, entry, fetched, err := fetchProvidersSharedCache(context.Background(), []provider.Provider{p}, &config.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if applySourceFallbacks([]provider.Provider{p}, result, entry) {
+				t.Error("a request that was not sent counts as a failure")
+			}
+			got := result.Results["claude"]
+			if got == nil || got.Error != "" || len(got.Windows) != 1 || got.Windows[0].Utilization != tc.wantUsed || got.Stale != tc.wantStale {
+				t.Fatalf("shown = %#v, want %v%% stale=%v", got, tc.wantUsed, tc.wantStale)
+			}
+			if data := fetched["claude"]; data != nil && data.Error == "" {
+				t.Fatalf("history would record %#v, which was not observed", data)
+			}
+		})
+	}
+}
+
+// Every reading says when it was taken and how old it is, fresh or stale, in
+// both layouts. A window older than the rest is named with its own age.
+func TestStatusAlwaysSaysHowOldAReadingIs(t *testing.T) {
+	now := time.Now()
+	for _, stale := range []bool{false, true} {
+		data := &provider.UsageData{Provider: "claude", Stale: stale, FetchedAt: now.Add(-3 * time.Minute), Windows: []provider.UsageWindow{
+			{Name: "5h", Utilization: 12, ResetsAt: now.Add(time.Hour), ObservedAt: now.Add(-3 * time.Minute)},
+			{Name: "7d Fable", Utilization: 7, ResetsAt: now.Add(30 * time.Hour), ObservedAt: now.Add(-11 * time.Minute)},
+		}}
+		pf := ProviderFormatter{Name: "claude", Display: "Claude", Data: data}
+		color := strings.Join((&MultiProviderOutput{Providers: []ProviderFormatter{pf}}).buildView(now).colorTable(), "\n")
+		for layout, text := range map[string]string{"plain": pf.FormatPlain(), "color": color} {
+			if !strings.Contains(text, "updated "+data.FetchedAt.Local().Format("15:04")+", 3m ago; 7d Fable 11m ago") {
+				t.Errorf("stale=%v %s output has no age: %q", stale, layout, text)
+			}
+		}
+	}
+}
+
+// recordedHistory returns every history line saved so far.
+func recordedHistory(t *testing.T) string {
+	t.Helper()
+	dir, err := cache.Path("history")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines strings.Builder
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines.Write(data)
+	}
+	return lines.String()
+}
+
+// A full status or check that was not due shows the last reading, does not record
+// it in history as a new observation, and never saves "asked a moment ago".
+func TestFetchAllWhenTheSourceIsNotDue(t *testing.T) {
+	now := time.Now()
+	last := &provider.UsageData{Provider: "claude", SourceID: "default", FetchedAt: now.Add(-6 * time.Minute),
+		Windows: []provider.UsageWindow{{Name: "5h", Utilization: 42, ResetsAt: now.Add(time.Hour)}}}
+	for _, tc := range []struct {
+		name, savedLogin string
+		wantShown        bool
+	}{{"same login", "rev-1", true}, {"login renewed since", "rev-0", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			useUsageCacheTestDir(t, time.Second)
+			seedSharedCache(t, last.FetchedAt, map[string]*provider.UsageData{"claude": last}, map[string]string{"claude": tc.savedLogin})
+			fetches := 0
+			registry := provider.NewRegistry()
+			if err := registry.Register(notDueStub{sharedStub: sharedStub{name: "claude", id: "default", revision: "rev-1", fetches: &fetches}}); err != nil {
+				t.Fatal(err)
+			}
+			result := fetchAllAndSave(context.Background(), registry, config.DefaultConfig())
+			got := result.Results["claude"]
+			if shown := got.Error == "" && !got.Stale && len(got.Windows) == 1; shown != tc.wantShown {
+				t.Fatalf("shown = %+v", got)
+			}
+			if recordedHistory(t) != "" {
+				t.Error("a reading that was not observed is in history")
+			}
+			entry, err := cache.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if provider.IsNotDue(entry.ProviderData["claude"]) {
+				t.Error("the not-due result was saved")
+			}
+			if got := entry.CoversCurrent([]string{"claude"}, map[string]string{"claude": "rev-1"}); got != tc.wantShown {
+				t.Errorf("the next status is answered from the cache = %v, want %v", got, tc.wantShown)
+			}
+		})
+	}
+
+	// The control: an observed reading is recorded where the test looks.
+	useUsageCacheTestDir(t, time.Second)
+	fetches := 0
+	registry := provider.NewRegistry()
+	if err := registry.Register(sharedStub{name: "claude", id: "default", revision: "rev-1", fetches: &fetches, utilization: 9}); err != nil {
+		t.Fatal(err)
+	}
+	fetchAllAndSave(context.Background(), registry, config.DefaultConfig())
+	if recordedHistory(t) == "" {
+		t.Fatal("control: an observed reading is not in history")
+	}
+}
+
+// After the clock is set back, a reading's time is in the future. The label says
+// so instead of calling the reading new.
+func TestStatusSaysWhenAReadingIsFromTheFuture(t *testing.T) {
+	now := time.Now()
+	for ahead, future := range map[time.Duration]bool{2 * time.Hour: true, time.Second: false} {
+		label := updatedLabel(&provider.UsageData{FetchedAt: now.Add(ahead)}, nil, now)
+		if strings.Contains(label, "in the future") != future || strings.Contains(label, "just now") == future {
+			t.Errorf("%v ahead: %q", ahead, label)
+		}
+	}
+}

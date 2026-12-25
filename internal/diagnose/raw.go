@@ -36,10 +36,10 @@ func Raw(ctx context.Context, providers []provider.Provider) RawOutput {
 			out.Sources = append(out.Sources, src)
 			continue
 		}
-		_, _ = provider.FetchSource(ctx, p)
+		_, _ = fetchAndShare(ctx, p)
 		raw := reporter.LastRawResponse()
 		if raw == nil {
-			src.Note = "no request made (rate-limit backoff active or credentials unavailable)"
+			src.Note = "no request made (asked a moment ago, rate-limit backoff active or credentials unavailable)"
 		} else {
 			fetchedAt := raw.FetchedAt
 			src.HTTPStatus, src.FetchedAt, src.RetryAfter = raw.Status, &fetchedAt, raw.RetryAfter

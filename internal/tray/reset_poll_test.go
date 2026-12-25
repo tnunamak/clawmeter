@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tnunamak/clawmeter/internal/cache"
 	"github.com/tnunamak/clawmeter/internal/config"
 	"github.com/tnunamak/clawmeter/internal/provider"
 	"github.com/tnunamak/clawmeter/internal/status"
@@ -22,7 +23,7 @@ func TestResetPollAtKeepsAPollStillAhead(t *testing.T) {
 			{Name: "5h", ResetsAt: now.Add(-10 * time.Second)},
 		}},
 	}
-	got, ok := resetPollAt(results, nil, nil, now)
+	got, ok := resetPollAt(results, nil, nil, nil, now)
 	if want := now.Add(20 * time.Second); !ok || !got.Equal(want) {
 		t.Fatalf("resetPollAt = %v, %v; want %v, true", got, ok, want)
 	}
@@ -43,7 +44,7 @@ func TestResetPollAtFollowsTheEarliestPollAhead(t *testing.T) {
 		"absent": nil,
 	}
 	servedAt := map[string]time.Time{"claude": now, "codex": now}
-	got, ok := resetPollAt(results, servedAt, nil, now)
+	got, ok := resetPollAt(results, servedAt, nil, nil, now)
 	if want := now.Add(time.Hour + resetPollDelay); !ok || !got.Equal(want) {
 		t.Fatalf("resetPollAt = %v, %v; want %v, true", got, ok, want)
 	}
@@ -59,11 +60,11 @@ func TestResetPollAtSpacesAFuturePollFromTheLastFetch(t *testing.T) {
 	}
 	// The poll time is 10 s ahead, but the last fetch began at now.
 	servedAt := map[string]time.Time{"claude": now}
-	got, ok := resetPollAt(results, servedAt, nil, now)
+	got, ok := resetPollAt(results, servedAt, nil, nil, now)
 	if want := now.Add(resetPollDelay); !ok || !got.Equal(want) {
 		t.Fatalf("resetPollAt = %v, %v; want %v, true, the end of the spacing", got, ok, want)
 	}
-	if due := dueResetSources(results, servedAt, nil, now); len(due) != 0 {
+	if due := dueResetSources(results, servedAt, nil, nil, now); len(due) != 0 {
 		t.Fatalf("dueResetSources = %v; want none inside the spacing", due)
 	}
 }
@@ -78,7 +79,7 @@ func TestResetPollAtWithEveryPollServed(t *testing.T) {
 		}},
 	}
 	servedAt := map[string]time.Time{"claude": now}
-	if got, ok := resetPollAt(results, servedAt, nil, now); ok {
+	if got, ok := resetPollAt(results, servedAt, nil, nil, now); ok {
 		t.Fatalf("resetPollAt = %v; want none, since the fetch at now is at or past every poll time", got)
 	}
 }
@@ -91,7 +92,7 @@ func TestDueResetSourcesNamesOnlyPollsThatHaveCome(t *testing.T) {
 		"absent":  nil,
 		"unknown": {Windows: []provider.UsageWindow{{Name: "5h"}}},
 	}
-	got := dueResetSources(results, nil, nil, now)
+	got := dueResetSources(results, nil, nil, nil, now)
 	if len(got) != 1 || !got["due"] {
 		t.Fatalf("dueResetSources = %v, want only due", got)
 	}
@@ -113,7 +114,7 @@ func TestDueResetSourcesSkipsASourceFetchedAfterItsPoll(t *testing.T) {
 		"served":  poll,
 		"earlier": poll.Add(-time.Second),
 	}
-	got := dueResetSources(results, servedAt, nil, now)
+	got := dueResetSources(results, servedAt, nil, nil, now)
 	if got["served"] || !got["earlier"] || !got["never"] || len(got) != 2 {
 		t.Fatalf("dueResetSources = %v, want earlier and never", got)
 	}
@@ -127,7 +128,7 @@ func TestDueResetSourcesSkipsASourceInFailureBackoff(t *testing.T) {
 		"claude": {Windows: []provider.UsageWindow{{Name: "5h", ResetsAt: now.Add(-time.Minute)}}},
 	}
 	gate := provider.NewFailureGate()
-	if got := dueResetSources(results, nil, gate, now); !got["claude"] {
+	if got := dueResetSources(results, nil, nil, gate, now); !got["claude"] {
 		t.Fatalf("dueResetSources = %v before any failure, want claude", got)
 	}
 	for i := 0; i < 3; i++ {
@@ -136,7 +137,7 @@ func TestDueResetSourcesSkipsASourceInFailureBackoff(t *testing.T) {
 	if !gate.InBackoff("claude") {
 		t.Fatal("three failures did not start a backoff")
 	}
-	if got := dueResetSources(results, nil, gate, now); len(got) != 0 {
+	if got := dueResetSources(results, nil, nil, gate, now); len(got) != 0 {
 		t.Fatalf("dueResetSources = %v during backoff, want none", got)
 	}
 }
@@ -164,7 +165,7 @@ func TestResetPollAtCatchesUpAtOnceOrAfterTheSpacing(t *testing.T) {
 			if !tc.servedAt.IsZero() {
 				servedAt["claude"] = tc.servedAt
 			}
-			got, ok := resetPollAt(results, servedAt, nil, now)
+			got, ok := resetPollAt(results, servedAt, nil, nil, now)
 			if !ok || !got.Equal(tc.want) {
 				t.Fatalf("resetPollAt = %v, %v; want %v, true", got, ok, tc.want)
 			}
@@ -180,7 +181,7 @@ func TestResetPollAtNeedsNoCatchUpAfterAFetchPastThePoll(t *testing.T) {
 		"claude": {Windows: []provider.UsageWindow{{Name: "5h", ResetsAt: now.Add(-31 * time.Second)}}},
 	}
 	servedAt := map[string]time.Time{"claude": now.Add(-time.Second)}
-	if got, ok := resetPollAt(results, servedAt, nil, now); ok {
+	if got, ok := resetPollAt(results, servedAt, nil, nil, now); ok {
 		t.Fatalf("resetPollAt = %v; want none, since the fetch began at the poll time", got)
 	}
 }
@@ -254,6 +255,10 @@ type resetPollStub struct {
 	fetches *atomic.Int32
 	started chan<- struct{}
 	hold    <-chan struct{}
+	// usage replaces the default reading when set.
+	usage func() (*provider.UsageData, error)
+	// login names the login the source has now, when set.
+	login func() string
 }
 
 func (p resetPollStub) Name() string         { return p.name }
@@ -261,6 +266,13 @@ func (p resetPollStub) DisplayName() string  { return p.name }
 func (p resetPollStub) Description() string  { return "" }
 func (p resetPollStub) DashboardURL() string { return "" }
 func (p resetPollStub) IsConfigured() bool   { return true }
+
+func (p resetPollStub) SourceRevision() string {
+	if p.login == nil {
+		return ""
+	}
+	return p.login()
+}
 
 func (p resetPollStub) FetchUsage(ctx context.Context) (*provider.UsageData, error) {
 	p.fetches.Add(1)
@@ -275,6 +287,9 @@ func (p resetPollStub) FetchUsage(ctx context.Context) (*provider.UsageData, err
 		case <-p.hold:
 		case <-ctx.Done():
 		}
+	}
+	if p.usage != nil {
+		return p.usage()
 	}
 	return &provider.UsageData{
 		Provider:  p.name,
@@ -449,7 +464,7 @@ func TestResetPollFiresOnlyTheSourcesPastTheirSpacing(t *testing.T) {
 	// The next owed poll is beta's spacing end, 25 s after t0.
 	r.mu.Lock()
 	s.mu.Lock()
-	at, ok := resetPollAt(s.lastResults, r.servedAt, s.failureGate, t0)
+	at, ok := resetPollAt(s.lastResults, r.servedAt, nil, s.failureGate, t0)
 	s.mu.Unlock()
 	r.mu.Unlock()
 	if want := t0.Add(resetPollDelay - 5*time.Second); !ok || !at.Equal(want) {
@@ -512,5 +527,156 @@ func TestRunStampsAFetchWithItsStart(t *testing.T) {
 	r.mu.Unlock()
 	if !ok || !served.Equal(t0) {
 		t.Fatalf("alpha's fetch stamped %v (recorded %v), want %v, when it began", served, ok, t0)
+	}
+}
+
+// A reset poll that sent nothing, because the login was asked about just before
+// the reset, has not served the reset. The tray keeps its last reading as it is,
+// polls again as soon as the login may be asked, and reads the new window then.
+func TestResetPollThatWasNotDueIsStillOwed(t *testing.T) {
+	t0 := time.Now().Round(0)
+	clock := newFakeClock(t0)
+	reset := t0.Add(-resetPollDelay)
+	next := t0.Add(150 * time.Second)
+	var fetches atomic.Int32
+	r := newResetPollFixture(t, clock, map[string]*provider.UsageData{
+		"claude": {Provider: "claude", FetchedAt: reset.Add(-time.Minute), Windows: []provider.UsageWindow{{Name: "7d All", Utilization: 98, ResetsAt: reset}}},
+	}, resetPollStub{name: "claude", fetches: &fetches, usage: func() (*provider.UsageData, error) {
+		if clock.now().Before(next) {
+			return nil, &provider.NotDueError{Next: next}
+		}
+		return &provider.UsageData{Provider: "claude", FetchedAt: clock.now(),
+			Windows: []provider.UsageWindow{{Name: "7d All", Utilization: 1, ResetsAt: reset.Add(7 * 24 * time.Hour)}}}, nil
+	}})
+	asked := reset.Add(-time.Minute)
+	r.servedAt = map[string]time.Time{"claude": asked}
+	state := func() (reading *provider.UsageData, poll time.Time, gen uint64) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.resetPoll != nil {
+			r.resetPoll.Stop() // the test fires it by hand
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		poll, _ = resetPollAt(s.lastResults, r.servedAt, r.notBefore, s.failureGate, clock.now())
+		return s.lastResults["claude"], poll, r.resetGen
+	}
+
+	r.fireResetPoll(1)
+	reading, poll, gen := state()
+	if fetches.Load() != 1 || !poll.Equal(next) {
+		t.Fatalf("after %d fetches the next reset poll is at %v, want %v", fetches.Load(), poll, next)
+	}
+	if reading == nil || reading.Error != "" || reading.Stale || len(reading.Windows) != 1 || reading.Windows[0].Utilization != 98 {
+		t.Fatalf("reading = %+v, want the last one, unchanged", reading)
+	}
+
+	clock.set(next)
+	r.fireResetPoll(gen)
+	reading, poll, _ = state()
+	if fetches.Load() != 2 || reading.Windows[0].Utilization != 1 {
+		t.Fatalf("after %d fetches the reading is %+v, want the new window", fetches.Load(), reading)
+	}
+	if want := reset.Add(7*24*time.Hour + resetPollDelay); !poll.Equal(want) {
+		t.Fatalf("next reset poll at %v, want %v", poll, want)
+	}
+}
+
+// A poll that sent nothing is not a failed poll. After two real failures it must
+// not be the third, which would start a backoff.
+func TestNotDueDoesNotCountAsAFailedPoll(t *testing.T) {
+	clock := newFakeClock(time.Now())
+	var fetches atomic.Int32
+	r := newResetPollFixture(t, clock, nil, resetPollStub{name: "claude", fetches: &fetches, usage: func() (*provider.UsageData, error) {
+		return nil, &provider.NotDueError{Next: clock.now().Add(time.Minute)}
+	}})
+	gate := s.failureGate
+	for range 2 {
+		gate.ShouldSurfaceError("claude", false)
+	}
+	r.refresh(false)
+	if fetches.Load() != 1 || gate.InBackoff("claude") {
+		t.Fatalf("after %d fetches, in backoff = %v", fetches.Load(), gate.InBackoff("claude"))
+	}
+	if gate.ShouldSurfaceError("claude", false); !gate.InBackoff("claude") {
+		t.Fatal("control: a third real failure did not start a backoff")
+	}
+}
+
+// The login changes while the tray is asking, and another process asked with the
+// new login a moment ago. The tray and the shared cache then show the new login's
+// reading, or none, and never the old login's.
+func TestLoginChangedWhileTheTrayAsksAndTheNewLoginIsNotDue(t *testing.T) {
+	now := time.Now().Round(0)
+	reading := func(age time.Duration, used float64) *provider.UsageData {
+		return &provider.UsageData{Provider: "claude", SourceID: "default", FetchedAt: now.Add(-age),
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: used, ResetsAt: now.Add(time.Hour)}}}
+	}
+	for _, tc := range []struct {
+		name      string
+		old       *provider.UsageData
+		published *provider.UsageData
+	}{
+		{"new login published", reading(6*time.Minute, 10), reading(2*time.Minute, 90)},
+		{"old login read later", reading(time.Minute, 10), reading(2*time.Minute, 90)},
+		{"nothing published yet", reading(6*time.Minute, 10), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var fetches atomic.Int32
+			var switched atomic.Bool
+			r := newResetPollFixture(t, newFakeClock(now), map[string]*provider.UsageData{"claude": tc.old}, resetPollStub{
+				name: "claude", fetches: &fetches,
+				login: func() string {
+					if switched.Load() {
+						return "new"
+					}
+					return "old"
+				},
+				usage: func() (*provider.UsageData, error) {
+					if !switched.Swap(true) {
+						return reading(0, 10), nil // the old login's answer
+					}
+					return nil, &provider.NotDueError{Next: now.Add(time.Minute)}
+				},
+			})
+			s.mu.Lock()
+			s.lastSourceRevisions = map[string]string{"claude": "old"}
+			s.mu.Unlock()
+			saved, login := tc.old, "old"
+			if tc.published != nil {
+				saved, login = tc.published, "new"
+			}
+			if err := cache.UpdateProvider("claude", saved, login); err != nil {
+				t.Fatal(err)
+			}
+
+			r.refresh(true)
+			if fetches.Load() != 2 {
+				t.Fatalf("%d fetches, want one for each login", fetches.Load())
+			}
+			s.mu.Lock()
+			shown, shownLogin := s.lastResults["claude"], s.lastSourceRevisions["claude"]
+			s.mu.Unlock()
+			entry, err := cache.Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			shared := entry.ProviderData["claude"]
+			if shownLogin != "new" {
+				t.Fatalf("tray shows login %q, want new", shownLogin)
+			}
+			if tc.published == nil {
+				if !provider.IsNotDue(shown) || len(shown.Windows) != 0 || shared != nil {
+					t.Fatalf("tray = %+v, cache = %+v, want no reading", shown, shared)
+				}
+				return
+			}
+			if shown == nil || shown.Error != "" || shown.Stale || len(shown.Windows) != 1 || shown.Windows[0].Utilization != 90 {
+				t.Fatalf("tray = %+v, want the new login's 90%%", shown)
+			}
+			if shared == nil || len(shared.Windows) != 1 || shared.Windows[0].Utilization != 90 || entry.SourceRevisions["claude"] != "new" {
+				t.Fatalf("cache = %+v of login %q, want the new login's 90%%", shared, entry.SourceRevisions["claude"])
+			}
+		})
 	}
 }

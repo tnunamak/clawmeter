@@ -146,10 +146,24 @@ func Write(result *provider.MultiFetchResult) error {
 	}
 	defer unlock()
 	entry := Entry{FetchedAt: result.FetchedAt}
+	entry.ProviderData = make(map[string]*provider.UsageData, len(result.Results))
 	for name, data := range result.Results {
-		putProvider(&entry, name, data, result.SourceRevisions[name])
+		// "Asked a moment ago" is no reading and no failure. Saved, it would
+		// answer every process for a poll interval.
+		if !provider.IsNotDue(data) {
+			putProvider(&entry, name, data, result.SourceRevisions[name])
+		}
 	}
 	if prior, err := Read(); err == nil {
+		for name, data := range result.Results {
+			if !provider.IsNotDue(data) {
+				continue
+			}
+			// The process that did ask may have published its reading by now.
+			if old := sameClaudeSource(prior, name, data, result.SourceRevisions[name]); goodReading(old) {
+				putProvider(&entry, name, old, result.SourceRevisions[name])
+			}
+		}
 		for name, data := range entry.ProviderData {
 			if old := sameClaudeSource(prior, name, data, entry.SourceRevisions[name]); old != nil {
 				entry.ProviderData[name] = mergeClaudeFetch(old, data)
@@ -162,23 +176,30 @@ func Write(result *provider.MultiFetchResult) error {
 			}
 		}
 	}
-	if entry.ProviderData == nil {
-		entry.ProviderData = result.Results
-	}
 	if err := writeEntry(entry); err != nil {
 		return err
 	}
 	// Consumers drawing this refresh should see the same reconciled windows
 	// as cache-only consumers, not the losing in-flight fetch.
-	for name := range result.Results {
-		result.Results[name] = entry.ProviderData[name]
+	for name, data := range result.Results {
+		if !provider.IsNotDue(data) || sameClaudeSource(&entry, name, data, result.SourceRevisions[name]) != nil {
+			result.Results[name] = entry.ProviderData[name]
+		}
 	}
 	return nil
+}
+
+// goodReading reports whether data is a reading worth showing, with no error.
+func goodReading(data *provider.UsageData) bool {
+	return data != nil && data.Error == "" && data.HasPresentableUsage()
 }
 
 // UpdateProvider merges one locally observed provider source without extending
 // the freshness lifetime of the other providers in the cache.
 func UpdateProvider(name string, data *provider.UsageData, sourceRevision string) error {
+	if provider.IsNotDue(data) {
+		return nil // no reading and no failure; see Write
+	}
 	writeMu.Lock()
 	defer writeMu.Unlock()
 	unlock, err := lockUsageWrite(usageWriteWait)

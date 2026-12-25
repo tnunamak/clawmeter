@@ -2054,3 +2054,42 @@ func TestTrayRateLimitNeverStartsFailureGateBackoff(t *testing.T) {
 		t.Fatal("control: repeated non-429 failures did not start a backoff")
 	}
 }
+
+// A source that was not asked, because another process asked a moment ago,
+// keeps its last reading, or the one published meanwhile, without a refusal
+// note. With no reading at all it shows why.
+func TestTrayKeepsItsReadingWhenASourceIsNotDue(t *testing.T) {
+	scopeUserDirs(t.TempDir(), func(key, value string) error { t.Setenv(key, value); return nil })
+	now := time.Now()
+	p := sourceMenuTestProvider{id: "work", revision: "work-revision"}
+	name := provider.SourceKey(p)
+	configured := []provider.Provider{p}
+	current := providerSourceRevisions(configured)
+	reading := func(age time.Duration, used float64) *provider.UsageData {
+		return &provider.UsageData{Provider: "claude", SourceID: "work", FetchedAt: now.Add(-age),
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: used}}}
+	}
+	run := func(prior map[string]*provider.UsageData) (*provider.MultiFetchResult, map[string]*provider.UsageData) {
+		t.Helper()
+		notDue := (&provider.NotDueError{Next: now.Add(time.Minute)}).Error()
+		result := &provider.MultiFetchResult{Results: map[string]*provider.UsageData{name: {Provider: "claude", SourceID: "work", Error: notDue}}, SourceRevisions: current}
+		skipped := map[string]*provider.UsageData{}
+		keepNotDue(result, skipped, prior, cloneSourceRevisions(current), configured)
+		return result, skipped
+	}
+
+	if result, skipped := run(map[string]*provider.UsageData{}); result.Results[name] == nil || len(skipped) != 0 {
+		t.Fatalf("with no reading: results=%v skipped=%v", result.Results, skipped)
+	}
+	result, skipped := run(map[string]*provider.UsageData{name: reading(3*time.Minute, 30)})
+	if got := skipped[name]; result.Results[name] != nil || got == nil || got.Stale || got.Windows[0].Utilization != 30 {
+		t.Fatalf("kept reading = %#v", got)
+	}
+	if err := cache.UpdateProvider(name, reading(0, 40), p.revision); err != nil {
+		t.Fatal(err)
+	}
+	_, skipped = run(map[string]*provider.UsageData{name: reading(3*time.Minute, 30)})
+	if got := skipped[name]; got == nil || got.Windows[0].Utilization != 40 {
+		t.Fatalf("published reading not adopted: %#v", got)
+	}
+}

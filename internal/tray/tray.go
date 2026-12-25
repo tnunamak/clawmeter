@@ -2028,11 +2028,13 @@ type usageRefresher struct {
 	finished     func(at time.Time)
 	// resetPoll polls again just after the next window reset. resetGen counts the
 	// arms, so a timer that fires after a newer arm finds an old generation and
-	// does nothing. servedAt holds when each source's latest fetch started. All
-	// three are guarded by mu.
+	// does nothing. servedAt holds when each source's latest fetch started, and
+	// notBefore when a source whose latest fetch sent nothing may be asked again.
+	// All four are guarded by mu.
 	resetPoll *time.Timer
 	resetGen  uint64
 	servedAt  map[string]time.Time
+	notBefore map[string]time.Time
 }
 
 // refresh polls now unless another refresh is running; it reports false then.
@@ -2063,10 +2065,11 @@ const resetPollDelay = 30 * time.Second
 // or after. A fetch may not start less than resetPollDelay after the source's last
 // fetch began, so an owed time that falls sooner is pushed back to that point. The
 // spacing keeps a reading that keeps reporting a just-passed reset from making the
-// tray fetch back to back. A source in failure backoff is left out, because the
+// tray fetch back to back. A source that was not due waits until its notBefore
+// time, since it would send nothing sooner. A source in failure backoff is left out, because the
 // failure gate, not the reset poll, decides when it is asked again. The caller
 // holds s.mu, which guards gate.
-func resetFetchTimes(results map[string]*provider.UsageData, servedAt map[string]time.Time, gate *provider.FailureGate) map[string]time.Time {
+func resetFetchTimes(results map[string]*provider.UsageData, servedAt, notBefore map[string]time.Time, gate *provider.FailureGate) map[string]time.Time {
 	fetchAt := make(map[string]time.Time)
 	for name, data := range results {
 		if data == nil || (gate != nil && gate.InBackoff(name)) {
@@ -2092,6 +2095,9 @@ func resetFetchTimes(results map[string]*provider.UsageData, servedAt map[string
 		if fetched && served.Add(resetPollDelay).After(owed) {
 			owed = served.Add(resetPollDelay)
 		}
+		if notBefore[name].After(owed) {
+			owed = notBefore[name]
+		}
 		fetchAt[name] = owed
 	}
 	return fetchAt
@@ -2100,9 +2106,9 @@ func resetFetchTimes(results map[string]*provider.UsageData, servedAt map[string
 // dueResetSources names the sources whose owed fetch (see resetFetchTimes) is no
 // later than now, so the reset poll fetches them now. The caller holds s.mu, which
 // guards gate.
-func dueResetSources(results map[string]*provider.UsageData, servedAt map[string]time.Time, gate *provider.FailureGate, now time.Time) map[string]bool {
+func dueResetSources(results map[string]*provider.UsageData, servedAt, notBefore map[string]time.Time, gate *provider.FailureGate, now time.Time) map[string]bool {
 	due := make(map[string]bool)
-	for name, at := range resetFetchTimes(results, servedAt, gate) {
+	for name, at := range resetFetchTimes(results, servedAt, notBefore, gate) {
 		if !at.After(now) {
 			due[name] = true
 		}
@@ -2113,10 +2119,10 @@ func dueResetSources(results map[string]*provider.UsageData, servedAt map[string
 // resetPollAt returns when the reset poll should next run, and false when no fetch
 // is owed. An owed fetch that is already due reports now. The caller holds s.mu,
 // which guards gate.
-func resetPollAt(results map[string]*provider.UsageData, servedAt map[string]time.Time, gate *provider.FailureGate, now time.Time) (time.Time, bool) {
+func resetPollAt(results map[string]*provider.UsageData, servedAt, notBefore map[string]time.Time, gate *provider.FailureGate, now time.Time) (time.Time, bool) {
 	var next time.Time
 	ok := false
-	for _, at := range resetFetchTimes(results, servedAt, gate) {
+	for _, at := range resetFetchTimes(results, servedAt, notBefore, gate) {
 		if at.Before(now) {
 			at = now
 		}
@@ -2137,7 +2143,7 @@ func (r *usageRefresher) scheduleResetPoll(results map[string]*provider.UsageDat
 	}
 	r.resetGen++
 	s.mu.Lock()
-	at, ok := resetPollAt(results, r.servedAt, s.failureGate, now)
+	at, ok := resetPollAt(results, r.servedAt, r.notBefore, s.failureGate, now)
 	s.mu.Unlock()
 	if !ok {
 		return
@@ -2160,7 +2166,7 @@ func (r *usageRefresher) fireResetPoll(gen uint64) {
 	s.mu.Lock()
 	results := s.lastResults
 	now := refreshClock()
-	due := dueResetSources(results, r.servedAt, s.failureGate, now)
+	due := dueResetSources(results, r.servedAt, r.notBefore, s.failureGate, now)
 	s.mu.Unlock()
 	if len(due) == 0 {
 		r.scheduleResetPoll(results, now)
@@ -2205,13 +2211,9 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 	// can have been taken, so they never place a reading newer than it is. The
 	// reset poll reads the same stamp, for the same reason.
 	fetchStart := refreshClock()
-	if r.servedAt == nil {
-		r.servedAt = make(map[string]time.Time, len(toFetch))
-	}
-	for _, p := range toFetch {
-		r.servedAt[provider.SourceKey(p)] = fetchStart
-	}
 	result := provider.FetchProvidersParallel(ctx, toFetch)
+	r.recordFetches(toFetch, result.NotDue, fetchStart)
+	keepNotDue(result, skipped, priorResults, priorRevisions, configured)
 	if cfg != nil && cfg.Settings.ShouldRecordUsageHistory() {
 		if dir, err := cache.Path("history"); err == nil {
 			if err := localhistory.Append(dir, result.Results, time.Now()); err != nil {
@@ -2242,8 +2244,8 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 		if _, wasSkipped := skipped[name]; wasSkipped {
 			continue // already using cached data
 		}
-		if data == nil {
-			continue
+		if data == nil || provider.IsNotDue(data) {
+			continue // not asked, so neither a success nor a failure
 		}
 		if data.Error != "" {
 			log.Printf("provider refresh failed: provider=%s error=%s", name, data.Error)
@@ -2291,6 +2293,63 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 	r.scheduleResetPoll(result.Results, now)
 	r.render(result.Results, statuses)
 	r.finished(now)
+}
+
+// recordFetches stamps each fetched source with the time its fetch started. A
+// source that was not due sent nothing, so its stamp stays, a reset it was asked
+// about is still owed, and the reset poll waits until it may be asked again. The
+// caller holds r.mu.
+func (r *usageRefresher) recordFetches(fetched []provider.Provider, notDue map[string]time.Time, start time.Time) {
+	if r.servedAt == nil {
+		r.servedAt = make(map[string]time.Time, len(fetched))
+	}
+	if r.notBefore == nil {
+		r.notBefore = make(map[string]time.Time)
+	}
+	for _, p := range fetched {
+		name := provider.SourceKey(p)
+		if next, ok := notDue[name]; ok {
+			r.notBefore[name] = next
+			continue
+		}
+		r.servedAt[name] = start
+		delete(r.notBefore, name)
+	}
+}
+
+// keepNotDue moves each source that was not asked, because another process
+// asked about the same login a moment ago, from the fetched results to the
+// skipped ones, with its last reading. The other process may have published its
+// answer since this refresh began, so the shared cache is adopted once more. The
+// login may have changed during the fetch, so a reading counts only if it belongs
+// to the login the fetch ended with. A source with no such reading stays in the
+// results and shows why it has none.
+func keepNotDue(result *provider.MultiFetchResult, skipped, priorResults map[string]*provider.UsageData, priorRevisions map[string]string, configured []provider.Provider) {
+	var waiting []provider.Provider
+	for _, p := range configured {
+		name := provider.SourceKey(p)
+		if !provider.IsNotDue(result.Results[name]) {
+			continue
+		}
+		waiting = append(waiting, p)
+		// Dropped before adopting, or a newer reading of the old login would
+		// keep out the new login's.
+		if !cache.SourceRevisionMatches(priorRevisions, name, result.SourceRevisions[name]) {
+			delete(priorResults, name)
+		}
+	}
+	if len(waiting) == 0 {
+		return
+	}
+	entry, _ := cache.Read()
+	adoptSharedCache(entry, waiting, result.SourceRevisions, priorResults, priorRevisions)
+	for _, p := range waiting {
+		name := provider.SourceKey(p)
+		if prev := priorResults[name]; prev != nil && prev.HasPresentableUsage() {
+			delete(result.Results, name)
+			skipped[name] = prev.Clone()
+		}
+	}
 }
 
 // applyTrayFailureGate decides what one failed fetch does to the tray's
@@ -3058,7 +3117,9 @@ func adoptSharedCache(entry *cache.Entry, providers []provider.Provider, current
 // per-account budget every process shares, to about one call per account per
 // poll interval machine-wide. Other providers, including local readers and
 // Claude's reset and API-credit files, are polled every tick as before. A
-// user-requested refresh (force) and a due reset poll never skip.
+// user-requested refresh (force) and a due reset poll never skip here; the
+// provider itself still sends nothing within a few minutes of its last request
+// (see provider.ClaimRequest).
 func splitProvidersForRefresh(providers []provider.Provider, gate *provider.FailureGate, lastResults map[string]*provider.UsageData, force bool, pollInterval time.Duration, now time.Time, dueReset map[string]bool) ([]provider.Provider, map[string]*provider.UsageData) {
 	toFetch := make([]provider.Provider, 0, len(providers))
 	skipped := make(map[string]*provider.UsageData)

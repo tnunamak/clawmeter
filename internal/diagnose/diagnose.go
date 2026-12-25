@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tnunamak/clawmeter/internal/cache"
 	"github.com/tnunamak/clawmeter/internal/provider"
 )
 
@@ -199,9 +200,23 @@ func safeSetupDetail(state provider.SetupState) string {
 	}
 }
 
+// fetchAndShare fetches one source and saves a good reading in the shared usage
+// cache. A diagnostic uses up the login's next request, so every other process
+// is told to show the reading it brought.
+func fetchAndShare(ctx context.Context, p provider.Provider) (*provider.UsageData, error) {
+	result := provider.FetchProvidersParallel(ctx, []provider.Provider{p})
+	name := provider.SourceKey(p)
+	data := result.Results[name]
+	if data != nil && data.Error == "" && !data.Stale && !data.IsExpired {
+		// The diagnostic stands even if the reading can't be saved.
+		_ = cache.UpdateProvider(name, data, result.SourceRevisions[name])
+	}
+	return data, result.Errors[name]
+}
+
 func probe(ctx context.Context, p provider.Provider) (Probe, *UsageSummary) {
 	started := time.Now()
-	data, err := provider.FetchSource(ctx, p)
+	data, err := fetchAndShare(ctx, p)
 	result := Probe{Attempted: true, DurationMS: time.Since(started).Milliseconds()}
 	if err != nil {
 		result.Outcome = "error"
@@ -213,6 +228,9 @@ func probe(ctx context.Context, p provider.Provider) (Probe, *UsageSummary) {
 		result.ErrorCategory = "parse"
 		result.Message = safeMessage("parse")
 		return result, nil
+	}
+	if provider.IsNotDue(data) {
+		return Probe{Outcome: "skipped", Message: "Not asked: this machine asked a moment ago. See the status command for that reading."}, nil
 	}
 	if data.Error != "" || data.IsExpired {
 		result.Outcome = "error"

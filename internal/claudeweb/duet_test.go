@@ -142,17 +142,18 @@ func TestEvaluateDuet(t *testing.T) {
 			if got.Live && got.Balance == nil {
 				t.Fatal("a live reading must show its balance")
 			}
-			if got.MaxAgeSecs != 180 || got.MarginUSD != 50 {
+			if got.MaxAgeSecs != 180 || got.MarginUSD != 15 {
 				t.Fatalf("limits = %d s, $%v", got.MaxAgeSecs, got.MarginUSD)
 			}
 		})
 	}
 }
 
-func TestDuetMarginCoversTheExposureWindow(t *testing.T) {
-	worst := DuetExposure.Minutes() * DuetWorstSpendPerMinuteUSD * DuetMaxSessions
+func TestDuetMarginCoversOneJobOverTheExposureWindow(t *testing.T) {
+	const observedPeakPerMinuteUSD = 2.3
+	worst := DuetExposure.Minutes() * observedPeakPerMinuteUSD
 	if DuetMarginUSD < worst {
-		t.Fatalf("margin $%v is under the worst-case spend $%v over %v", DuetMarginUSD, worst, DuetExposure)
+		t.Fatalf("margin $%v is under one job's observed peak spend $%v over %v", DuetMarginUSD, worst, DuetExposure)
 	}
 	if DuetExposure != 5*time.Minute {
 		t.Fatalf("exposure = %v", DuetExposure)

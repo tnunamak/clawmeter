@@ -197,6 +197,19 @@ func mergeClaudeFetch(prior, incoming *provider.UsageData) *provider.UsageData {
 	if prior == nil || incoming == nil || incoming.IsExpired || incoming.InvalidatesPriorUsage {
 		return incoming
 	}
+	// A process whose poll failed falls back to the saved reading before it
+	// writes. An error that still arrives beside a good reading of the same login
+	// means another process published that reading in the meantime.
+	if incoming.Error != "" && !incoming.HasPresentableUsage() && goodReading(prior) {
+		return prior
+	}
+	// A process that kept its last reading, or marked it stale after a failed
+	// poll, can write it after another process published a newer one. The newer
+	// poll is then the one to build on.
+	if goodReading(prior) && !prior.Stale && !incoming.PolledAt.IsZero() &&
+		prior.PolledAt.After(incoming.PolledAt) && !prior.PolledAt.After(time.Now()) {
+		prior, incoming = incoming, prior
+	}
 	if incoming.Error != "" || incoming.Stale {
 		// A failed poll has no observation that could overwrite a passive one.
 		// Age is still measured from the accepted observation, not from this poll.

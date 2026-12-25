@@ -213,7 +213,7 @@ The radial meter compares actual burn with expected pace. Gray shows the shared 
 - By default the icon follows the quota projected to block you soonest. Click a quota row to keep the icon on that quota; a check marks it. Click the row again to go back.
 - When a provider shows an error or needs sign-in, click `Hide` in its block to remove it from the menu, and `Settings` > `Show hidden providers` and pick it to bring it back.
 - A small blue dot on the tray icon means an update is available.
-- Use `Refresh Now` when you want an immediate quota/update check.
+- Use `Refresh Now` when you want an immediate quota/update check. Claude allows each login few usage checks, so Clawmeter sends at most one per login every 4 minutes, and the tray, the command line and scripts share its reading. A refresh sooner than that shows the shared reading.
 
 ## CLI
 
@@ -239,6 +239,7 @@ reading is more than an hour old.
 forecast waits for the next one. A reading past the reading age (two poll intervals plus a minute), such as
 one left by a failed poll, keeps its forecast and run-out estimate for up to an
 hour, and the output names the time of that reading (`last good HH:MM`).
+`clawmeter status` says when every quota reading was taken and how old it is.
 The forecast uses the rate at the time of that reading; the run-out countdown
 subtracts its age. If that estimated run-out has passed, run-out is unknown
 until another reading confirms usage. The last-good-data message still shows

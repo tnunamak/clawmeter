@@ -132,7 +132,9 @@ func backoffKey(p Provider) string {
 // in a rate-limit backoff, starts or extends the backoff when the provider
 // reports a RateLimitError, and clears it after a clean reading. A rate limit
 // is returned as data with Error set, not as an error, so callers fall back to
-// the last good reading and mark it stale.
+// the last good reading and mark it stale. A request the provider did not send
+// because the login was asked about a moment ago (NotDueError) also comes back as
+// data with Error set; see IsNotDue.
 func FetchSource(ctx context.Context, p Provider) (*UsageData, error) {
 	key := backoffKey(p)
 	// One read both gates the fetch and records the state it was sent under, so a
@@ -150,6 +152,12 @@ func FetchSource(ctx context.Context, p Provider) (*UsageData, error) {
 			data = rateLimitedData(p, until)
 		}
 		return data, nil
+	}
+	var notDue *NotDueError
+	if errors.As(err, &notDue) {
+		record := askRecordFrom(ctx)
+		record.notDue, record.next = notDue.login, notDue.Next
+		return notDueData(p, notDue), nil
 	}
 	if err == nil && data != nil && data.Error == "" {
 		clearBackoff(key, before)
@@ -291,10 +299,13 @@ func loadBackoff(key string) (backoffState, bool) {
 // writeBackoff replaces the stored state for key, and reports whether it did.
 func writeBackoff(key string, state backoffState) bool {
 	path, err := backoffPath(key)
-	if err != nil {
-		return false
-	}
-	data, err := json.Marshal(state)
+	return err == nil && replaceJSON(path, state)
+}
+
+// replaceJSON replaces the file at path with v as JSON, whole or not at all, and
+// reports whether it did.
+func replaceJSON(path string, v any) bool {
+	data, err := json.Marshal(v)
 	if err != nil || os.MkdirAll(filepath.Dir(path), 0o755) != nil {
 		return false
 	}

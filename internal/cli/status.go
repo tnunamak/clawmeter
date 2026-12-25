@@ -296,7 +296,43 @@ func (v outputView) colorLines(i int, layout tableLayout) []string {
 	if note != "" {
 		addSpan(dim + note + reset)
 	}
+	if pf.Data != nil && (acct.Reading.State == view.ReadingFresh || acct.Reading.State == view.ReadingStale) {
+		if shown := acct.ShownWindows(); len(shown) > 0 || pf.Data.Stale {
+			addSpan(dim + updatedLabel(pf.Data, shown, now) + reset)
+		}
+	}
 	return lines
+}
+
+// updatedLabel says when a reading was taken and how old it is, or that its time
+// is in the future, which happens after this computer's clock is set back. Claude Code's
+// status line can refresh some windows between polls, so a shown window whose
+// number is a minute or more older than the reading is named with its own age.
+func updatedLabel(data *provider.UsageData, shown []view.Window, now time.Time) string {
+	ago := func(at time.Time) string {
+		switch age := now.Sub(at); {
+		case age >= time.Minute:
+			return format.FormatDuration(age) + " ago"
+		case age <= -time.Minute:
+			return "in the future by this computer's clock"
+		default:
+			return "just now"
+		}
+	}
+	at := data.FetchedAt.Local()
+	layout := "15:04"
+	if today := now.Local(); at.YearDay() != today.YearDay() || at.Year() != today.Year() {
+		layout = "Jan 2 15:04"
+	}
+	label := "updated " + at.Format(layout) + ", " + ago(at)
+	for _, window := range shown {
+		for _, w := range data.Windows {
+			if seen := w.ReadingTime(data.FetchedAt); w.Name == window.Name && data.FetchedAt.Sub(seen) >= time.Minute {
+				label += "; " + window.Name + " " + ago(seen)
+			}
+		}
+	}
+	return label
 }
 
 // colorBar draws a bar in the tray icon's colors.
@@ -392,9 +428,11 @@ func (v outputView) sourcePlainLine(i int) string {
 		parts = append(parts, plainWindow(window))
 	}
 
-	prefix := ""
+	prefix, updated := "", updatedLabel(pf.Data, shown, now)
 	if acct.Reading.State == view.ReadingStale {
-		prefix = fmt.Sprintf("stale (updated %s) - ", pf.Data.FetchedAt.Local().Format("15:04"))
+		prefix = "stale (" + updated + ") - "
+	} else if len(shown) > 0 {
+		prefix = updated + " - "
 	}
 	if resetSummary := resetCreditSummary(pf.Data, now); resetSummary != "" {
 		parts = append(parts, resetSummary)
@@ -1257,21 +1295,7 @@ func loadStatusOutput(showAll bool, noHistory ...bool) (*MultiProviderOutput, *c
 	done := make(chan struct{}, 2)
 
 	go func() {
-		result = provider.FetchAllParallel(ctx, registry)
-
-		// For providers that errored, fall back to cached data if available
-		if cacheEntry, err := cache.Read(); err == nil && cacheEntry != nil {
-			for name, data := range result.Results {
-				if data != nil && data.Error != "" && !data.HasPresentableUsage() {
-					if cached, ok := staleFallback(cacheEntry, name, data, result.SourceRevisions[name]); ok {
-						result.Results[name] = cached
-					}
-				}
-			}
-		}
-
-		recordUsageHistory(result.Results, cfg, noHistory...)
-		_ = cache.Write(result)
+		result = fetchAllAndSave(ctx, registry, cfg, noHistory...)
 		done <- struct{}{}
 	}()
 	go func() {
@@ -1301,6 +1325,26 @@ func loadStatusOutput(showAll bool, noHistory ...bool) (*MultiProviderOutput, *c
 	}
 
 	return output, nil, 0
+}
+
+// fetchAllAndSave fetches every configured source, records what was observed,
+// replaces each failed reading with the last good one if there is one, and saves
+// the outcome in the shared cache.
+func fetchAllAndSave(ctx context.Context, registry *provider.Registry, cfg *config.Config, noHistory ...bool) *provider.MultiFetchResult {
+	result := provider.FetchAllParallel(ctx, registry)
+	// Before the fallback: a reading taken from the cache is not observed again.
+	recordUsageHistory(result.Results, cfg, noHistory...)
+	if cacheEntry, err := cache.Read(); err == nil && cacheEntry != nil {
+		for name, data := range result.Results {
+			if data != nil && data.Error != "" && !data.HasPresentableUsage() {
+				if cached, ok := staleFallback(cacheEntry, name, data, result.SourceRevisions[name]); ok {
+					result.Results[name] = cached
+				}
+			}
+		}
+	}
+	_ = cache.Write(result)
+	return result
 }
 
 // resetFeedClient builds the codex-resets.com client. Tests replace it so
@@ -1404,7 +1448,13 @@ func staleFallback(cacheEntry *cache.Entry, name string, current *provider.Usage
 		}
 	}
 	cached = cached.Clone()
-	cached.MarkStale(current.Error)
+	switch {
+	case !provider.IsNotDue(current):
+		cached.MarkStale(current.Error)
+	case !cached.Stale && cached.ResetPassedSinceFetch(time.Now()):
+		// Nothing was refused, but the numbers belong to the window before.
+		cached.MarkStale("taken before the last reset")
+	}
 	return cached, true
 }
 
@@ -1453,18 +1503,7 @@ func Check(noHistory ...bool) int {
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		result := provider.FetchAllParallel(ctx, registry)
-		if cacheEntry, err := cache.Read(); err == nil && cacheEntry != nil {
-			for name, data := range result.Results {
-				if data != nil && data.Error != "" && !data.HasPresentableUsage() {
-					if cached, ok := staleFallback(cacheEntry, name, data, result.SourceRevisions[name]); ok {
-						result.Results[name] = cached
-					}
-				}
-			}
-		}
-		recordUsageHistory(result.Results, cfg, noHistory...)
-		_ = cache.Write(result)
+		result := fetchAllAndSave(ctx, registry, cfg, noHistory...)
 		output = buildOutputFromResult(registry, cfg, result, nil)
 	}
 	output.HideUnavailable()
