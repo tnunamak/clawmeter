@@ -118,6 +118,7 @@ var (
 	frameGreen    = color.NRGBA{R: 52, G: 211, B: 91, A: 255}
 	frameRed      = color.NRGBA{R: 255, G: 69, B: 58, A: 255}
 	frameBlue     = color.NRGBA{R: 55, G: 150, B: 255, A: 255}
+	frameAmber    = color.NRGBA{R: 255, G: 176, B: 32, A: 255}
 )
 
 type framePoint struct{ x, y float64 }
@@ -516,6 +517,14 @@ func MenuMark(providerName string, palette TrayPalette) []byte {
 func MenuRiskDot() []byte {
 	dst := image.NewRGBA(image.Rect(0, 0, MenuIconSize, MenuIconSize))
 	drawCircle(dst, MenuIconSize/2, MenuIconSize/2, 3, frameRed)
+	return encodePNG(dst)
+}
+
+// MenuNoticeDot marks a status line that deserves a look but is not urgent, in
+// amber. It matches MenuRiskDot in size and style.
+func MenuNoticeDot() []byte {
+	dst := image.NewRGBA(image.Rect(0, 0, MenuIconSize, MenuIconSize))
+	drawCircle(dst, MenuIconSize/2, MenuIconSize/2, 3, frameAmber)
 	return encodePNG(dst)
 }
 
