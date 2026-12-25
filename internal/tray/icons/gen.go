@@ -544,55 +544,10 @@ func needsContrastPlate(img image.Image) bool {
 	return lumaTotal/count < 8
 }
 
-func drawContrastPlate(dst *image.RGBA, cx, cy, radius int) {
-	drawCircle(dst, cx+2, cy+3, radius+3, color.NRGBA{R: 0, G: 0, B: 0, A: 56})
-	drawCircle(dst, cx, cy, radius+2, color.NRGBA{R: 0, G: 0, B: 0, A: 74})
-	drawCircle(dst, cx, cy, radius, color.NRGBA{R: 246, G: 248, B: 250, A: 244})
-}
-
 func drawLogoChip(dst *image.RGBA, cx, cy, radius int) {
 	drawCircle(dst, cx+2, cy+3, radius+4, color.NRGBA{R: 0, G: 0, B: 0, A: 82})
 	drawCircle(dst, cx, cy, radius+2, color.NRGBA{R: 35, G: 41, B: 48, A: 68})
 	drawCircle(dst, cx, cy, radius, color.NRGBA{R: 246, G: 248, B: 250, A: 246})
-}
-
-func drawLabelPill(dst *image.RGBA, x, y, w, h int) {
-	if w <= 0 || h <= 0 {
-		return
-	}
-	drawRoundedRect(dst, x+1, y+2, w, h, h/2, color.NRGBA{R: 0, G: 0, B: 0, A: 96})
-	drawRoundedRect(dst, x, y, w, h, h/2, color.NRGBA{R: 246, G: 248, B: 250, A: 238})
-}
-
-func drawRoundedRect(dst *image.RGBA, x, y, w, h, radius int, c color.NRGBA) {
-	if radius < 0 {
-		radius = 0
-	}
-	bounds := dst.Bounds()
-	for py := y; py < y+h; py++ {
-		for px := x; px < x+w; px++ {
-			if px < bounds.Min.X || py < bounds.Min.Y || px >= bounds.Max.X || py >= bounds.Max.Y {
-				continue
-			}
-			cx := px
-			if cx < x+radius {
-				cx = x + radius
-			}
-			if cx >= x+w-radius {
-				cx = x + w - radius - 1
-			}
-			cy := py
-			if cy < y+radius {
-				cy = y + radius
-			}
-			if cy >= y+h-radius {
-				cy = y + h - radius - 1
-			}
-			if (px-cx)*(px-cx)+(py-cy)*(py-cy) <= radius*radius {
-				blendNRGBA(dst, px, py, c)
-			}
-		}
-	}
 }
 
 func drawCircle(dst *image.RGBA, cx, cy, radius int, c color.NRGBA) {
@@ -673,71 +628,6 @@ func drawLayerClippedToCircle(dst *image.RGBA, src *image.RGBA, cx, cy, radius f
 			blendNRGBA(dst, x, y, c)
 		}
 	}
-}
-
-func drawPolygon(dst *image.RGBA, points []image.Point, c color.NRGBA) {
-	if len(points) < 3 {
-		return
-	}
-	minX, minY := points[0].X, points[0].Y
-	maxX, maxY := points[0].X, points[0].Y
-	for _, p := range points[1:] {
-		if p.X < minX {
-			minX = p.X
-		}
-		if p.X > maxX {
-			maxX = p.X
-		}
-		if p.Y < minY {
-			minY = p.Y
-		}
-		if p.Y > maxY {
-			maxY = p.Y
-		}
-	}
-
-	bounds := dst.Bounds()
-	if minX < bounds.Min.X {
-		minX = bounds.Min.X
-	}
-	if minY < bounds.Min.Y {
-		minY = bounds.Min.Y
-	}
-	if maxX >= bounds.Max.X {
-		maxX = bounds.Max.X - 1
-	}
-	if maxY >= bounds.Max.Y {
-		maxY = bounds.Max.Y - 1
-	}
-
-	for y := minY; y <= maxY; y++ {
-		for x := minX; x <= maxX; x++ {
-			if pointInPolygon(x, y, points) {
-				blendNRGBA(dst, x, y, c)
-			}
-		}
-	}
-}
-
-func pointInPolygon(x, y int, points []image.Point) bool {
-	inside := false
-	j := len(points) - 1
-	px := float64(x) + 0.5
-	py := float64(y) + 0.5
-	for i := range points {
-		yi := float64(points[i].Y)
-		yj := float64(points[j].Y)
-		if (yi > py) != (yj > py) {
-			xi := float64(points[i].X)
-			xj := float64(points[j].X)
-			xAtY := (xj-xi)*(py-yi)/(yj-yi) + xi
-			if px < xAtY {
-				inside = !inside
-			}
-		}
-		j = i
-	}
-	return inside
 }
 
 func blendNRGBA(dst *image.RGBA, x, y int, src color.NRGBA) {
