@@ -126,7 +126,9 @@ transport; no real account or provider call is required.
 Maintain registration in `internal/provider/all/all.go`:
 
 - Providers supporting enrolled sources belong to the `registrations` table,
-  which the shared `Register` function consumes.
+  which the shared `Register` function consumes. They must also implement
+  `provider.SourceCapability` (in `internal/provider/provider.go`); without it
+  a configured source is refused with "does not support enrolled sources".
 - Providers without that capability belong to `directProviders` for canonical
   listing and the corresponding construction in `Register`.
 - Optional canonical-name aliases belong in `aliases` in the same file.
@@ -207,7 +209,7 @@ Each provider's errors are isolated:
 
 - One provider failing does not break the other providers.
 - Present the provider's error and distinguish last-known data from a fresh successful read.
-- Report HTTP 429 as the existing typed `RateLimitError`; the shared fetch policy manages the provider's requested cooldown. Do not retry around the limit or present a cached reading as a successful fresh check.
+- Report HTTP 429 as the existing typed `provider.RateLimitError` (in `internal/provider/ratelimit.go`); the shared fetch policy manages the provider's requested cooldown. Do not retry around the limit or present a cached reading as a successful fresh check.
 - Expired or unavailable data and indeterminate status should not be presented as healthy.
 
 ## Backward Compatibility
