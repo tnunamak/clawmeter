@@ -23,16 +23,16 @@ Source enrollment changes apply after restarting a running tray.
 
 The top-level `view` object names every source in display order, and its
 `accounts` keys are source keys. A single source with no reading yet has a
-provider object that carries only `maturity` and a `view` whose reading state is
-`unavailable`, so `view.accounts` never names a source that `providers` omits.
+provider object that carries only `maturity`, a `view` whose reading state is
+`unavailable` and, when known, `duet_bonus`, so `view.accounts` never names a source that `providers` omits.
 Its `usage` is absent, which means no reading, not zero use. `view.worst` names the
 most at-risk window. Urgency is that one fact; `accounts` and each account's
 `windows` stay in display order.
 
 When a family has more than one enrolled source, its provider object keeps the legacy
-family key and adds a `sources` array. Each array item contains only the configured
-source `id` and optional `label`, plus that source's usage, forecast, and status. The
-array is never aggregated. A single source keeps the existing shape. Source IDs and
+family key and adds a `sources` array. Each array item has a `source` object
+with the configured `id` and optional `label`, plus that source's `usage`, `forecast`,
+`status`, `view` and `duet_bonus` where they exist. The array is never aggregated. A single source keeps the existing shape. Source IDs and
 labels are user-chosen display metadata and are emitted deliberately. Clawmeter rejects
 common path, email, known key-prefix, and long high-entropy forms, but users must not put
 secrets or account identifiers in them. Credential references and discovered paths,
@@ -191,7 +191,7 @@ clawmeter history --json [--since 168h] [--provider claude]
 
 The command prints one JSON object per line and reads only local files. Each line
 follows [`history-v1.schema.json`](schemas/history-v1.schema.json). `reading_time` is
-when the provider reading was fetched; `recorded_at` is when Clawmeter wrote it;
+when that quota window was read; `recorded_at` is when Clawmeter wrote it;
 `age_seconds` records the reading's age at write time. `account` is the source label
 shown by Clawmeter, falling back to its source ID. `source` is that source ID. The
 history does not contain credentials, account IDs, or email addresses. A zero
@@ -217,7 +217,7 @@ months, before trimming the current month to the total byte cap.
 
 ## Compatibility policy
 
-Both interfaces use an integer major `schema_version`:
+All three interfaces use an integer major `schema_version`:
 
 - adding optional fields does not change the version;
 - removing fields, changing their meaning or type, changing required structure, or adding
