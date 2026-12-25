@@ -353,7 +353,7 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 
 	client := &http.Client{Timeout: timeout}
 	duetOrg, duetLogin := p.ClaudeOrganizationUUID(), p.SourceRevision()
-	sent, err := provider.ClaimRequest("claude-usage", creds.AccessToken(), requestSpacing)
+	sent, err := provider.ClaimRequest(ctx, "claude-usage", creds.AccessToken(), requestSpacing)
 	if err != nil {
 		return nil, err
 	}

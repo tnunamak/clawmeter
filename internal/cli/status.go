@@ -304,15 +304,20 @@ func (v outputView) colorLines(i int, layout tableLayout) []string {
 	return lines
 }
 
-// updatedLabel says when a reading was taken and how old it is. Claude Code's
+// updatedLabel says when a reading was taken and how old it is, or that its time
+// is in the future, which happens after this computer's clock is set back. Claude Code's
 // status line can refresh some windows between polls, so a shown window whose
 // number is a minute or more older than the reading is named with its own age.
 func updatedLabel(data *provider.UsageData, shown []view.Window, now time.Time) string {
 	ago := func(at time.Time) string {
-		if age := now.Sub(at); age >= time.Minute {
+		switch age := now.Sub(at); {
+		case age >= time.Minute:
 			return format.FormatDuration(age) + " ago"
+		case age <= -time.Minute:
+			return "in the future by this computer's clock"
+		default:
+			return "just now"
 		}
-		return "just now"
 	}
 	at := data.FetchedAt.Local()
 	layout := "15:04"
@@ -1290,22 +1295,7 @@ func loadStatusOutput(showAll bool, noHistory ...bool) (*MultiProviderOutput, *c
 	done := make(chan struct{}, 2)
 
 	go func() {
-		result = provider.FetchAllParallel(ctx, registry)
-		// Before the fallback: a reading taken from the cache is not observed again.
-		recordUsageHistory(result.Results, cfg, noHistory...)
-
-		// For providers that errored, fall back to cached data if available
-		if cacheEntry, err := cache.Read(); err == nil && cacheEntry != nil {
-			for name, data := range result.Results {
-				if data != nil && data.Error != "" && !data.HasPresentableUsage() {
-					if cached, ok := staleFallback(cacheEntry, name, data, result.SourceRevisions[name]); ok {
-						result.Results[name] = cached
-					}
-				}
-			}
-		}
-
-		_ = cache.Write(result)
+		result = fetchAllAndSave(ctx, registry, cfg, noHistory...)
 		done <- struct{}{}
 	}()
 	go func() {
@@ -1335,6 +1325,26 @@ func loadStatusOutput(showAll bool, noHistory ...bool) (*MultiProviderOutput, *c
 	}
 
 	return output, nil, 0
+}
+
+// fetchAllAndSave fetches every configured source, records what was observed,
+// replaces each failed reading with the last good one if there is one, and saves
+// the outcome in the shared cache.
+func fetchAllAndSave(ctx context.Context, registry *provider.Registry, cfg *config.Config, noHistory ...bool) *provider.MultiFetchResult {
+	result := provider.FetchAllParallel(ctx, registry)
+	// Before the fallback: a reading taken from the cache is not observed again.
+	recordUsageHistory(result.Results, cfg, noHistory...)
+	if cacheEntry, err := cache.Read(); err == nil && cacheEntry != nil {
+		for name, data := range result.Results {
+			if data != nil && data.Error != "" && !data.HasPresentableUsage() {
+				if cached, ok := staleFallback(cacheEntry, name, data, result.SourceRevisions[name]); ok {
+					result.Results[name] = cached
+				}
+			}
+		}
+	}
+	_ = cache.Write(result)
+	return result
 }
 
 // resetFeedClient builds the codex-resets.com client. Tests replace it so
@@ -1493,19 +1503,7 @@ func Check(noHistory ...bool) int {
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		result := provider.FetchAllParallel(ctx, registry)
-		// Before the fallback: a reading taken from the cache is not observed again.
-		recordUsageHistory(result.Results, cfg, noHistory...)
-		if cacheEntry, err := cache.Read(); err == nil && cacheEntry != nil {
-			for name, data := range result.Results {
-				if data != nil && data.Error != "" && !data.HasPresentableUsage() {
-					if cached, ok := staleFallback(cacheEntry, name, data, result.SourceRevisions[name]); ok {
-						result.Results[name] = cached
-					}
-				}
-			}
-		}
-		_ = cache.Write(result)
+		result := fetchAllAndSave(ctx, registry, cfg, noHistory...)
 		output = buildOutputFromResult(registry, cfg, result, nil)
 	}
 	output.HideUnavailable()

@@ -155,6 +155,8 @@ func FetchSource(ctx context.Context, p Provider) (*UsageData, error) {
 	}
 	var notDue *NotDueError
 	if errors.As(err, &notDue) {
+		record := askRecordFrom(ctx)
+		record.notDue, record.next = notDue.login, notDue.Next
 		return notDueData(p, notDue), nil
 	}
 	if err == nil && data != nil && data.Error == "" {
@@ -202,9 +204,6 @@ type backoffState struct {
 	Until    time.Time `json:"until"`
 	Failures int       `json:"failures"`
 	ID       uint64    `json:"id"`
-	// RetryAfter is the wait, in seconds, the service asked for in its last 429.
-	// Zero means it named none. It is kept to show what the service says.
-	RetryAfter float64 `json:"retry_after"`
 }
 
 // mergeBackoff combines two states for one source. It keeps the later end time, with
@@ -212,7 +211,7 @@ type backoffState struct {
 // shortens a cooldown or restarts the doubling.
 func mergeBackoff(a, b backoffState) backoffState {
 	if b.Until.After(a.Until) {
-		a.Until, a.ID, a.RetryAfter = b.Until, b.ID, b.RetryAfter
+		a.Until, a.ID = b.Until, b.ID
 	}
 	a.Failures = max(a.Failures, b.Failures)
 	return a
@@ -380,7 +379,6 @@ func recordRateLimit(key string, retryAfter time.Duration) time.Time {
 	}
 	state.Failures++
 	state.ID = newBackoffID()
-	state.RetryAfter = retryAfter.Seconds()
 	delay := backoffFloor
 	for i := 1; i < state.Failures && delay < backoffCap; i++ {
 		delay *= 2

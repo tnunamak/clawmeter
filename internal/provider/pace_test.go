@@ -19,7 +19,7 @@ const testSpacing = 4 * time.Minute
 
 func claimed(t *testing.T, token string) bool {
 	t.Helper()
-	_, err := ClaimRequest("svc", token, testSpacing)
+	_, err := ClaimRequest(context.Background(), "svc", token, testSpacing)
 	var notDue *NotDueError
 	if err != nil && !errors.As(err, &notDue) {
 		t.Fatalf("err = %v, want a NotDueError", err)
@@ -58,7 +58,7 @@ func TestClaimRequestAllowsOneOfManyAtOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := ClaimRequest("svc", "a", testSpacing); err == nil {
+			if _, err := ClaimRequest(context.Background(), "svc", "a", testSpacing); err == nil {
 				allowed.Add(1)
 			}
 		}()
@@ -81,7 +81,7 @@ func TestClaimIsGivenBackOnlyWhenTheServiceWasNotReached(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateBackoff(t)
-			sent, err := ClaimRequest("svc", "a", testSpacing)
+			sent, err := ClaimRequest(context.Background(), "svc", "a", testSpacing)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -150,7 +150,7 @@ type serviceProvider struct {
 }
 
 func (p *serviceProvider) FetchUsage(ctx context.Context) (*UsageData, error) {
-	sent, err := ClaimRequest("svc", "token", p.spacing)
+	sent, err := ClaimRequest(ctx, "svc", "token", p.spacing)
 	if err != nil {
 		return nil, err
 	}
@@ -250,16 +250,5 @@ func TestNotDueIsNeitherARefusalNorAReading(t *testing.T) {
 	fetch() // sent and refused again
 	if after, _ := readBackoff(backoffKey(p)); after.Failures != before.Failures+1 {
 		t.Fatalf("failures = %d after %d", after.Failures, before.Failures)
-	}
-}
-
-// The wait the service names is honoured in full and kept on file.
-func TestBackoffKeepsWhatTheServiceAsked(t *testing.T) {
-	isolateBackoff(t)
-	p := &limitedProvider{name: "claude", err: &RateLimitError{RetryAfter: 40 * time.Minute}}
-	fetchExpectingCalls(t, p, 1, "refused")
-	state, ok := readBackoff(backoffKey(p))
-	if !ok || state.RetryAfter != 2400 || !state.Until.Equal(backoffNow().Add(40*time.Minute)) {
-		t.Fatalf("state = %+v", state)
 	}
 }

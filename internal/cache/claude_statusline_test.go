@@ -127,3 +127,121 @@ func TestOlderPollDoesNotReplaceANewerOne(t *testing.T) {
 		t.Fatalf("cached reading = %#v, want the newer poll", got)
 	}
 }
+
+func pacedCacheReading(polled time.Time, used float64) *provider.UsageData {
+	return &provider.UsageData{Provider: "claude", SourceID: "default", FetchedAt: polled, PolledAt: polled, Windows: []provider.UsageWindow{
+		{Name: "7d All", Utilization: used, ObservedAt: polled, ObservationSource: "api", ResetsAt: polled.Add(24 * time.Hour)},
+	}}
+}
+
+func pacedCacheDir(t *testing.T) {
+	t.Helper()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+}
+
+// An older reading, also when marked stale after a failed poll, and a failure
+// never replace a newer good reading of the same login. A failed poll of the
+// saved reading itself still marks it stale, and another login is not protected.
+func TestOlderOrFailedReadingDoesNotReplaceANewerOne(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	stale := func(polled time.Time) *provider.UsageData {
+		data := pacedCacheReading(polled, 40)
+		data.MarkStale("rate limited (429)")
+		return data
+	}
+	failed := &provider.UsageData{Provider: "claude", SourceID: "default", FetchedAt: now, Error: "API returned 500"}
+	for _, tc := range []struct {
+		name      string
+		incoming  *provider.UsageData
+		login     string
+		wantKept  bool
+		wantStale bool
+	}{
+		{"older and stale", stale(now.Add(-6 * time.Minute)), "login", true, false},
+		{"failure", failed, "login", true, false},
+		{"same poll, now stale", stale(now), "login", false, true},
+		{"failure of another login", failed, "other", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pacedCacheDir(t)
+			write := func(data *provider.UsageData, login string) {
+				t.Helper()
+				if err := Write(&provider.MultiFetchResult{Results: map[string]*provider.UsageData{"claude": data},
+					SourceRevisions: map[string]string{"claude": login}, FetchedAt: now}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(pacedCacheReading(now, 50), "login")
+			write(tc.incoming.Clone(), tc.login)
+			entry, err := Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := entry.ProviderData["claude"]
+			kept := got.Error == "" && len(got.Windows) == 1 && got.Windows[0].Utilization == 50
+			if kept != tc.wantKept || got.Stale != tc.wantStale {
+				t.Fatalf("saved = %+v, want newer kept=%v stale=%v", got, tc.wantKept, tc.wantStale)
+			}
+		})
+	}
+}
+
+// "Asked a moment ago" is never saved. It leaves a good reading of the same login
+// in place and shows it, and otherwise leaves the source out, so that the next
+// read asks again. A reading of another login is never shown for it.
+func TestNotDueIsNeverSaved(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	statusline := pacedCacheReading(now, 50)
+	statusline.Windows[0].ObservationSource = "statusline"
+	for _, tc := range []struct {
+		name      string
+		saved     *provider.UsageData
+		login     string
+		wantShown bool
+	}{
+		{"nothing saved", nil, "", false},
+		{"reading of this login", pacedCacheReading(now, 50), "login", true},
+		{"failure of this login", &provider.UsageData{Provider: "claude", SourceID: "default", FetchedAt: now, Error: "API returned 500"}, "login", false},
+		{"reading of another login", pacedCacheReading(now, 50), "other", false},
+		{"status line of another login", statusline, "other", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pacedCacheDir(t)
+			if tc.saved != nil {
+				if err := UpdateProvider("claude", tc.saved, tc.login); err != nil {
+					t.Fatal(err)
+				}
+			}
+			notDue := &provider.UsageData{Provider: "claude", SourceID: "default", FetchedAt: now, Error: (&provider.NotDueError{Next: now.Add(time.Minute)}).Error()}
+			if !provider.IsNotDue(notDue) {
+				t.Fatal("test data is not a not-due result")
+			}
+			if err := UpdateProvider("claude", notDue, "login"); err != nil {
+				t.Fatal(err)
+			}
+			if entry, err := Read(); err == nil && provider.IsNotDue(entry.ProviderData["claude"]) {
+				t.Fatal("UpdateProvider saved the not-due result")
+			}
+			result := &provider.MultiFetchResult{Results: map[string]*provider.UsageData{"claude": notDue},
+				SourceRevisions: map[string]string{"claude": "login"}, FetchedAt: now}
+			if err := Write(result); err != nil {
+				t.Fatal(err)
+			}
+			entry, err := Read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if provider.IsNotDue(entry.ProviderData["claude"]) {
+				t.Fatal("the not-due result was saved")
+			}
+			if got := entry.CoversCurrent([]string{"claude"}, map[string]string{"claude": "login"}); got != tc.wantShown {
+				t.Errorf("cache answers for this login = %v, want %v", got, tc.wantShown)
+			}
+			if shown := result.Results["claude"]; provider.IsNotDue(shown) == tc.wantShown {
+				t.Errorf("shown = %+v", shown)
+			}
+		})
+	}
+}

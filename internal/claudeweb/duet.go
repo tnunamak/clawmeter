@@ -35,19 +35,12 @@ const (
 	DuetStopLatency     = time.Minute
 	// DuetExposure is the longest Duet can run on one reading's balance.
 	DuetExposure = DuetMaxAge + DuetRecheckInterval + DuetStopLatency
-	// DuetWorstSpendPerMinuteUSD is the assumed worst case for one Duet
-	// session: an uncached 200k-token prompt on Claude Opus 5.5 (the costliest
-	// model the bonus covers; $5 per million tokens to write the cache) every
-	// 12 seconds. Realistic heavy sessions read the cache and spend under $1 a
-	// minute.
-	DuetWorstSpendPerMinuteUSD = 5.0
-	// DuetMaxSessions is the assumed number of concurrent Duet sessions per
-	// account.
-	DuetMaxSessions = 2
-	// DuetMarginUSD is the balance kept in reserve. Interim reserve while
-	// per-job spend is measured: one in-flight Duet job at the observed peak
-	// of about $2.3 a minute, over a 5-minute exposure, is about $12, plus a
-	// margin. The owner never wants Duet to spend past $0 into the plan.
+	// DuetMarginUSD is the balance kept in reserve, so that Duet stops before it
+	// spends past $0 into the plan. It covers one Duet job at a time per account:
+	// at the observed peak of about $2.3 a minute, one job spends about $12 over
+	// DuetExposure. Two jobs at that rate spend about $23 and can pass $0, so a
+	// consumer must not run two at once on one account. The amount is interim
+	// while per-job spend is measured.
 	DuetMarginUSD = 15.0
 )
 

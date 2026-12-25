@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,8 @@ import (
 type NotDueError struct {
 	// Next is when the login may be asked about again.
 	Next time.Time
+	// login is the claim key of the login that was asked about.
+	login string
 }
 
 func (e *NotDueError) Error() string {
@@ -32,6 +35,29 @@ const notDuePrefix = "asked a moment ago"
 // is: nothing was refused, so nothing makes it stale but its own age.
 func IsNotDue(data *UsageData) bool {
 	return data != nil && strings.HasPrefix(data.Error, notDuePrefix)
+}
+
+// askRecord holds which login one FetchUsage call asked with, or was told is
+// not due. FetchProvidersParallel uses it to know that two fetches concern the
+// same login, whatever happened to the credentials file in between.
+type askRecord struct {
+	asked  string    // claim key of the login a request was allowed for
+	notDue string    // claim key of the login that was asked about a moment ago
+	next   time.Time // when a source that was not due may be asked again
+}
+
+type askRecordKey struct{}
+
+func withAskRecord(ctx context.Context, record *askRecord) context.Context {
+	return context.WithValue(ctx, askRecordKey{}, record)
+}
+
+// askRecordFrom returns the record ctx carries, or a throwaway one.
+func askRecordFrom(ctx context.Context) *askRecord {
+	if record, ok := ctx.Value(askRecordKey{}).(*askRecord); ok {
+		return record
+	}
+	return &askRecord{}
 }
 
 func notDueData(p Provider, notDue *NotDueError) *UsageData {
@@ -61,15 +87,20 @@ func notDueData(p Provider, notDue *NotDueError) *UsageData {
 //
 // If the record cannot be locked or written, nothing can coordinate the request,
 // and it is allowed.
-func ClaimRequest(service, token string, spacing time.Duration) (sent func(error), err error) {
+//
+// ctx is the one FetchUsage was given. It tells FetchProvidersParallel which
+// login the reading belongs to.
+func ClaimRequest(ctx context.Context, service, token string, spacing time.Duration) (sent func(error), err error) {
 	noop := func(error) {}
 	if spacing <= 0 {
 		return noop, nil
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(service+"\x00"+token)))
+	record := askRecordFrom(ctx)
 	unlock, locked := lockBackoff()
 	defer unlock()
 	if !locked {
+		record.asked = key
 		return noop, nil
 	}
 	now := backoffNow()
@@ -77,13 +108,14 @@ func ClaimRequest(service, token string, spacing time.Duration) (sent func(error
 	// A time in the future comes from a clock that was since set back. It says
 	// nothing about how long ago the request was.
 	if at, ok := asked[key]; ok && !at.After(now) && now.Sub(at) < spacing {
-		return noop, &NotDueError{Next: at.Add(spacing)}
+		return noop, &NotDueError{Next: at.Add(spacing), login: key}
 	}
 	for other, at := range asked {
 		if at.After(now) || now.Sub(at) > askedKept {
 			delete(asked, other)
 		}
 	}
+	record.asked = key
 	asked[key] = now
 	if !saveAsked(asked) {
 		return noop, nil

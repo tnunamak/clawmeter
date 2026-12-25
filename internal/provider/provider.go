@@ -1405,7 +1405,10 @@ type MultiFetchResult struct {
 	Results         map[string]*UsageData
 	SourceRevisions map[string]string
 	Errors          map[string]error
-	FetchedAt       time.Time
+	// NotDue holds the sources that sent no request, because this machine asked
+	// about their login a moment ago, and when each may be asked again.
+	NotDue    map[string]time.Time
+	FetchedAt time.Time
 }
 
 // FetchAllParallel fetches usage from all configured providers in parallel.
@@ -1421,6 +1424,7 @@ func FetchProvidersParallel(ctx context.Context, providers []Provider) *MultiFet
 		Results:         make(map[string]*UsageData, len(providers)),
 		SourceRevisions: make(map[string]string, len(providers)),
 		Errors:          make(map[string]error, len(providers)),
+		NotDue:          make(map[string]time.Time),
 		FetchedAt:       time.Now(),
 	}
 
@@ -1433,6 +1437,7 @@ func FetchProvidersParallel(ctx context.Context, providers []Provider) *MultiFet
 		data     *UsageData
 		revision string
 		err      error
+		ask      askRecord
 	}
 	resultCh := make(chan fetchResult, len(providers))
 
@@ -1441,19 +1446,30 @@ func FetchProvidersParallel(ctx context.Context, providers []Provider) *MultiFet
 			var data *UsageData
 			var err error
 			var revisionAfter string
+			var ask askRecord
 			for attempt := 0; attempt < 2; attempt++ {
+				firstData, firstErr, firstAsk := data, err, ask
+				ask = askRecord{}
 				revisionBefore := SourceRevision(provider)
-				data, err = FetchSource(ctx, provider)
+				data, err = FetchSource(withAskRecord(ctx, &ask), provider)
 				revisionAfter = SourceRevision(provider)
+				if IsNotDue(data) && ask.notDue != "" && ask.notDue == firstAsk.asked {
+					// The login the source has now is the one the first attempt
+					// asked with: that attempt renewed it, or it was rewritten with
+					// the same token. Its answer stands. After a switch to another
+					// account the two logins differ.
+					data, err, ask = firstData, firstErr, firstAsk
+				}
 				if revisionBefore == revisionAfter {
 					break
 				}
 				if ctx.Err() != nil {
 					err = ctx.Err()
-					data = nil
+					data, ask = nil, askRecord{}
 					break
 				}
 				if attempt == 1 {
+					ask = askRecord{}
 					err = fmt.Errorf("credential source changed during refresh")
 					data = &UsageData{
 						Provider: provider.Name(), SourceID: SourceID(provider), SourceLabel: SourceLabel(provider),
@@ -1476,7 +1492,7 @@ func FetchProvidersParallel(ctx context.Context, providers []Provider) *MultiFet
 				data.SourceID = SourceID(provider)
 				data.SourceLabel = SourceLabel(provider)
 			}
-			resultCh <- fetchResult{name: SourceKey(provider), data: data, revision: revisionAfter, err: err}
+			resultCh <- fetchResult{name: SourceKey(provider), data: data, revision: revisionAfter, err: err, ask: ask}
 		}(p)
 	}
 
@@ -1484,8 +1500,10 @@ func FetchProvidersParallel(ctx context.Context, providers []Provider) *MultiFet
 	for _, p := range providers {
 		pending[SourceKey(p)] = p
 	}
+	asks := make(map[string]askRecord, len(providers))
 	collect := func(res fetchResult) {
 		delete(pending, res.name)
+		asks[res.name] = res.ask
 		result.Results[res.name] = res.data
 		if res.err != nil {
 			result.Errors[res.name] = res.err
@@ -1513,13 +1531,46 @@ func FetchProvidersParallel(ctx context.Context, providers []Provider) *MultiFet
 						}
 					}
 					retainCancelledSourceRevisions(result, pending)
+					shareAnswers(result, providers, asks)
 					return result
 				}
 			}
 		}
 	}
 
+	shareAnswers(result, providers, asks)
 	return result
+}
+
+// shareAnswers gives a source that was not due the answer another source in the
+// same fetch got with the same login. Two rows can read one login, and only one
+// of them is allowed to ask. It then lists the sources still without an answer
+// in result.NotDue.
+func shareAnswers(result *MultiFetchResult, providers []Provider, asks map[string]askRecord) {
+	for _, p := range providers {
+		name := SourceKey(p)
+		if !IsNotDue(result.Results[name]) {
+			continue
+		}
+		ask, shared := asks[name], false
+		for other, o := range asks {
+			answer := result.Results[other]
+			if ask.notDue == "" || o.asked != ask.notDue || answer == nil {
+				continue
+			}
+			data := answer.Clone()
+			data.SourceID, data.SourceLabel = SourceID(p), SourceLabel(p)
+			result.Results[name] = data
+			if err := result.Errors[other]; err != nil {
+				result.Errors[name] = err
+			}
+			shared = true
+			break
+		}
+		if !shared {
+			result.NotDue[name] = ask.next
+		}
+	}
 }
 
 // retainCancelledSourceRevisions rechecks current provenance before permitting

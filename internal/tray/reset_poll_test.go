@@ -22,7 +22,7 @@ func TestResetPollAtKeepsAPollStillAhead(t *testing.T) {
 			{Name: "5h", ResetsAt: now.Add(-10 * time.Second)},
 		}},
 	}
-	got, ok := resetPollAt(results, nil, nil, now)
+	got, ok := resetPollAt(results, nil, nil, nil, now)
 	if want := now.Add(20 * time.Second); !ok || !got.Equal(want) {
 		t.Fatalf("resetPollAt = %v, %v; want %v, true", got, ok, want)
 	}
@@ -43,7 +43,7 @@ func TestResetPollAtFollowsTheEarliestPollAhead(t *testing.T) {
 		"absent": nil,
 	}
 	servedAt := map[string]time.Time{"claude": now, "codex": now}
-	got, ok := resetPollAt(results, servedAt, nil, now)
+	got, ok := resetPollAt(results, servedAt, nil, nil, now)
 	if want := now.Add(time.Hour + resetPollDelay); !ok || !got.Equal(want) {
 		t.Fatalf("resetPollAt = %v, %v; want %v, true", got, ok, want)
 	}
@@ -59,11 +59,11 @@ func TestResetPollAtSpacesAFuturePollFromTheLastFetch(t *testing.T) {
 	}
 	// The poll time is 10 s ahead, but the last fetch began at now.
 	servedAt := map[string]time.Time{"claude": now}
-	got, ok := resetPollAt(results, servedAt, nil, now)
+	got, ok := resetPollAt(results, servedAt, nil, nil, now)
 	if want := now.Add(resetPollDelay); !ok || !got.Equal(want) {
 		t.Fatalf("resetPollAt = %v, %v; want %v, true, the end of the spacing", got, ok, want)
 	}
-	if due := dueResetSources(results, servedAt, nil, now); len(due) != 0 {
+	if due := dueResetSources(results, servedAt, nil, nil, now); len(due) != 0 {
 		t.Fatalf("dueResetSources = %v; want none inside the spacing", due)
 	}
 }
@@ -78,7 +78,7 @@ func TestResetPollAtWithEveryPollServed(t *testing.T) {
 		}},
 	}
 	servedAt := map[string]time.Time{"claude": now}
-	if got, ok := resetPollAt(results, servedAt, nil, now); ok {
+	if got, ok := resetPollAt(results, servedAt, nil, nil, now); ok {
 		t.Fatalf("resetPollAt = %v; want none, since the fetch at now is at or past every poll time", got)
 	}
 }
@@ -91,7 +91,7 @@ func TestDueResetSourcesNamesOnlyPollsThatHaveCome(t *testing.T) {
 		"absent":  nil,
 		"unknown": {Windows: []provider.UsageWindow{{Name: "5h"}}},
 	}
-	got := dueResetSources(results, nil, nil, now)
+	got := dueResetSources(results, nil, nil, nil, now)
 	if len(got) != 1 || !got["due"] {
 		t.Fatalf("dueResetSources = %v, want only due", got)
 	}
@@ -113,7 +113,7 @@ func TestDueResetSourcesSkipsASourceFetchedAfterItsPoll(t *testing.T) {
 		"served":  poll,
 		"earlier": poll.Add(-time.Second),
 	}
-	got := dueResetSources(results, servedAt, nil, now)
+	got := dueResetSources(results, servedAt, nil, nil, now)
 	if got["served"] || !got["earlier"] || !got["never"] || len(got) != 2 {
 		t.Fatalf("dueResetSources = %v, want earlier and never", got)
 	}
@@ -127,7 +127,7 @@ func TestDueResetSourcesSkipsASourceInFailureBackoff(t *testing.T) {
 		"claude": {Windows: []provider.UsageWindow{{Name: "5h", ResetsAt: now.Add(-time.Minute)}}},
 	}
 	gate := provider.NewFailureGate()
-	if got := dueResetSources(results, nil, gate, now); !got["claude"] {
+	if got := dueResetSources(results, nil, nil, gate, now); !got["claude"] {
 		t.Fatalf("dueResetSources = %v before any failure, want claude", got)
 	}
 	for i := 0; i < 3; i++ {
@@ -136,7 +136,7 @@ func TestDueResetSourcesSkipsASourceInFailureBackoff(t *testing.T) {
 	if !gate.InBackoff("claude") {
 		t.Fatal("three failures did not start a backoff")
 	}
-	if got := dueResetSources(results, nil, gate, now); len(got) != 0 {
+	if got := dueResetSources(results, nil, nil, gate, now); len(got) != 0 {
 		t.Fatalf("dueResetSources = %v during backoff, want none", got)
 	}
 }
@@ -164,7 +164,7 @@ func TestResetPollAtCatchesUpAtOnceOrAfterTheSpacing(t *testing.T) {
 			if !tc.servedAt.IsZero() {
 				servedAt["claude"] = tc.servedAt
 			}
-			got, ok := resetPollAt(results, servedAt, nil, now)
+			got, ok := resetPollAt(results, servedAt, nil, nil, now)
 			if !ok || !got.Equal(tc.want) {
 				t.Fatalf("resetPollAt = %v, %v; want %v, true", got, ok, tc.want)
 			}
@@ -180,7 +180,7 @@ func TestResetPollAtNeedsNoCatchUpAfterAFetchPastThePoll(t *testing.T) {
 		"claude": {Windows: []provider.UsageWindow{{Name: "5h", ResetsAt: now.Add(-31 * time.Second)}}},
 	}
 	servedAt := map[string]time.Time{"claude": now.Add(-time.Second)}
-	if got, ok := resetPollAt(results, servedAt, nil, now); ok {
+	if got, ok := resetPollAt(results, servedAt, nil, nil, now); ok {
 		t.Fatalf("resetPollAt = %v; want none, since the fetch began at the poll time", got)
 	}
 }
@@ -254,6 +254,8 @@ type resetPollStub struct {
 	fetches *atomic.Int32
 	started chan<- struct{}
 	hold    <-chan struct{}
+	// usage replaces the default reading when set.
+	usage func() (*provider.UsageData, error)
 }
 
 func (p resetPollStub) Name() string         { return p.name }
@@ -275,6 +277,9 @@ func (p resetPollStub) FetchUsage(ctx context.Context) (*provider.UsageData, err
 		case <-p.hold:
 		case <-ctx.Done():
 		}
+	}
+	if p.usage != nil {
+		return p.usage()
 	}
 	return &provider.UsageData{
 		Provider:  p.name,
@@ -449,7 +454,7 @@ func TestResetPollFiresOnlyTheSourcesPastTheirSpacing(t *testing.T) {
 	// The next owed poll is beta's spacing end, 25 s after t0.
 	r.mu.Lock()
 	s.mu.Lock()
-	at, ok := resetPollAt(s.lastResults, r.servedAt, s.failureGate, t0)
+	at, ok := resetPollAt(s.lastResults, r.servedAt, nil, s.failureGate, t0)
 	s.mu.Unlock()
 	r.mu.Unlock()
 	if want := t0.Add(resetPollDelay - 5*time.Second); !ok || !at.Equal(want) {
@@ -512,5 +517,78 @@ func TestRunStampsAFetchWithItsStart(t *testing.T) {
 	r.mu.Unlock()
 	if !ok || !served.Equal(t0) {
 		t.Fatalf("alpha's fetch stamped %v (recorded %v), want %v, when it began", served, ok, t0)
+	}
+}
+
+// A reset poll that sent nothing, because the login was asked about just before
+// the reset, has not served the reset. The tray keeps its last reading as it is,
+// polls again as soon as the login may be asked, and reads the new window then.
+func TestResetPollThatWasNotDueIsStillOwed(t *testing.T) {
+	t0 := time.Now().Round(0)
+	clock := newFakeClock(t0)
+	reset := t0.Add(-resetPollDelay)
+	next := t0.Add(150 * time.Second)
+	var fetches atomic.Int32
+	r := newResetPollFixture(t, clock, map[string]*provider.UsageData{
+		"claude": {Provider: "claude", FetchedAt: reset.Add(-time.Minute), Windows: []provider.UsageWindow{{Name: "7d All", Utilization: 98, ResetsAt: reset}}},
+	}, resetPollStub{name: "claude", fetches: &fetches, usage: func() (*provider.UsageData, error) {
+		if clock.now().Before(next) {
+			return nil, &provider.NotDueError{Next: next}
+		}
+		return &provider.UsageData{Provider: "claude", FetchedAt: clock.now(),
+			Windows: []provider.UsageWindow{{Name: "7d All", Utilization: 1, ResetsAt: reset.Add(7 * 24 * time.Hour)}}}, nil
+	}})
+	asked := reset.Add(-time.Minute)
+	r.servedAt = map[string]time.Time{"claude": asked}
+	state := func() (reading *provider.UsageData, poll time.Time, gen uint64) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.resetPoll != nil {
+			r.resetPoll.Stop() // the test fires it by hand
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		poll, _ = resetPollAt(s.lastResults, r.servedAt, r.notBefore, s.failureGate, clock.now())
+		return s.lastResults["claude"], poll, r.resetGen
+	}
+
+	r.fireResetPoll(1)
+	reading, poll, gen := state()
+	if fetches.Load() != 1 || !poll.Equal(next) {
+		t.Fatalf("after %d fetches the next reset poll is at %v, want %v", fetches.Load(), poll, next)
+	}
+	if reading == nil || reading.Error != "" || reading.Stale || len(reading.Windows) != 1 || reading.Windows[0].Utilization != 98 {
+		t.Fatalf("reading = %+v, want the last one, unchanged", reading)
+	}
+
+	clock.set(next)
+	r.fireResetPoll(gen)
+	reading, poll, _ = state()
+	if fetches.Load() != 2 || reading.Windows[0].Utilization != 1 {
+		t.Fatalf("after %d fetches the reading is %+v, want the new window", fetches.Load(), reading)
+	}
+	if want := reset.Add(7*24*time.Hour + resetPollDelay); !poll.Equal(want) {
+		t.Fatalf("next reset poll at %v, want %v", poll, want)
+	}
+}
+
+// A poll that sent nothing is not a failed poll. After two real failures it must
+// not be the third, which would start a backoff.
+func TestNotDueDoesNotCountAsAFailedPoll(t *testing.T) {
+	clock := newFakeClock(time.Now())
+	var fetches atomic.Int32
+	r := newResetPollFixture(t, clock, nil, resetPollStub{name: "claude", fetches: &fetches, usage: func() (*provider.UsageData, error) {
+		return nil, &provider.NotDueError{Next: clock.now().Add(time.Minute)}
+	}})
+	gate := s.failureGate
+	for range 2 {
+		gate.ShouldSurfaceError("claude", false)
+	}
+	r.refresh(false)
+	if fetches.Load() != 1 || gate.InBackoff("claude") {
+		t.Fatalf("after %d fetches, in backoff = %v", fetches.Load(), gate.InBackoff("claude"))
+	}
+	if gate.ShouldSurfaceError("claude", false); !gate.InBackoff("claude") {
+		t.Fatal("control: a third real failure did not start a backoff")
 	}
 }
