@@ -224,4 +224,4 @@ The existing `CLAUDE_CODE_OAUTH_TOKEN` environment variable and credential locat
 2. **Custom providers**: User-defined providers via config
 3. **Aggregated limits**: Track combined usage across similar services
 4. **Budget tracking**: Track spend across paid providers
-5. **Historical data**: Store and graph usage over time
+5. **Historical data graphing**: Usage readings are already stored locally by `internal/history` (bounded JSONL) and exportable as JSON lines with `clawmeter history --json`; graphing usage over time is still open
