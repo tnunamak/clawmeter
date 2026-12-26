@@ -334,6 +334,9 @@ func staleLevelFor(observedAt, now time.Time, windows []view.Window) staleLevel 
 
 // staleStatusText is the status line for a notice or risky stale reading.
 func staleStatusText(observedAt, now time.Time) string {
+	if observedAt.IsZero() {
+		return "Usage reading is old (time unknown)"
+	}
 	return fmt.Sprintf("Usage last read %s (%s ago)", observedAt.Local().Format("15:04"), format.FormatDuration(now.Sub(observedAt)))
 }
 
