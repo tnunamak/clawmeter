@@ -35,6 +35,24 @@ func TestStaleLevelFor(t *testing.T) {
 	}
 }
 
+func TestStaleStatusText(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.Local)
+	for _, tc := range []struct {
+		name string
+		at   time.Time
+		want string
+	}{
+		{"unknown time", time.Time{}, "Usage reading is old (time unknown)"},
+		{"ordinary time", now.Add(-45 * time.Minute), "Usage last read 11:15 (45m ago)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := staleStatusText(tc.at, now); got != tc.want {
+				t.Errorf("status = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRetainedNoteText(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.Local)
 	acct := func(at time.Time, used float64) *view.Account {
