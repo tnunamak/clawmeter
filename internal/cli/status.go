@@ -1974,6 +1974,20 @@ func SingleProviderStatus(providerName string, jsonMode, plainMode bool) int {
 }
 
 func SingleProviderStatusSource(providerName, sourceID string, jsonMode, plainMode bool, noHistory ...bool) int {
+	return singleProviderStatusSource(providerName, sourceID, jsonMode, plainMode, false, false, noHistory...)
+}
+
+// CheckSource grades only the requested provider/source using the same selection and cache as status.
+func CheckSource(providerName, sourceID string, noHistory ...bool) int {
+	return singleProviderStatusSource(providerName, sourceID, false, false, true, false, noHistory...)
+}
+
+// StatusAgentSource summarizes only the requested provider/source.
+func StatusAgentSource(providerName, sourceID string, noHistory ...bool) int {
+	return singleProviderStatusSource(providerName, sourceID, false, false, false, true, noHistory...)
+}
+
+func singleProviderStatusSource(providerName, sourceID string, jsonMode, plainMode, checkMode, agentMode bool, noHistory ...bool) int {
 	cfg, err := config.Load(all.SourceValidator())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "clawmeter: %v\n", err)
@@ -2052,18 +2066,27 @@ func SingleProviderStatusSource(providerName, sourceID string, jsonMode, plainMo
 	recordUsageHistory(fetched, cfg, noHistory...)
 	result.Results = provider.PresentResetCreditSources(result.Results)
 	var ps *status.ProviderStatus
-	done := make(chan struct{}, 1)
-	go func() {
+	if !checkMode {
 		ps = status.Fetch(ctx, family)
-		done <- struct{}{}
-	}()
-	<-done
+	}
 	output := &MultiProviderOutput{PollInterval: cfg.Settings.PollInterval, Providers: make([]ProviderFormatter, 0, len(display))}
 	for _, p := range display {
 		output.Providers = append(output.Providers, ProviderFormatter{Name: provider.SourceKey(p), Family: family, SourceID: provider.SourceID(p), SourceLabel: provider.SourceLabel(p), Display: sourceDisplay(p, counts), DisplayName: p.DisplayName(), SourceCount: counts[p.Name()], Data: result.Results[provider.SourceKey(p)], Status: ps})
 	}
+	if checkMode {
+		output.HideUnavailable()
+		if len(output.Providers) == 0 {
+			fmt.Fprintf(os.Stderr, "clawmeter: no active providers\n")
+			return 2
+		}
+		return statusCheckExitCode(output)
+	}
 	attachResetAnnouncements(output, registry, cfg, time.Now())
 	attachDuetBonus(output, registry, time.Now())
+	if agentMode {
+		fmt.Println(output.AgentSummary())
+		return 0
+	}
 
 	if !jsonMode {
 		sortProvidersByName(output.Providers)

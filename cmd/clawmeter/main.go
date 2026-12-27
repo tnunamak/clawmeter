@@ -157,6 +157,11 @@ func main() {
 }
 
 func run() int {
+	// Argument-only update requests must not touch the installed files, even
+	// through the otherwise routine startup cleanup of a previous executable.
+	if len(os.Args) > 2 && os.Args[1] == "update" {
+		return updateArgs(os.Args[2:])
+	}
 	if handled, code := update.HandleRestartHelper(os.Args[1:]); handled {
 		return code
 	}
@@ -248,9 +253,15 @@ func statusCmd(args []string) int {
 	fs.Parse(args)
 
 	if *checkMode {
+		if *providerFlag != "" {
+			return cli.CheckSource(*providerFlag, *sourceFlag, *noHistory)
+		}
 		return cli.Check(*noHistory)
 	}
 	if *agentMode {
+		if *providerFlag != "" {
+			return cli.StatusAgentSource(*providerFlag, *sourceFlag, *noHistory)
+		}
 		return cli.StatusAgent(*showAll, *noHistory)
 	}
 	if *providerFlag != "" {
@@ -1292,6 +1303,18 @@ func describeProviderState(p provider.Provider, cfg *config.Config) string {
 	}
 }
 
+func updateArgs(args []string) int {
+	const usage = "Usage: clawmeter update [--help]"
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
+		fmt.Fprintln(os.Stdout, usage)
+		fmt.Fprintln(os.Stdout, "Self-update to the latest release.")
+		return 0
+	}
+	fmt.Fprintf(os.Stderr, "clawmeter: unexpected update arguments %q\n", args)
+	fmt.Fprintln(os.Stderr, usage)
+	return 1
+}
+
 func updateCmd() int {
 	return updateCmdWith(update.CheckSelfUpdateAllowed, update.Check, update.Apply)
 }
@@ -1362,8 +1385,8 @@ Commands:
 Status flags:
   --json                    Output as JSON
   --plain                   Plain text, no color codes
-  --agent                   Token-efficient all-quota summary for AI agents
-  --check                   Exit 0=healthy, 1=warning, 2=critical/error
+  --agent                   Token-efficient quota summary for AI agents (supports --provider and --source)
+  --check                   Exit 0=healthy, 1=warning, 2=critical/error (supports --provider and --source)
   --provider <name>         Show only specific provider
   --source <id>             With --provider, show only one enrolled source
   --all                     Include unavailable providers
