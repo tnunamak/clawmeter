@@ -282,7 +282,7 @@ clawmeter providers source add codex work codex-home ~/.codex-work --label Work
 clawmeter status --agent # token-efficient all-quota summary for AI agents
 clawmeter setup --all    # install mainstream local integrations
 clawmeter doctor         # provider and integration readiness
-clawmeter --check        # monitoring exit code
+clawmeter --check        # monitoring exit code (optionally --provider NAME [--source ID])
 clawmeter update         # self-update
 clawmeter tray           # run the tray in this session
 ```
