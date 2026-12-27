@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -47,14 +46,9 @@ func TestCheckOfOneToolKeepsItsError(t *testing.T) {
 		t.Fatalf("enable: exit=%d %s", code, stderr)
 	}
 	for _, args := range [][]string{{"--check"}, {"--check", "--provider", "codex"}} {
-		cmd := exec.Command(bin, args...)
-		cmd.Dir = home
 		// Nothing answers at this proxy, so no request leaves this computer.
-		cmd.Env = append(cmd.Environ(), "HOME="+home, "USERPROFILE="+home, "XDG_CONFIG_HOME="+filepath.Join(home, ".config"), "XDG_CACHE_HOME="+filepath.Join(home, ".cache"),
-			"APPDATA="+filepath.Join(home, "AppData", "Roaming"), "LOCALAPPDATA="+filepath.Join(home, "AppData", "Local"), "CODEX_HOME="+filepath.Dir(auth),
-			"HTTPS_PROXY=http://127.0.0.1:9", "NO_PROXY=")
-		out, _ := cmd.CombinedOutput()
-		if code := cmd.ProcessState.ExitCode(); code != 2 || strings.Contains(string(out), "no active providers") {
+		out, stderr, code := runWithHomeEnv(t, bin, home, []string{"HTTPS_PROXY=http://127.0.0.1:9", "HTTP_PROXY=http://127.0.0.1:9"}, args...)
+		if out += stderr; code != 2 || strings.Contains(out, "no active providers") {
 			t.Errorf("%v: exit=%d output=%q; want 2 for the error of the tool itself", args, code, out)
 		}
 	}

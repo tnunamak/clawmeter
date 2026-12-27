@@ -206,13 +206,18 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 }
 
 // SavedUsage returns the balances the browser extension saved, without asking
-// OpenAI, or nil when there are none.
+// OpenAI, or nil when there are none. A saved offer or link alone is no balance:
+// the caller then says when it may ask again and keeps its last good reading.
 func (p *Provider) SavedUsage() *provider.UsageData {
 	saved, err := p.read()
 	if err != nil || len(saved) == 0 {
 		return nil
 	}
-	return p.combine(saved, nil)
+	data := p.combine(saved, nil)
+	if len(data.APICreditBalances) == 0 {
+		return nil
+	}
+	return data
 }
 
 // combine joins the saved browser receipts with this poll's benefits.

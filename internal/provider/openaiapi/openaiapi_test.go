@@ -245,6 +245,13 @@ func TestWaitShowsSavedBalanceWithoutAsking(t *testing.T) {
 	if fetch(); !provider.IsRateLimited(fetch()) {
 		t.Fatal("a wait without a saved balance must say that OpenAI asked for it")
 	}
+	link := openaicredits.Snapshot{Pool: strings.Repeat("d", 64), Name: "Linked org", Link: &openaicredits.Link{State: "unlinked", ObservedAt: now}}
+	if err := store.Save(link, now); err != nil {
+		t.Fatal(err)
+	}
+	if !provider.IsRateLimited(fetch()) {
+		t.Fatal("a saved link without a balance must not hide that OpenAI asked to wait")
+	}
 	reads := asked.reads
 	for _, balance := range []int64{10000, 7500} {
 		now = now.Add(time.Second)
