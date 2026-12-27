@@ -84,12 +84,15 @@ class Fixture:
         (home / "state/opencode/service.json").write_text(json.dumps({
             "url": f"http://127.0.0.1:{self.server.server_port}", "password": SECRET
         }))
-        (home / "config/clawmeter").mkdir()
-        (home / "config/clawmeter/config.yaml").write_text(
+        settings = (
             "providers:\n  opencode: {enabled: true}\n" +
             "".join(f"  {name}: {{enabled: false}}\n" for name in DISABLED) +
             "settings:\n  poll_interval: 300\n  check_for_updates: false\n"
             "  codex_reset_announcements: false\n  usage_history: false\n")
+        # Linux reads the first one, macOS the second one.
+        for folder in ("config", "Library/Application Support"):
+            (home / folder / "clawmeter").mkdir(parents=True)
+            (home / folder / "clawmeter/config.yaml").write_text(settings)
         self.env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8",
                     "TZ": "UTC", "NO_PROXY": "127.0.0.1",
                     **{"XDG_" + key.upper() + "_HOME": str(home / key)
@@ -106,6 +109,14 @@ class Fixture:
         if p.returncode != expected:
             raise Failed(f"CLI {args}: expected exit {expected}, got {p.returncode}")
         return p.stdout
+
+    def wait_for_reset(self, before):
+        """The product keeps its reading for a while, so only real time brings the reset."""
+        if time.time() >= self.reset:
+            raise Blocked("this computer took longer than the 12 seconds before the reset; run it again")
+        if "out now" not in before:
+            raise Failed("the limit is not shown as used up before its reset")
+        time.sleep(self.reset - time.time() + 0.5)
 
     def close(self):
         self.server.shutdown()
@@ -124,7 +135,11 @@ def fixture(evidence, **kwargs):
 
 
 def opencode(raw):
-    return json.loads(raw)["providers"]["opencode"]
+    """The fixture's provider. Any other one would be a real account of the person who runs this."""
+    providers = json.loads(raw)["providers"]
+    if list(providers) != ["opencode"]:
+        raise Failed(f"only the fixture may be read; saw {sorted(providers)}. Turn the others off in DISABLED")
+    return providers["opencode"]
 
 
 def windows(provider):
@@ -137,6 +152,8 @@ def forecast(evidence):
         provider = opencode(f.run("--json"))
         v = windows(provider)
         observed = parse_stamp(provider["usage"]["fetched_at"])
+        if abs(time.time() - observed) > 60:
+            raise Failed(f"the reading has the wrong time: {provider['usage']['fetched_at']}")
         # Independent elapsed-window calculation, from fixture inputs and observed time.
         expect = {name: used * length / (length - (reset - observed))
                   for name, used, length, reset in (("5h", 50, 18000, f.reset),
@@ -147,10 +164,11 @@ def forecast(evidence):
         claim("forecast/runs-out-and-lasts", v["5h"]["exhaustion"]["state"] == "runs_out"
               and v["7d"]["exhaustion"]["state"] == "lasts"
               and "runs out in" in plain and "7d: 25%" in plain)
-    with fixture(evidence / "expired", rolling=100, seconds=3) as f:
+    with fixture(evidence / "expired", rolling=100, seconds=12) as f:
         plain = f.run("--plain")
-        claim("forecast/already-out", "out now" in plain and "5h: 100%" in plain)
-        time.sleep(max(0, f.reset - time.time()) + 0.5)
+        if time.time() < f.reset:
+            claim("forecast/already-out", "out now" in plain and "5h: 100%" in plain)
+        f.wait_for_reset(plain)
         plain = f.run("--plain")
         v = windows(opencode(f.run("--json")))["5h"]
         claim("forecast/past-reset-unknown", "forecast pending" in plain and "out now" not in plain
@@ -171,7 +189,7 @@ def json_for_programs(evidence):
         agent = f.run("--agent")
         parsed = json.loads(raw)
         claim("json-for-programs/schema", not list(validator.iter_errors(parsed)))
-        provider = parsed["providers"]["opencode"]
+        provider = opencode(raw)
         view = windows(provider)
         usage = {w["name"]: w for w in provider["usage"]["windows"]}
         claim("json-for-programs/screen-parity", all(
@@ -186,9 +204,8 @@ def json_for_programs(evidence):
               and "projected_at_reset=58.3%" in agent)
         claim("json-for-programs/no-private-fixture-values", all(
             marker not in plain + raw + agent for marker in (SECRET, EMAIL, str(f.home))))
-    with fixture(evidence / "expired", rolling=100, seconds=3) as f:
-        f.run("--plain")
-        time.sleep(max(0, f.reset - time.time()) + 0.5)
+    with fixture(evidence / "expired", rolling=100, seconds=12) as f:
+        f.wait_for_reset(f.run("--plain"))
         raw = f.run("--json")
         agent = f.run("--agent")
         v = windows(opencode(raw))["5h"]
@@ -199,11 +216,11 @@ def json_for_programs(evidence):
 
 
 def comes_back_later(evidence):
-    with fixture(evidence / "recovery", rolling=100, seconds=4) as f:
+    with fixture(evidence / "recovery", rolling=100, seconds=12) as f:
         fresh = opencode(f.run("--provider", "opencode", "--json"))
         claim("comes-back-later/fresh", f.requests > 0 and windows(fresh)["5h"]["used"] == 100
               and fresh["view"]["reading"]["state"] == "fresh")
-        time.sleep(max(0, f.reset - time.time()) + 0.5)
+        f.wait_for_reset(f.run("--provider", "opencode", "--plain"))
         f.status = 503
         before = f.requests
         plain = f.run("--provider", "opencode", "--plain", expected=1)

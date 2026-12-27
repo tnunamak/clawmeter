@@ -5,7 +5,7 @@ description: Build Clawmeter and prove CLI readings, quota forecasts, program ou
 
 ## Launch
 
-From the repository root, with the Go version in go.mod, make and Python 3 with the jsonschema package (without it: write `uv run --with jsonschema python3` in place of `python3`):
+From the repository root on Linux or macOS, with the Go version in go.mod, make and Python 3 with the jsonschema package (without it: write `uv run --with jsonschema python3` in place of `python3`; uv downloads the package and keeps it in its own cache):
 
 ```sh
 make build
@@ -13,7 +13,7 @@ make build
 python3 .agents/skills/verify-clawmeter/scripts/verify.py all --evidence-dir artifacts/verify-clawmeter
 ```
 
-The build uses the checkout, not an installed binary. The harness uses its absolute path, creates its own fresh HOME/XDG and coding-tool config directories, and binds a new loopback port per case. It disables the other providers at this version, turns off updates/history, and supplies only disposable OpenCode service metadata. No sign-in, live account, existing daemon or tray is used. Keep the provider disable list current when providers are added.
+The build uses the checkout, not an installed binary. The harness uses its absolute path, creates its own fresh HOME/XDG and coding-tool config directories, and binds a new loopback port per case. It disables the other providers at this version, turns off updates/history, and supplies only disposable OpenCode service metadata. No sign-in, live account, existing daemon or tray is used. Add each new provider to `DISABLED` in the script; until then the run fails, because it accepts no provider but the fixture.
 
 ## Doctor
 
@@ -29,7 +29,7 @@ python3 .agents/skills/verify-clawmeter/scripts/verify.py json-for-programs --ev
 python3 .agents/skills/verify-clawmeter/scripts/verify.py comes-back-later --evidence-dir artifacts/verify-clawmeter
 ```
 
-After building, allow about 0.5 minute for all three. Every CLI invocation has a 30-second bound. PASS lines are assertions about the result, not just status codes. A failed assertion or blocked prerequisite returns nonzero.
+After building, all three take about 45 seconds, because each waits once for a limit to reset. On a computer too slow for that wait the run says BLOCKED; run it again. Every CLI invocation has a 30-second bound. PASS lines are assertions about the result, not just status codes. A failed assertion or blocked prerequisite returns nonzero.
 
 ## Evidence & cleanup
 
