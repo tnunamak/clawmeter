@@ -280,7 +280,7 @@ def openai_billing_page(j):
     soon(lambda: "Harbour" in c.run("--plain").stdout, 6)
     text = paid(c.run("--plain").stdout)
     j.has("balance-shown", text, "Garden", "$100.00")
-    j.check("balance-with-its-credit", "$200.00" in text.split("Harbour")[0] and "$200.00" not in text.split("Harbour")[1].split("Expiry")[0],
+    j.check("balance-with-its-credit", "$200.00" in text.split("Harbour")[0] and "$200.00" not in text.partition("Harbour")[2].split("Expiry")[0],
             "the plan's credit beside Garden's balance only", text)
     j.has("other-organization", text, "Harbour", "$7.00")
     j.has("expiry-shown", text, time.strftime("%b %-d", time.gmtime(int(time.time()) // 86400 * 86400 + 30 * 86400)))
@@ -302,10 +302,13 @@ def openai_billing_page(j):
     j.has("balance-through-the-wait", text, "Garden", "$100.00", "not updated since")
     codex.api_balance["org-invented-1"] = (120, 45)
     d.start_tray()
-    # The app takes readings a moment after its icon shows; a person needs longer than that for the way to the page.
-    time.sleep(2)
-    browser.open("https://platform.openai.com/settings/organization/billing/overview")
-    j.check("read-again-by-reopening", soon(lambda: "$75.00" in paid(c.run("--plain").stdout), 20), "$75.00", c.run("--plain").stdout + popup.words()[-200:])
+    # The app takes readings a moment after its icon shows. A person who came too early opens the page once more.
+    for _ in range(4):
+        browser.open("https://platform.openai.com/settings/organization/billing/overview")
+        if soon(lambda: "$75.00" in paid(c.run("--plain").stdout), 6):
+            break
+    text = c.run("--plain")
+    j.check("read-again-by-reopening", "$75.00" in paid(text.stdout), "$75.00", f"{text.stdout} {text.stderr} {popup.words()[-200:]}")
 
 
 @journey("codex-count codex-dates codex-for-agents claude-both-kinds-apart claude-for-programs claude-in-the-tray claude-popup "

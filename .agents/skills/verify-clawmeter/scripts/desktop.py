@@ -29,7 +29,7 @@ class Desktop:
         self.bus = subprocess.Popen(["dbus-daemon", "--nofork", "--config-file", str(folder / "bus.conf")],
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.address = f"unix:path={folder / 'bus'}"
-        wait_for(lambda: (folder / "bus").exists(), 5, "the private message bus did not start")
+        wait_for(self.bus_answers, 20, "the private message bus did not start")
         computer.env["DBUS_SESSION_BUS_ADDRESS"] = self.address
         computer.env["XDG_CURRENT_DESKTOP"] = "KDE"
         self.notices, self.item, self.tray = [], None, None
@@ -38,6 +38,14 @@ class Desktop:
         for name in ("org.kde.StatusNotifierWatcher", "org.freedesktop.Notifications"):
             self.server.send_and_get_reply(message_bus.RequestName(name))
         threading.Thread(target=self.serve, daemon=True).start()
+
+    def bus_answers(self):
+        """Its file appears a moment before it listens."""
+        try:
+            open_dbus_connection(self.address).close()
+            return True
+        except OSError:
+            return False
 
     def serve(self):
         while True:
