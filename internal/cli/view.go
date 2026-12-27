@@ -266,7 +266,8 @@ func (v outputView) agentQuotaSummaries() []string {
 }
 
 // agentUnavailable names the accounts that have no quota to list: the reading
-// failed, the login expired, or an enabled source has no reading yet.
+// failed, the login expired, an enabled source has no reading yet, or the
+// reading reported no usage at all.
 func (v outputView) agentUnavailable() []string {
 	var out []string
 	for i := range v.snap.Accounts {
@@ -279,6 +280,10 @@ func (v outputView) agentUnavailable() []string {
 		case view.ReadingUnavailable:
 			if pf := v.formatter(acct.Key); pf == nil || !pf.ExplicitlyEnabled {
 				continue // --all also lists sources that are not set up
+			}
+		case view.ReadingFresh, view.ReadingStale:
+			if !acct.NoUsageReported {
+				continue // quota-free accounts with other data have their own summaries
 			}
 		default:
 			continue

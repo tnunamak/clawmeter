@@ -56,6 +56,9 @@ func TestUnusedLocalCandidatesAreNotListed(t *testing.T) {
 	if line := v.plainLine(0); !strings.Contains(line, "no usage reported") {
 		t.Fatalf("plain output names no state for a provider without recorded use: %s", line)
 	}
+	if line := v.agentLine(); !strings.Contains(line, `state=fresh,reason="no usage reported"`) {
+		t.Fatalf("agent output names no state for a provider without recorded use: %s", line)
+	}
 	if n := len(v.snap.Accounts[0].LocalModels); n != 0 {
 		t.Fatalf("evaluated account kept %d unused entries", n)
 	}

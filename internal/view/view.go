@@ -47,6 +47,8 @@ type Account struct {
 	// the provider family has more than one configured source.
 	Label   string
 	Reading Reading
+	// NoUsageReported describes a read without any quota, balance, or other usage data.
+	NoUsageReported bool
 	// Windows keeps every window in provider order.
 	Windows []Window
 	// Shown names the windows people see. See meter.IdleAt.
@@ -294,11 +296,19 @@ func Build(in Inputs, at time.Time) Snapshot {
 func buildAccount(in Inputs, key string, data *provider.UsageData, at time.Time) Account {
 	account := Account{Key: key, Label: label(in, key, data)}
 	if data == nil {
-		account.Reading = Reading{State: ReadingUnavailable}
+		account.Reading = Reading{State: ReadingUnavailable, Reason: "no reading yet"}
 		return account
 	}
 	account.Provider = data.Provider
 	account.Reading = reading(data)
+	// This is a presentation distinction, not a health or eligibility decision.
+	// Never call an account empty just because its data is not a quota window.
+	account.NoUsageReported = len(data.Windows) == 0 && len(data.Balances) == 0 &&
+		len(data.CreditGrants) == 0 && len(data.CreditBenefits) == 0 && len(provider.ObservedLocalModels(data.LocalModels)) == 0 &&
+		len(data.APICreditBalances) == 0 && len(data.CreditPools) == 0 && data.ResetCredits == nil && data.AnnouncedReset == nil
+	if account.NoUsageReported && account.Reading.State == ReadingFresh {
+		account.Reading.Reason = "no usage reported"
+	}
 	creditNames := make(map[string]string, len(data.CreditBenefits))
 	for _, benefit := range data.CreditBenefits {
 		if benefit.Pool != "" && benefit.Name != "" && benefit.Name != provider.UnnamedOpenAIOrganization {
@@ -317,14 +327,14 @@ func buildAccount(in Inputs, key string, data *provider.UsageData, at time.Time)
 		account.CreditBenefits = append(account.CreditBenefits, buildCreditBenefit(benefit, at))
 	}
 	foldBenefitRenewals(&account, data.CreditBenefits, at)
-	account.LocalModels = provider.LocalModelsAt(provider.ObservedLocalModels(data.LocalModels), data.FetchedAt, at, account.Reading.State == ReadingFresh && !data.FetchedAt.IsZero() && at.Sub(data.FetchedAt) <= in.MaxReadingAge)
+	account.LocalModels = provider.LocalModelsAt(provider.ObservedLocalModels(data.LocalModels), data.FetchedAt, at, account.Reading.State == ReadingFresh && !data.FetchedAt.IsZero() && !data.FetchedAt.After(at) && at.Sub(data.FetchedAt) <= in.MaxReadingAge)
 	if len(account.LocalModels) > 0 && len(data.Windows) == 0 {
 		status := provider.SummarizeLocalModelStatus(account.LocalModels, at)
 		account.LocalModelStatus = &status
 	}
 	age := at.Sub(data.FetchedAt)
 	validAge := !data.FetchedAt.IsZero() && age >= 0 && age <= in.MaxReadingAge
-	if len(data.Windows) > 0 && account.Reading.State == ReadingFresh && !validAge {
+	if (len(data.Windows) > 0 || account.NoUsageReported) && account.Reading.State == ReadingFresh && !validAge {
 		account.Reading.State = ReadingStale
 		switch {
 		case data.FetchedAt.IsZero():
