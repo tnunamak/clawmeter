@@ -16,7 +16,7 @@ func TestLongForecastRangeOnly(t *testing.T) {
 	output := MultiProviderOutput{Providers: []ProviderFormatter{{Name: "claude", Display: "Fixture", Data: data}}}
 	v := output.buildView(now)
 	plain, table := v.plainLine(0), strings.Join(v.colorTable(), "\n")
-	if !strings.Contains(plain, "est. 97 to 105% at reset (average since reset)") || !strings.Contains(table, "97 to 105%") {
+	if !strings.Contains(plain, "est. 96 to 105% at reset (average since reset)") || !strings.Contains(table, "96 to 105%") {
 		t.Errorf("early long output lacks range: plain=%q table=%q", plain, table)
 	}
 	for name, tc := range map[string]struct{ got, want string }{
@@ -36,10 +36,10 @@ func TestLongForecastRangeOnly(t *testing.T) {
 		}
 	}
 	width := cellWidth(layout.line(tableHeader, meter.BarCells+1, nil))
-	if narrow := strings.Join(v.colorTableWidth(width), "\n"); strings.Contains(narrow, "97 to 105%") || !strings.Contains(narrow, "100.8%") {
+	if narrow := strings.Join(v.colorTableWidth(width), "\n"); strings.Contains(narrow, "96 to 105%") || !strings.Contains(narrow, "100.8%") {
 		t.Errorf("table at single-forecast width widened: %q", narrow)
 	}
-	if wide := strings.Join(v.colorTableWidth(width+8), "\n"); !strings.Contains(wide, "97 to 105%") {
+	if wide := strings.Join(v.colorTableWidth(width+8), "\n"); !strings.Contains(wide, "96 to 105%") {
 		t.Errorf("table with room lost range: %q", wide)
 	}
 	data.Windows[0].ResetsAt = now.Add(100 * time.Hour)

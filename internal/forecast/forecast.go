@@ -3,7 +3,6 @@ package forecast
 import (
 	"fmt"
 	"math"
-	"strings"
 	"time"
 
 	"github.com/tnunamak/clawmeter/internal/format"
@@ -243,9 +242,11 @@ func WholePercentRange(used float64, length, elapsed time.Duration) (low, high f
 	return math.Max(used, projected-step/2), projected + step/2, true
 }
 
-// PercentRange uses the same percentage rounding as the single forecast.
+// PercentRange writes a range in whole percents, rounded outward so that it
+// never claims to be narrower than it is.
 func PercentRange(low, high float64) string {
-	return strings.TrimSuffix(format.Percent(low), "%") + " to " + format.Percent(high)
+	const slack = 1e-6 // 41.9999999 is 42
+	return fmt.Sprintf("%.0f to %.0f%%", math.Floor(low+slack), math.Ceil(high-slack))
 }
 
 // PaceLabel summarizes the projected usage at reset.

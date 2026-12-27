@@ -35,3 +35,19 @@ func TestWholePercentRange(t *testing.T) {
 		})
 	}
 }
+
+func TestPercentRangeRoundsOutward(t *testing.T) {
+	for _, tc := range []struct {
+		low, high float64
+		want      string
+	}{
+		{96.6, 105, "96 to 105%"},
+		{99.996, 104.004, "99 to 105%"},
+		{89.4, 92.6, "89 to 93%"},
+		{41.99999999, 51.00000001, "42 to 51%"},
+	} {
+		if got := PercentRange(tc.low, tc.high); got != tc.want {
+			t.Errorf("PercentRange(%v, %v) = %q, want %q", tc.low, tc.high, got, tc.want)
+		}
+	}
+}
