@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run public CLI journeys against a disposable, loopback-only OpenCode fixture."""
+"""The opencode journeys, against an invented OpenCode on this computer. verify.py starts them in its closed space."""
 import argparse
 import base64
 import contextlib
@@ -8,6 +8,7 @@ import http.server
 import json
 import pathlib
 import re
+import socket
 import subprocess
 import tempfile
 import threading
@@ -27,10 +28,14 @@ class Blocked(Exception):
     pass
 
 
+SAID = {}  # claim -> held
+
+
 def claim(name, ok):
+    if name not in CLAIMS[name.split("/")[0]]:
+        raise KeyError(f"the claim {name} is not declared")
+    SAID[name] = bool(ok)
     print(f"{'PASS' if ok else 'FAIL'} {name}", flush=True)
-    if not ok:
-        raise Failed(name)
 
 
 def parse_stamp(stamp):
@@ -89,10 +94,8 @@ class Fixture:
             "".join(f"  {name}: {{enabled: false}}\n" for name in DISABLED) +
             "settings:\n  poll_interval: 300\n  check_for_updates: false\n"
             "  codex_reset_announcements: false\n  usage_history: false\n")
-        # Linux reads the first one, macOS the second one.
-        for folder in ("config", "Library/Application Support"):
-            (home / folder / "clawmeter").mkdir(parents=True)
-            (home / folder / "clawmeter/config.yaml").write_text(settings)
+        (home / "config/clawmeter").mkdir()
+        (home / "config/clawmeter/config.yaml").write_text(settings)
         self.env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8",
                     "TZ": "UTC", "NO_PROXY": "127.0.0.1",
                     **{"XDG_" + key.upper() + "_HOME": str(home / key)
@@ -166,9 +169,8 @@ def forecast(evidence):
               and "runs out in" in plain and "7d: 25%" in plain)
     with fixture(evidence / "expired", rolling=100, seconds=12) as f:
         plain = f.run("--plain")
-        if time.time() < f.reset:
-            claim("forecast/already-out", "out now" in plain and "5h: 100%" in plain)
         f.wait_for_reset(plain)
+        claim("forecast/already-out", "out now" in plain and "5h: 100%" in plain)
         plain = f.run("--plain")
         v = windows(opencode(f.run("--json")))["5h"]
         claim("forecast/past-reset-unknown", "forecast pending" in plain and "out now" not in plain
@@ -246,30 +248,37 @@ SUBDIRS = {"forecast": ("normal", "expired"), "json-for-programs": ("normal", "e
            "comes-back-later": ("recovery",)}
 
 
+CLAIMS = {name: [f"{name}/{claim}" for claim in claims.split()] for name, claims in {
+    "forecast": "average-pace runs-out-and-lasts already-out past-reset-unknown",
+    "json-for-programs": "schema screen-parity forecast-parity no-private-fixture-values unknown-not-zero",
+    "comes-back-later": "fresh stale-retained restored"}.items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("journey", choices=["all", *JOURNEYS])
     parser.add_argument("--evidence-dir", type=pathlib.Path, required=True)
     args = parser.parse_args()
-    if not (ROOT / "clawmeter").is_file():
-        print("BLOCKED build checkout first: make build")
+    if any(name != "lo" for _, name in socket.if_nameindex()):
+        print(f"BLOCKED {args.journey}: verify.py starts this file, in a space without a network")
         return 2
     args.evidence_dir.mkdir(parents=True, exist_ok=True)
-    status = 0
     for name in JOURNEYS if args.journey == "all" else [args.journey]:
         evidence = pathlib.Path(tempfile.mkdtemp(prefix=name + "-", dir=args.evidence_dir))
         for subdir in SUBDIRS[name]:
             (evidence / subdir).mkdir()
         print(f"EVIDENCE {name} {evidence}", flush=True)
+        word = "FAIL"
         try:
             JOURNEYS[name](evidence)
         except Blocked as err:
+            word = "BLOCKED"
             print(f"BLOCKED {name}: {err}", flush=True)
-            status = max(status, 2)
         except (Failed, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as err:
             print(f"FAIL {name}: {err}", flush=True)
-            status = max(status, 1)
-    return status
+        for left in (one for one in CLAIMS[name] if one not in SAID):
+            print(f"{word} {left}: not reached", flush=True)
+    return 0 if all(SAID.get(one) for name in CLAIMS if args.journey in ("all", name) for one in CLAIMS[name]) else 1
 
 
 if __name__ == "__main__":

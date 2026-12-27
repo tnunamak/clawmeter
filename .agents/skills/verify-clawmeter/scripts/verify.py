@@ -108,12 +108,15 @@ def older_version(evidence):
     """Build the older version from this repository's history, once per evidence folder. None when that is not possible."""
     folder = evidence / f"older-{OLDER}"
     if not (folder / "clawmeter").exists() and shutil.which("go"):
-        folder.mkdir(exist_ok=True)
+        # Under its own name only when it is finished: a build that was stopped halfway is never used.
+        building = pathlib.Path(tempfile.mkdtemp(prefix=f"building-{OLDER}-", dir=evidence))
         source = subprocess.run(["git", "archive", OLDER], cwd=ROOT, capture_output=True)
         if source.returncode == 0:
-            subprocess.run(["tar", "-x", "-C", str(folder)], input=source.stdout, check=True)
+            subprocess.run(["tar", "-x", "-C", str(building)], input=source.stdout, check=True)
             subprocess.run(["go", "build", "-tags", "tray", "-ldflags", f"-X main.Version={OLDER}", "-o", "clawmeter",
-                            "./cmd/clawmeter"], cwd=folder, capture_output=True)
+                            "./cmd/clawmeter"], cwd=building, capture_output=True)
+        if (building / "clawmeter").exists() and not folder.exists():
+            building.rename(folder)
     return folder / "clawmeter" if (folder / "clawmeter").exists() else None
 
 
@@ -174,9 +177,14 @@ def find_chromium():
 
 
 def loopback(name, evidence):
-    done = subprocess.run([sys.executable, "-B", str(SCRIPTS / "loopback.py"), name, "--evidence-dir", str(evidence)],
-                          capture_output=True, text=True, timeout=LIMIT)
-    return [line for line in done.stdout.splitlines() if line] or [f"FAIL {name}: {done.stderr[-300:]}"]
+    if sys.platform != "linux" or not shutil.which("bwrap"):
+        return [f"BLOCKED {name}: needs {'bwrap' if sys.platform == 'linux' else 'Linux'}"]
+    try:
+        done = subprocess.run([*space(evidence), os.path.realpath(sys.executable), "-B", str(SCRIPTS / "loopback.py"), name,
+                               "--evidence-dir", str(evidence)], capture_output=True, text=True, timeout=LIMIT)
+    except subprocess.TimeoutExpired:
+        return [f"FAIL {name}: stopped after {LIMIT} seconds"]
+    return [line for line in done.stdout.splitlines() if line] or [f"BLOCKED {name}: the closed space did not start: {done.stderr[-300:]}"]
 
 
 def main():
@@ -193,6 +201,9 @@ def main():
     if args.inside:
         inside(args.journey[0], evidence)
         return 0
+    if evidence == pathlib.Path.home() or evidence in pathlib.Path.home().parents:
+        print("BLOCKED the evidence folder is the one place that a journey can write to: choose a folder of its own")
+        return 2
     if not (ROOT / "clawmeter").is_file():
         print("BLOCKED build this checkout first: make build-tray (Linux) or make build")
         return 2

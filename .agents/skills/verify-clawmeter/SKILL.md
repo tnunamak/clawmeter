@@ -18,9 +18,9 @@ uv run --no-project --with jsonschema --with jeepney --with websockets python3 .
 
 ## How a journey works
 
-Each journey has its own closed space (`bwrap`): a new home folder, no network, its own session bus. Nothing is installed on your computer, and no real login, tray, browser profile or running Clawmeter is touched. Inside:
+Each journey has its own closed space (`bwrap`): a new home folder, no network, its own session bus. Nothing is installed on your computer, and no real login, tray, browser profile or running Clawmeter is touched. The space sees the rest of the computer read-only, without your home folder; it can write only to the evidence folder. One step happens outside it: `after-an-update` builds the older version with your `go`, which may fetch modules. Inside:
 
-- `outside.py` answers for the services with recorded shapes and invented values. The program reaches it through an HTTPS proxy setting and a throwaway certificate, so the program is the unchanged build. A request to an unknown host is refused and fails the claim `asks-no-one-else`.
+- `outside.py` answers for the services with recorded shapes and invented values. The program reaches it through an HTTPS proxy setting and a throwaway certificate, so the program is the unchanged build. A request to an unknown host is refused and fails the claim `asks-no-one-else`. The claim sees requests that go through the proxy setting and don't call themselves Chrome; any other finds no network.
 - `computer.py` is the person's computer: `run()` types a command, `sign_in_codex()` and the like put invented logins in place, `later(minutes)` moves all stored times back, so that nobody waits.
 - `desktop.py` is a panel: it reads the tray icon, its menu and the notices over D-Bus, and clicks entries by their words.
 - `browser.py` starts Chromium without a window, with the extension that `clawmeter setup --browser-extension` installed.
@@ -33,7 +33,7 @@ The line names what is missing. `bwrap`, `git`, `go`, `dbus-daemon`, `tmux` and 
 
 ## Evidence
 
-Each journey writes a new folder under the evidence folder: `journey.txt` with the claims, each command with its output and exit code, the requests to the services, what the tray printed. Name the commit and `./clawmeter version` in your report. Report BLOCKED as blocked, and name what the map lists as not covered if your change touches it.
+Each journey writes a new folder under the evidence folder: `journey.txt` with the claims, each command with its output and exit code, the requests to the services, what the tray printed. The three `opencode-` journeys write one file for each command instead. Name the commit and `./clawmeter version` in your report. Report BLOCKED as blocked, and name what the map lists as not covered if your change touches it.
 
 ## When you change a journey
 

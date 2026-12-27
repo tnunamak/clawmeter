@@ -4,7 +4,7 @@ Every way in, tested or not. Details: [command line](command-line.md), [tray](tr
 
 | Way in | Journey |
 |---|---|
-| `clawmeter`, `status`, `clawmeter <tool>`, `--plain`, `--provider`, `--source`, `--all` | `readings`, `forecast`, `second-account`, `every-service` |
+| `clawmeter`, `status`, `clawmeter <tool>`, `--plain`, `--provider`, `--source`, `--all` | `readings`, `forecast`, `opencode-forecast`, `second-account`, `every-service` |
 | `--json`, `--agent` | `programs-read-it`, `opencode-json-for-programs` |
 | `--check` | `exit-code-for-monitoring` |
 | `history`, `--no-history` | `history` |
@@ -22,7 +22,7 @@ Every way in, tested or not. Details: [command line](command-line.md), [tray](tr
 | `setup --browser-extension`, popup, Claude credits and resets | `browser-extension`, `free-resets` |
 | "Connect OpenAI billing" | `openai-billing-page` |
 | OpenAI API credits of a ChatGPT plan | `openai-api-money` |
-| A service is down, asks to wait, or has an incident | `comes-back-later`, `every-service-in-trouble`, `codex-program-says-no`, `service-trouble` |
+| A service is down, asks to wait, or has an incident | `comes-back-later`, `opencode-comes-back-later`, `every-service-in-trouble`, `codex-program-says-no`, `service-trouble` |
 | Two sources for one number, an announced reset | `two-sources-one-number`, `announced-reset` |
 
 ## Not covered
