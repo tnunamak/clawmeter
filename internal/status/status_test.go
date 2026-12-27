@@ -23,6 +23,8 @@ func TestWatchedComponentStatus(t *testing.T) {
 		{"unknown_with_operational", `[{"name":"Watched","status":"operational"},{"name":"Also","status":"new_status"}]`, Unknown},
 		{"unknown_with_outage", `[{"name":"Watched","status":"major_outage"},{"name":"Also","status":"new_status"}]`, Unknown},
 		{"operational", `[{"name":"Watched","status":"operational"}]`, None},
+		{"degraded", `[{"name":"Watched","status":"degraded_performance"}]`, Minor},
+		{"partial", `[{"name":"Watched","status":"partial_outage"}]`, Minor},
 		{"outage", `[{"name":"Watched","status":"major_outage"}]`, Major},
 		{"unwatched_unknown", `[{"name":"Watched","status":"operational"},{"name":"Other","status":"new_status"}]`, None},
 	} {

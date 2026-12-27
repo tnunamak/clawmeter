@@ -262,6 +262,45 @@ func runWithHome(t *testing.T, bin, home string, args ...string) (string, string
 	return runWithHomeEnv(t, bin, home, nil, args...)
 }
 
+// silentShell is a login shell that knows no PATH. Without it the program asks
+// the real login shell and finds the programs of the computer that runs the test.
+func silentShell(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "sh")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The programs of the real computer stay out of reach of a run with an invented home.
+func TestInventedHomeDoesNotUseTheLoginShell(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reads PATH from the registry, not from a login shell")
+	}
+	bin, home, tools := buildBinary(t), t.TempDir(), t.TempDir()
+	started := filepath.Join(tools, "started")
+	files := map[string]string{
+		filepath.Join(tools, "codex"):              "#!/bin/sh\necho x > '" + started + "'\nexit 1\n",
+		filepath.Join(home, ".codex", "auth.json"): `{"tokens":{"access_token":"invented","account_id":"invented"}}`,
+	}
+	for _, name := range []string{".profile", ".bash_profile", ".zprofile", ".zshrc"} {
+		files[filepath.Join(home, name)] = "export PATH=\"$PATH:" + tools + "\"\n"
+	}
+	for path, text := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runWithHomeEnv(t, bin, home, []string{"HTTPS_PROXY=http://127.0.0.1:9", "HTTP_PROXY=http://127.0.0.1:9"}, "status", "--plain")
+	if _, err := os.Stat(started); err == nil {
+		t.Fatal("the run started a program that only the login shell knows")
+	}
+}
+
 // runWithHomeEnv is runWithHome with more variables, such as a proxy.
 func runWithHomeEnv(t *testing.T, bin, home string, env []string, args ...string) (string, string, int) {
 	t.Helper()
@@ -284,6 +323,7 @@ func runWithHomeEnv(t *testing.T, bin, home string, env []string, args ...string
 		"TMP=" + home,
 		"TEMP=" + home,
 		"PATH=" + home,
+		"SHELL=" + silentShell(t),
 	}
 	if runtime.GOOS == "windows" {
 		cmd.Env = append(cmd.Env, "SYSTEMROOT="+os.Getenv("SYSTEMROOT"))

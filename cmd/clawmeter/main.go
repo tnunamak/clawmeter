@@ -425,7 +425,7 @@ func setupCmd(args []string) int {
 			if err != nil {
 				printResult(integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()})
 			} else {
-				for _, result := range setupEnrolledClaudeStatuslines(cfg, *dryRun) {
+				for _, result := range setupClaudeStatuslines(cfg, *dryRun) {
 					printResult(result)
 				}
 			}
