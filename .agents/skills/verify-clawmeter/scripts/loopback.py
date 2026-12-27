@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import traceback
 
 ROOT = pathlib.Path(__file__).resolve().parents[4]
 DISABLED = "alibaba alibaba_token antigravity kimi kimik2 openai gemini copilot deepseek openrouter jetbrains synthetic xai zai claude claude_api opencode_free openai_api claude_web".split()
@@ -254,6 +255,32 @@ CLAIMS = {name: [f"{name}/{claim}" for claim in claims.split()] for name, claims
     "comes-back-later": "fresh stale-retained restored"}.items()}
 
 
+
+def report_journey(name, evidence, run):
+    """Record every declared claim and the child's result, even on an exception."""
+    claims = CLAIMS[name]
+    for one in claims:
+        SAID.pop(one, None)
+    stopped = None
+    try:
+        run(evidence)
+    except Blocked as err:
+        stopped = "BLOCKED"
+        print(f"BLOCKED {name}: {err}", flush=True)
+    except Exception as err:
+        stopped = "FAIL"
+        traceback.print_exc()
+        print(f"FAIL {name}: {err}", flush=True)
+    missing = [one for one in claims if one not in SAID]
+    for one in missing:
+        print(f"{stopped or 'FAIL'} {one}: not reached", flush=True)
+    if stopped == "FAIL" or any(SAID.get(one) is False for one in claims):
+        return 1
+    if stopped == "BLOCKED":
+        return 2
+    return 1 if missing else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("journey", choices=["all", *JOURNEYS])
@@ -263,22 +290,14 @@ def main():
         print(f"BLOCKED {args.journey}: verify.py starts this file, in a space without a network")
         return 2
     args.evidence_dir.mkdir(parents=True, exist_ok=True)
+    results = []
     for name in JOURNEYS if args.journey == "all" else [args.journey]:
         evidence = pathlib.Path(tempfile.mkdtemp(prefix=name + "-", dir=args.evidence_dir))
         for subdir in SUBDIRS[name]:
             (evidence / subdir).mkdir()
         print(f"EVIDENCE {name} {evidence}", flush=True)
-        word = "FAIL"
-        try:
-            JOURNEYS[name](evidence)
-        except Blocked as err:
-            word = "BLOCKED"
-            print(f"BLOCKED {name}: {err}", flush=True)
-        except (Failed, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as err:
-            print(f"FAIL {name}: {err}", flush=True)
-        for left in (one for one in CLAIMS[name] if one not in SAID):
-            print(f"{word} {left}: not reached", flush=True)
-    return 0 if all(SAID.get(one) for name in CLAIMS if args.journey in ("all", name) for one in CLAIMS[name]) else 1
+        results.append(report_journey(name, evidence, JOURNEYS[name]))
+    return 1 if 1 in results else 2 if 2 in results else 0
 
 
 if __name__ == "__main__":
