@@ -1,275 +1,219 @@
-#!/usr/bin/env python3
-"""Run public CLI journeys against a disposable, loopback-only OpenCode fixture."""
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["jsonschema", "jeepney", "websockets"]
+# ///
+"""Use the built Clawmeter the way a person does, on an invented computer.
+
+Each journey runs in a closed space of its own: no network, an empty home folder, the
+real one out of sight. Every claim is reported, also after a failure.
+PASS: the claim held. FAIL: it did not. BLOCKED: it could not be judged. Exit 0, 1 or 2.
+"""
 import argparse
-import base64
-import contextlib
-import datetime
-import http.server
-import json
+import concurrent.futures
+import os
 import pathlib
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
-import threading
 import time
+import traceback
 
-ROOT = pathlib.Path(__file__).resolve().parents[4]
-DISABLED = "alibaba alibaba_token antigravity kimi kimik2 openai gemini copilot deepseek openrouter jetbrains synthetic xai zai claude claude_api opencode_free openai_api claude_web".split()
-SECRET = "synthetic-fixture-verify-only"
-EMAIL = "verify@example.invalid"
+SCRIPTS = pathlib.Path(__file__).resolve().parent
+ROOT = SCRIPTS.parents[3]
+sys.path.insert(0, str(SCRIPTS))
+sys.dont_write_bytecode = True
+os.umask(0o022)
 
-
-class Failed(Exception):
-    pass
+LIMIT = 120  # seconds for one journey
+OLDER = "v0.65.2"  # the version from which a person updates in `after-an-update`
 
 
 class Blocked(Exception):
     pass
 
 
-def claim(name, ok):
-    print(f"{'PASS' if ok else 'FAIL'} {name}", flush=True)
-    if not ok:
-        raise Failed(name)
+class Journey:
+    """What one journey gets: invented computers, and a place to report its claims."""
 
+    def __init__(self, name, claims, evidence, folder):
+        self.name, self.claims, self.evidence, self.folder = name, claims, evidence, folder
+        self.said, self.computers, self.closers = set(), [], []
 
-def parse_stamp(stamp):
-    return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    def computer(self):
+        from computer import Computer
+        number = len(self.computers) + 1
+        place = self.folder / str(number)
+        place.mkdir()
+        computer = Computer(place, self.evidence / f"computer-{number}")
+        self.computers.append(computer)
+        return computer
 
+    def desktop(self, computer):
+        from desktop import Desktop
+        desktop = Desktop(computer)
+        self.closers.append(desktop.close)
+        return desktop
 
-class Fixture:
-    def __init__(self, home, evidence, rolling=50, seconds=10800):
-        self.evidence = evidence
-        self.home = home
-        self.calls = 0
-        self.requests = 0
-        self.status = 200
-        self.rolling = rolling
-        self.reset = time.time() + seconds
-        self.weekly_reset = time.time() + 345600
-        fixture = self
+    def check(self, claim, ok, expected="", saw=""):
+        if claim not in self.claims:
+            raise KeyError(f"the claim {claim} is not declared for {self.name}")
+        self.said.add(claim)
+        short = lambda value: re.sub(r"\s+", " ", str(value))[:300]
+        print(f"PASS {self.name}/{claim}" if ok else
+              f"FAIL {self.name}/{claim}: expected {short(expected)}; saw {short(saw)}", flush=True)
 
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                fixture.requests += 1
-                auth = "Basic " + base64.b64encode(f"opencode:{SECRET}".encode()).decode()
-                if self.path.split("?", 1)[0] != "/api/experimental/usage/limits" or self.headers.get("Authorization") != auth:
-                    self.send_error(400)
-                    return
-                if fixture.status != 200:
-                    self.send_error(fixture.status)
-                    return
-                body = json.dumps({"data": {"go": {
-                    "rolling": {"percent": fixture.rolling, "resetsAt": int(fixture.reset * 1000)},
-                    "weekly": {"percent": 25, "resetsAt": int(fixture.weekly_reset * 1000)}
-                }, "budgets": [], "email": EMAIL, "token": SECRET}}).encode()
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def log_message(self, *_):
-                pass
-
-        for name in ("config", "cache", "state", "data", "tmp", "claude", "codex"):
-            (home / name).mkdir(parents=True)
-        try:
-            self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        except OSError as err:
-            raise Blocked(f"cannot bind loopback fixture: {err}") from err
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-        (home / "state/opencode").mkdir()
-        (home / "state/opencode/service.json").write_text(json.dumps({
-            "url": f"http://127.0.0.1:{self.server.server_port}", "password": SECRET
-        }))
-        settings = (
-            "providers:\n  opencode: {enabled: true}\n" +
-            "".join(f"  {name}: {{enabled: false}}\n" for name in DISABLED) +
-            "settings:\n  poll_interval: 300\n  check_for_updates: false\n"
-            "  codex_reset_announcements: false\n  usage_history: false\n")
-        # Linux reads the first one, macOS the second one.
-        for folder in ("config", "Library/Application Support"):
-            (home / folder / "clawmeter").mkdir(parents=True)
-            (home / folder / "clawmeter/config.yaml").write_text(settings)
-        self.env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "LANG": "C.UTF-8",
-                    "TZ": "UTC", "NO_PROXY": "127.0.0.1",
-                    **{"XDG_" + key.upper() + "_HOME": str(home / key)
-                       for key in ("config", "cache", "state", "data")},
-                    "TMPDIR": str(home / "tmp"), "CLAUDE_CONFIG_DIR": str(home / "claude"),
-                    "CODEX_HOME": str(home / "codex")}
-
-    def run(self, *args, expected=0):
-        command = [str(ROOT / "clawmeter"), "status", *args, "--no-history"]
-        self.calls += 1
-        p = subprocess.run(command, env=self.env, capture_output=True, text=True, timeout=30)
-        (self.evidence / f"{self.calls:02d}.txt").write_text(
-            f"argv={command[1:]}\nexit={p.returncode}\nstdout:\n{p.stdout}\nstderr:\n{p.stderr}")
-        if p.returncode != expected:
-            raise Failed(f"CLI {args}: expected exit {expected}, got {p.returncode}")
-        return p.stdout
-
-    def wait_for_reset(self, before):
-        """The product keeps its reading for a while, so only real time brings the reset."""
-        if time.time() >= self.reset:
-            raise Blocked("this computer took longer than the 12 seconds before the reset; run it again")
-        if "out now" not in before:
-            raise Failed("the limit is not shown as used up before its reset")
-        time.sleep(self.reset - time.time() + 0.5)
+    def has(self, claim, text, *pieces, lacks=()):
+        """The claim holds when the text has every piece and none of `lacks`."""
+        absent = [p for p in pieces if p not in text]
+        extra = [p for p in lacks if p in text]
+        wanted = " and ".join([repr(p) for p in absent] + [f"no {p!r}" for p in extra])
+        self.check(claim, not absent and not extra, wanted, text)
 
     def close(self):
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join()
+        for close in reversed(self.closers):
+            close()
+        for computer in self.computers:
+            computer.close()
 
 
-@contextlib.contextmanager
-def fixture(evidence, **kwargs):
-    with tempfile.TemporaryDirectory(prefix="verify-clawmeter-") as tmp:
-        f = Fixture(pathlib.Path(tmp).resolve() / "home", evidence, **kwargs)
+def inside(name, evidence):
+    """Runs in the closed space."""
+    import services  # noqa: F401 (registers its journeys)
+    from journeys import JOURNEYS
+    run, claims, _ = JOURNEYS[name]
+    with tempfile.TemporaryDirectory(prefix="verify-") as folder:
+        journey = Journey(name, claims, evidence, pathlib.Path(folder))
         try:
-            yield f
+            run(journey)
+            strangers = sorted({s for c in journey.computers for s in c.outside.strangers})
+            journey.check("asks-no-one-else", not strangers, "no request to a host without a stand-in", strangers)
+        except Blocked as reason:
+            print(f"BLOCKED {name}: {reason}", flush=True)
+        except Exception as error:
+            traceback.print_exc()
+            print(f"FAIL {name}: stopped early: {' '.join(str(error).split())[:300]}", flush=True)
         finally:
-            f.close()
+            journey.close()
+        tokens = {a.token for c in journey.computers for a in c.outside.claude + c.outside.codex}
+        leaks = [str(path.relative_to(evidence)) for path in evidence.rglob("*") if path.is_file()
+                 and any(token in path.read_text(errors="replace") for token in tokens)]
+        if journey.computers:
+            journey.check("prints-no-login", not leaks, "no login token in any output", leaks)
 
 
-def opencode(raw):
-    """The fixture's provider. Any other one would be a real account of the person who runs this."""
-    providers = json.loads(raw)["providers"]
-    if list(providers) != ["opencode"]:
-        raise Failed(f"only the fixture may be read; saw {sorted(providers)}. Turn the others off in DISABLED")
-    return providers["opencode"]
+def older_version(evidence):
+    """Build the older version from this repository's history, once per evidence folder. None when that is not possible."""
+    folder = evidence / f"older-{OLDER}"
+    if not (folder / "clawmeter").exists() and shutil.which("go"):
+        folder.mkdir(exist_ok=True)
+        source = subprocess.run(["git", "archive", OLDER], cwd=ROOT, capture_output=True)
+        if source.returncode == 0:
+            subprocess.run(["tar", "-x", "-C", str(folder)], input=source.stdout, check=True)
+            subprocess.run(["go", "build", "-tags", "tray", "-ldflags", f"-X main.Version={OLDER}", "-o", "clawmeter",
+                            "./cmd/clawmeter"], cwd=folder, capture_output=True)
+    return folder / "clawmeter" if (folder / "clawmeter").exists() else None
 
 
-def windows(provider):
-    return {w["name"]: w for w in provider["view"]["windows"]}
+def space(evidence, older=None):
+    """bubblewrap arguments: this computer read-only, no network, no home, no session bus."""
+    home = pathlib.Path.home()
+    packages = [p for p in sys.path if "site-packages" in p]
+    seen = {ROOT, pathlib.Path(sys.base_prefix), pathlib.Path(sys.base_prefix).resolve(), *map(pathlib.Path, packages)}
+    from browser import chromium
+    if chromium():
+        seen.add(pathlib.Path(chromium()).resolve().parent)
+    hidden = ["--tmpfs", "/tmp", "--tmpfs", "/run", "--tmpfs", str(home)]
+    shown = [word for path in sorted(seen) for word in ("--ro-bind-try", str(path), str(path))]
+    return ["bwrap", "--die-with-parent", "--unshare-net", "--unshare-pid", "--ro-bind", "/", "/", "--dev", "/dev",
+            "--proc", "/proc", *hidden, *shown, "--bind", str(evidence), str(evidence), "--chdir", "/tmp", "--clearenv",
+            "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "HOME", str(home), "--setenv", "LANG", "C.UTF-8",
+            "--setenv", "PYTHONPATH", ":".join(packages),
+            *(["--ro-bind", str(older.parent), str(older.parent), "--setenv", "VERIFY_OLDER", str(older)] if older else []),
+            *(["--setenv", "VERIFY_CHROMIUM", chromium()] if chromium() else [])]
 
 
-def forecast(evidence):
-    with fixture(evidence / "normal") as f:
-        plain = f.run("--plain")
-        provider = opencode(f.run("--json"))
-        v = windows(provider)
-        observed = parse_stamp(provider["usage"]["fetched_at"])
-        if abs(time.time() - observed) > 60:
-            raise Failed(f"the reading has the wrong time: {provider['usage']['fetched_at']}")
-        # Independent elapsed-window calculation, from fixture inputs and observed time.
-        expect = {name: used * length / (length - (reset - observed))
-                  for name, used, length, reset in (("5h", 50, 18000, f.reset),
-                                                    ("7d", 25, 604800, f.weekly_reset))}
-        claim("forecast/average-pace", all(
-            v[n]["forecast"]["state"] == "known" and
-            abs(v[n]["forecast"]["pct"] - exp) < 1 for n, exp in expect.items()))
-        claim("forecast/runs-out-and-lasts", v["5h"]["exhaustion"]["state"] == "runs_out"
-              and v["7d"]["exhaustion"]["state"] == "lasts"
-              and "runs out in" in plain and "7d: 25%" in plain)
-    with fixture(evidence / "expired", rolling=100, seconds=12) as f:
-        plain = f.run("--plain")
-        if time.time() < f.reset:
-            claim("forecast/already-out", "out now" in plain and "5h: 100%" in plain)
-        f.wait_for_reset(plain)
-        plain = f.run("--plain")
-        v = windows(opencode(f.run("--json")))["5h"]
-        claim("forecast/past-reset-unknown", "forecast pending" in plain and "out now" not in plain
-              and v["forecast"]["state"] == "stale" and "pct" not in v["forecast"]
-              and v["exhaustion"]["state"] == "unknown")
+def outside(name, evidence):
+    """Start one journey in its space; give back its lines, completed for claims that it never reached."""
+    import services  # noqa: F401 (registers its journeys)
+    from journeys import JOURNEYS
+    _, claims, needs = JOURNEYS[name]
+    older = older_version(evidence) if "older" in needs else None
+    missing = [n for n in ("bwrap", "openssl", *needs) if not (n == "older" and older) and not (n == "chromium" and find_chromium()) and not shutil.which(n)]
+    if sys.platform != "linux":
+        missing = ["Linux"]
+    lines, reason = [], f"needs {', '.join(missing)}".replace("older", f"go and the tag {OLDER}") if missing else ""
+    if not missing:
+        folder = pathlib.Path(tempfile.mkdtemp(prefix=name + "-", dir=evidence))
+        lines.append(f"EVIDENCE {name} {folder}")
+        command = [*space(folder, older), os.path.realpath(sys.executable), "-B", str(SCRIPTS / "verify.py"), name, "--inside",
+                   "--evidence-dir", str(folder)]
+        with open(folder / "journey.txt", "w+") as log:
+            try:
+                subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=LIMIT)
+            except subprocess.TimeoutExpired:
+                lines.append(f"FAIL {name}: stopped after {LIMIT} seconds")
+            log.seek(0)
+            output = log.read()
+        lines += re.findall(r"^(?:PASS|FAIL|BLOCKED) .*$", output, re.M)
+        if len(lines) == 1:
+            reason = f"the closed space did not start: {' '.join(output.split())[-200:]}"
+    said = {re.split(r"[ :]", line)[1] for line in lines}
+    if reason:
+        lines.append(f"BLOCKED {name}: {reason}")
+    word = "BLOCKED" if reason or any(line.startswith("BLOCKED") for line in lines) else "FAIL"
+    lines += [f"{word} {name}/{claim}: not reached" for claim in claims if f"{name}/{claim}" not in said]
+    return lines
 
 
-def json_for_programs(evidence):
-    try:
-        import jsonschema
-    except ImportError as err:
-        raise Blocked("install Python jsonschema in the harness environment") from err
-    schema = json.loads((ROOT / "docs/schemas/status-v1.schema.json").read_text())
-    validator = jsonschema.Draft202012Validator(schema)
-    with fixture(evidence / "normal") as f:
-        plain = f.run("--plain")
-        raw = f.run("--json")
-        agent = f.run("--agent")
-        parsed = json.loads(raw)
-        claim("json-for-programs/schema", not list(validator.iter_errors(parsed)))
-        provider = opencode(raw)
-        view = windows(provider)
-        usage = {w["name"]: w for w in provider["usage"]["windows"]}
-        claim("json-for-programs/screen-parity", all(
-            view[n]["used"] == usage[n]["utilization"] == pct
-            and f"{n}: {pct}%" in plain
-            and f"OpenCode {n}(current={pct}%" in agent
-            for n, pct in (("5h", 50), ("7d", 25))))
-        claim("json-for-programs/forecast-parity",
-              bool(re.search(r"OpenCode 5h\(current=50%,projected_at_reset=125%", agent))
-              and abs(view["5h"]["forecast"]["pct"] - 125) < 1
-              and abs(view["7d"]["forecast"]["pct"] - 58.33) < 1
-              and "projected_at_reset=58.3%" in agent)
-        claim("json-for-programs/no-private-fixture-values", all(
-            marker not in plain + raw + agent for marker in (SECRET, EMAIL, str(f.home))))
-    with fixture(evidence / "expired", rolling=100, seconds=12) as f:
-        f.wait_for_reset(f.run("--plain"))
-        raw = f.run("--json")
-        agent = f.run("--agent")
-        v = windows(opencode(raw))["5h"]
-        claim("json-for-programs/unknown-not-zero", "pct" not in v["forecast"]
-              and v["forecast"]["state"] == "stale"
-              and not re.search(r"OpenCode 5h\([^)]*projected_at_reset=0%", agent)
-              and not list(validator.iter_errors(json.loads(raw))))
+def find_chromium():
+    from browser import chromium
+    return chromium()
 
 
-def comes_back_later(evidence):
-    with fixture(evidence / "recovery", rolling=100, seconds=12) as f:
-        fresh = opencode(f.run("--provider", "opencode", "--json"))
-        claim("comes-back-later/fresh", f.requests > 0 and windows(fresh)["5h"]["used"] == 100
-              and fresh["view"]["reading"]["state"] == "fresh")
-        f.wait_for_reset(f.run("--provider", "opencode", "--plain"))
-        f.status = 503
-        before = f.requests
-        plain = f.run("--provider", "opencode", "--plain", expected=1)
-        old = opencode(f.run("--provider", "opencode", "--json", expected=1))
-        claim("comes-back-later/stale-retained", f.requests > before and "stale (updated" in plain
-              and "5h: 100%" in plain and old["usage"].get("stale") is True
-              and old["usage"]["fetched_at"] == fresh["usage"]["fetched_at"]
-              and old["view"]["reading"]["state"] == "stale"
-              and windows(old)["5h"]["used"] == 100)
-        f.status = 200
-        f.rolling = 35
-        f.reset = time.time() + 10800
-        before = f.requests
-        new = opencode(f.run("--provider", "opencode", "--json"))
-        claim("comes-back-later/restored", f.requests > before and windows(new)["5h"]["used"] == 35
-              and new["view"]["reading"]["state"] == "fresh"
-              and new["usage"]["fetched_at"] != fresh["usage"]["fetched_at"])
-
-
-JOURNEYS = {"forecast": forecast, "json-for-programs": json_for_programs,
-            "comes-back-later": comes_back_later}
-SUBDIRS = {"forecast": ("normal", "expired"), "json-for-programs": ("normal", "expired"),
-           "comes-back-later": ("recovery",)}
+def loopback(name, evidence):
+    done = subprocess.run([sys.executable, "-B", str(SCRIPTS / "loopback.py"), name, "--evidence-dir", str(evidence)],
+                          capture_output=True, text=True, timeout=LIMIT)
+    return [line for line in done.stdout.splitlines() if line] or [f"FAIL {name}: {done.stderr[-300:]}"]
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("journey", choices=["all", *JOURNEYS])
+    import services  # noqa: F401 (registers its journeys)
+    from journeys import JOURNEYS
+    from loopback import JOURNEYS as LOOPBACK
+    old = {f"opencode-{name}": name for name in LOOPBACK}
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("journey", nargs="+", choices=["all", *JOURNEYS, *old])
     parser.add_argument("--evidence-dir", type=pathlib.Path, required=True)
+    parser.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    evidence = args.evidence_dir.resolve()
+    if args.inside:
+        inside(args.journey[0], evidence)
+        return 0
     if not (ROOT / "clawmeter").is_file():
-        print("BLOCKED build checkout first: make build")
+        print("BLOCKED build this checkout first: make build-tray (Linux) or make build")
         return 2
-    args.evidence_dir.mkdir(parents=True, exist_ok=True)
-    status = 0
-    for name in JOURNEYS if args.journey == "all" else [args.journey]:
-        evidence = pathlib.Path(tempfile.mkdtemp(prefix=name + "-", dir=args.evidence_dir))
-        for subdir in SUBDIRS[name]:
-            (evidence / subdir).mkdir()
-        print(f"EVIDENCE {name} {evidence}", flush=True)
-        try:
-            JOURNEYS[name](evidence)
-        except Blocked as err:
-            print(f"BLOCKED {name}: {err}", flush=True)
-            status = max(status, 2)
-        except (Failed, KeyError, TypeError, ValueError, subprocess.TimeoutExpired) as err:
-            print(f"FAIL {name}: {err}", flush=True)
-            status = max(status, 1)
-    return status
+    built = (ROOT / "clawmeter").stat().st_mtime
+    newer = [path for top in ("cmd", "internal", "extension", "go.mod") for path in [ROOT / top, *(ROOT / top).rglob("*")]
+             if path.is_file() and not path.name.endswith(("_test.go", ".test.js")) and path.stat().st_mtime > built]
+    if newer:
+        print(f"BLOCKED ./clawmeter is older than {newer[0].relative_to(ROOT)}: build again, or the old program is what gets tested")
+        return 2
+    evidence.mkdir(parents=True, exist_ok=True)
+    names = [*JOURNEYS, *old] if "all" in args.journey else args.journey
+    started, counts = time.time(), {"PASS": 0, "FAIL": 0, "BLOCKED": 0}
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        for lines in pool.map(lambda n: loopback(old[n], evidence) if n in old else outside(n, evidence), names):
+            print("\n".join(lines), flush=True)
+            for line in lines:
+                if line.split()[0] in counts:
+                    counts[line.split()[0]] += 1
+    print(f"{counts['PASS']} passed, {counts['FAIL']} failed, {counts['BLOCKED']} blocked "
+          f"in {time.time() - started:.0f} seconds; evidence in {evidence}")
+    return 1 if counts["FAIL"] else 2 if counts["BLOCKED"] else 0
 
 
 if __name__ == "__main__":

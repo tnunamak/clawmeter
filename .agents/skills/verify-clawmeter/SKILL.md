@@ -1,38 +1,40 @@
 ---
 name: verify-clawmeter
-description: Build Clawmeter and prove CLI readings, quota forecasts, program output and recovery through isolated provider fixtures. Use when a change affects these user journeys.
+description: Prove Clawmeter in the built program, through the command line, the tray menu and the browser extension, against stand-ins for every service. Use before you hand over a change that a user of Clawmeter can see, or to check the whole product before a release.
 ---
 
 ## Launch
 
-From the repository root on Linux or macOS, with the Go version in go.mod, make and Python 3 with the jsonschema package (without it: write `uv run --with jsonschema python3` in place of `python3`; uv downloads the package and keeps it in its own cache):
+From the repository root on Linux, with the Go version in go.mod, make and `uv`:
 
 ```sh
-make build
-./clawmeter --version
-python3 .agents/skills/verify-clawmeter/scripts/verify.py all --evidence-dir artifacts/verify-clawmeter
+make build-tray
+uv run --no-project --with jsonschema --with jeepney --with websockets python3 .agents/skills/verify-clawmeter/scripts/verify.py all --evidence-dir artifacts/verify-clawmeter
 ```
 
-The build uses the checkout, not an installed binary. The harness uses its absolute path, creates its own fresh HOME/XDG and coding-tool config directories, and binds a new loopback port per case. It disables the other providers at this version, turns off updates/history, and supplies only disposable OpenCode service metadata. No sign-in, live account, existing daemon or tray is used. Add each new provider to `DISABLED` in the script; until then the run fails, because it accepts no provider but the fixture.
+`all` takes about a minute. A run prints one line for every claim: PASS, FAIL or BLOCKED, and exits 0 only if all passed. In place of `all`, name one or more journeys from [the feature map](features/README.md).
 
-## Doctor
+**Build again after every change.** The journeys test the file `./clawmeter`, which also contains the extension. The run is BLOCKED if a source file is newer than it.
 
-`./clawmeter --version` must show the checkout build. If the run reports BLOCKED for the fixture, check that binding an ephemeral loopback TCP port is allowed. If jsonschema is unavailable, provide it in the verification environment (not as a Clawmeter dependency). Never substitute a live provider.
+## How a journey works
 
-## Drive
+Each journey has its own closed space (`bwrap`): a new home folder, no network, its own session bus. Nothing is installed on your computer, and no real login, tray, browser profile or running Clawmeter is touched. Inside:
 
-See [the feature map](features/README.md). Each journey is independently runnable:
+- `outside.py` answers for the services with recorded shapes and invented values. The program reaches it through an HTTPS proxy setting and a throwaway certificate, so the program is the unchanged build. A request to an unknown host is refused and fails the claim `asks-no-one-else`.
+- `computer.py` is the person's computer: `run()` types a command, `sign_in_codex()` and the like put invented logins in place, `later(minutes)` moves all stored times back, so that nobody waits.
+- `desktop.py` is a panel: it reads the tray icon, its menu and the notices over D-Bus, and clicks entries by their words.
+- `browser.py` starts Chromium without a window, with the extension that `clawmeter setup --browser-extension` installed.
 
-```sh
-python3 .agents/skills/verify-clawmeter/scripts/verify.py forecast --evidence-dir artifacts/verify-clawmeter
-python3 .agents/skills/verify-clawmeter/scripts/verify.py json-for-programs --evidence-dir artifacts/verify-clawmeter
-python3 .agents/skills/verify-clawmeter/scripts/verify.py comes-back-later --evidence-dir artifacts/verify-clawmeter
-```
+The claims compare with the invented values, never with another output of the same program alone.
 
-After building, all three take about 45 seconds, because each waits once for a limit to reset. On a computer too slow for that wait the run says BLOCKED; run it again. Every CLI invocation has a 30-second bound. PASS lines are assertions about the result, not just status codes. A failed assertion or blocked prerequisite returns nonzero.
+## If something is BLOCKED
 
-## Evidence & cleanup
+The line names what is missing. `bwrap`, `git`, `go`, `dbus-daemon`, `tmux` and Chromium are needed; without the last two only their journeys are blocked. `after-an-update` builds the older version it updates from and needs that tag (`git fetch --tags`). Do not install packages without a yes from the computer's owner, and never use a live account in place of a stand-in.
 
-Every invocation writes numbered command/exit/stdout/stderr transcripts into a fresh subdirectory of the evidence directory; retain these alongside the PASS/FAIL console output. The harness closes only its own HTTP server and deletes only its disposable HOME. Evidence survives. To test a changed product, rebuild it before running the relevant journey. Record the exact commit and build version with the evidence.
+## Evidence
 
-When a user journey changes, change its feature file and its claims in the same commit, and break the journey once to see the claim fail.
+Each journey writes a new folder under the evidence folder: `journey.txt` with the claims, each command with its output and exit code, the requests to the services, what the tray printed. Name the commit and `./clawmeter version` in your report. Report BLOCKED as blocked, and name what the map lists as not covered if your change touches it.
+
+## When you change a journey
+
+Change its claims, the map and the product in one pull request. Then break the product once at that place, build, and see the claim fail. Extend a journey by the next thing a person would do there; do not add a check for one known fault.

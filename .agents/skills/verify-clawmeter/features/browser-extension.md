@@ -1,0 +1,10 @@
+# Browser extension
+
+Journeys: `browser-extension`, `free-resets`, `openai-billing-page`, and a part of `after-an-update`.
+
+`clawmeter setup --browser-extension` puts the extension on the disk, Chromium loads it, and the popup opens as a page. The stand-in plays claude.ai, the Claude Console and platform.openai.com. The extension sends readings to the running tray, and the command line shows them.
+
+- **The extension sleeps.** A browser stops its worker after half a minute, so most clicks have to wake it. `openai-billing-page` stops it before the click.
+- **The app must run** when a page is read. Without the tray the popup says so.
+- **After an update** the browser keeps the older extension until the person reloads it. The app says that.
+- `later()` does not move the browser's clock, only what Clawmeter stored.
