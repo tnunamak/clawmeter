@@ -24,7 +24,7 @@ Source enrollment changes apply after restarting a running tray.
 The top-level `view` object names every source in display order, and its
 `accounts` keys are source keys. A single source with no reading yet has a
 provider object that carries only `maturity`, a `view` whose reading state is
-`unavailable` and, for a Claude source, `duet_bonus`, so `view.accounts` never names a source that `providers` omits.
+`unavailable` with reason `no reading yet` and, for a Claude source, `duet_bonus`, so `view.accounts` never names a source that `providers` omits.
 Its `usage` is absent, which means no reading, not zero use. `view.worst` names the
 most at-risk window. Urgency is that one fact; `accounts` and each account's
 `windows` stay in display order.
@@ -56,8 +56,14 @@ monthly quota with an unknown start can omit `usage.stale` and report legacy
 evaluated `view.reading.state` as the freshness field. One window can be older than
 its account's fresh reading; that window then carries its own `reading` with state
 `stale` and its `observed_at`, and `--agent` gives it `status=stale` and `data=stale`.
-`--agent` lists accounts it has no quota for under `unavailable=[...]` and prepaid
-balances under `balances=[...]`. A stale reading can carry a known forecast for up to
+`--agent` lists accounts with failed or expired readings, explicitly enabled
+sources with no reading (`state=unavailable`, `reason="no reading yet"`), and
+successful readings that reported no usage data (`state=fresh`,
+`reason="no usage reported"`) under `unavailable=[...]`. The latter is not a
+failed read or zero quota usage. A stale empty reading is listed as `state=stale`
+with its stale reason. JSON `view.reading` carries the same state and reason.
+Accounts with balances, credits or local usage keep their own summaries;
+prepaid balances are under `balances=[...]`. A stale reading can carry a known forecast for up to
 one hour after its observation time. That estimate uses the earlier reading, so
 check the state before acting on it. Consumers must not treat
 `projected_pct=0` as a prediction of zero use. Prefer the matching window in
@@ -88,7 +94,10 @@ estimate passes, exhaustion is `unknown` until another reading establishes it.
 Reset-announcement eligibility uses the same evaluated window and the configured
 reading age, not the one-hour retained horizon above. Feed expiry and announcement timing still use the render clock.
 Usage readings with missing or future observation timestamps cannot establish a
-forecast or exhaustion. A reading older than the reading age (`config.ReadingMaxAge`:
+forecast or exhaustion. A future-dated reading with quota windows or
+without any usage is stale; its reason is `observation time in future`, or
+`cache expired` when it was read back from the cache.
+A reading older than the reading age (`config.ReadingMaxAge`:
 two configured poll intervals plus one minute) is stale: it keeps a forecast only as
 the one-hour retained forecast above, and it never reports a window out now.
 Copilot's UTC calendar quotas use the actual month length. Other monthly quotas

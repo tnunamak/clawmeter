@@ -309,6 +309,7 @@ type userResponse struct {
 
 type quotaSnapshot struct {
 	PercentRemaining     *float64 `json:"percentRemaining"`
+	PercentRemaining2    *float64 `json:"percent_remaining"`
 	RemainingPercentage  *float64 `json:"remainingPercentage"`
 	RemainingPercentage2 *float64 `json:"remaining_percentage"`
 	ResetDate            string   `json:"resetDate"`
@@ -402,7 +403,7 @@ func findSnapshot(primary, alternate map[string]quotaSnapshot, names ...string) 
 }
 
 func (s quotaSnapshot) percentRemaining() (float64, bool) {
-	for _, percent := range []*float64{s.PercentRemaining, s.RemainingPercentage, s.RemainingPercentage2} {
+	for _, percent := range []*float64{s.PercentRemaining, s.RemainingPercentage, s.RemainingPercentage2, s.PercentRemaining2} {
 		if validPercentRemaining(percent) {
 			return *percent, true
 		}
