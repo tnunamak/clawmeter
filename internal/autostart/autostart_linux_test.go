@@ -37,3 +37,13 @@ func TestRenderDesktopEntryContainsExec(t *testing.T) {
 		t.Fatalf("desktop entry missing Type line:\n%s", out)
 	}
 }
+
+func TestDesktopEntryEnablesGNOMEAutostart(t *testing.T) {
+	entry := renderDesktopEntry("/bin/clawmeter")
+	for _, line := range strings.Split(entry, "\n") {
+		if line == "X-GNOME-Autostart-enabled=true" {
+			return
+		}
+	}
+	t.Fatalf("GNOME would not start the enabled application: %s", entry)
+}

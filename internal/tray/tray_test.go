@@ -2093,3 +2093,29 @@ func TestTrayKeepsItsReadingWhenASourceIsNotDue(t *testing.T) {
 		t.Fatalf("published reading not adopted: %#v", got)
 	}
 }
+
+func TestWarningThresholdUsesPersonSetting(t *testing.T) {
+	oldCfg, oldSend := cfg, sendThresholdNotification
+	oldHistory, oldResults := s.thresholdUtilization, s.lastResults
+	cfg = config.DefaultConfig()
+	cfg.Settings.NotificationThresholds.Warning = 40
+	s.thresholdUtilization = nil
+	t.Cleanup(func() {
+		cfg, sendThresholdNotification = oldCfg, oldSend
+		s.thresholdUtilization, s.lastResults = oldHistory, oldResults
+	})
+	var notices []string
+	sendThresholdNotification = func(_, _, urgency string) { notices = append(notices, urgency) }
+	now := time.Now()
+	for _, percent := range []float64{39, 40, 40} {
+		results := map[string]*provider.UsageData{"fixture": {
+			Provider: "fixture", FetchedAt: now,
+			Windows: []provider.UsageWindow{{Name: "5h", Utilization: percent, ResetsAt: now.Add(time.Hour)}},
+		}}
+		s.lastResults = results
+		checkThresholds(results, nil)
+	}
+	if len(notices) != 1 || notices[0] != "normal" {
+		t.Fatalf("notifications at custom 40%% threshold = %v, want one warning", notices)
+	}
+}
