@@ -23,7 +23,7 @@ func TestSetupClaudeStatuslineTargetsOnlyEnrolledDirectories(t *testing.T) {
 		{ID: "personal", Credential: config.CredentialRef{Kind: "config-dir", Ref: personal}},
 		{ID: "disabled", Enabled: config.Bool(false), Credential: config.CredentialRef{Kind: "config-dir", Ref: disabled}},
 	}}
-	preview := setupEnrolledClaudeStatuslines(cfg, true)
+	preview := setupClaudeStatuslines(cfg, true)
 	if len(preview) != 2 || preview[0].Status != "would change" || preview[1].Status != "would change" {
 		t.Fatalf("preview = %#v", preview)
 	}
@@ -35,7 +35,7 @@ func TestSetupClaudeStatuslineTargetsOnlyEnrolledDirectories(t *testing.T) {
 		t.Fatalf("preview created settings: %v", err)
 	}
 
-	results := setupEnrolledClaudeStatuslines(cfg, false)
+	results := setupClaudeStatuslines(cfg, false)
 	if len(results) != 2 || results[0].Status != "installed" || results[1].Status != "installed" {
 		t.Fatalf("installation results = %#v", results)
 	}
@@ -52,9 +52,66 @@ func TestSetupClaudeStatuslineTargetsOnlyEnrolledDirectories(t *testing.T) {
 			t.Fatalf("unenrolled or disabled directory received a write: %v", err)
 		}
 	}
-	for _, result := range setupEnrolledClaudeStatuslines(cfg, false) {
+	for _, result := range setupClaudeStatuslines(cfg, false) {
 		if result.Changed || result.Status != "ok" {
 			t.Fatalf("second run was not idempotent: %#v", result)
 		}
+	}
+}
+
+func TestSetupClaudeStatuslineUsesTheNormalLoginWhenNoAccountWasAdded(t *testing.T) {
+	home := integrationTestHome(t)
+	folder := filepath.Join(home, ".claude")
+	settings := filepath.Join(folder, "settings.json")
+	cfg := config.DefaultConfig()
+
+	missing := setupClaudeStatuslines(cfg, false)
+	if len(missing) != 1 || missing[0].Status != "skipped" || !strings.Contains(missing[0].Detail, "start Claude Code once") {
+		t.Fatalf("without the folder = %#v", missing)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Fatalf("setup made a Claude folder for somebody who has none: %v", err)
+	}
+
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte(`{"theme":"dark"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if preview := setupClaudeStatuslines(cfg, true); len(preview) != 1 || preview[0].Status != "would change" {
+		t.Fatalf("preview = %#v", preview)
+	}
+	if results := setupClaudeStatuslines(cfg, false); len(results) != 1 || results[0].Status != "installed" {
+		t.Fatalf("results = %#v", results)
+	}
+	got, err := os.ReadFile(settings)
+	if err != nil || !strings.Contains(string(got), `"theme": "dark"`) || !strings.Contains(string(got), `"command": "clawmeter statusline"`) {
+		t.Fatalf("settings = %q, %v", got, err)
+	}
+	if again := setupClaudeStatuslines(cfg, false); len(again) != 1 || again[0].Status != "ok" || again[0].Changed {
+		t.Fatalf("second run = %#v", again)
+	}
+}
+
+func TestSetupClaudeStatuslineLeavesTheNormalLoginAloneWhenAnAccountIsTurnedOff(t *testing.T) {
+	home := integrationTestHome(t)
+	folder := filepath.Join(home, ".claude")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	added := config.DefaultConfig()
+	added.Providers["claude"] = config.ProviderConfig{Enabled: true, Sources: []config.SourceConfig{
+		{ID: "work", Enabled: config.Bool(false), Credential: config.CredentialRef{Kind: "config-dir", Ref: t.TempDir()}},
+	}}
+	off := config.DefaultConfig()
+	off.Providers["claude"] = config.ProviderConfig{Enabled: false}
+	for name, cfg := range map[string]*config.Config{"added account off": added, "Claude off": off} {
+		if results := setupClaudeStatuslines(cfg, false); len(results) != 1 || results[0].Status != "skipped" || !strings.Contains(results[0].Detail, "turned off") {
+			t.Fatalf("%s: %#v", name, results)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(folder, "settings.json")); !os.IsNotExist(err) {
+		t.Fatalf("the normal login received a write: %v", err)
 	}
 }

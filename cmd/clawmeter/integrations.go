@@ -80,21 +80,44 @@ func setupClaudeStatuslineIntegration(dryRun, force bool) integrationResult {
 	return setupClaudeStatuslineAt(path, dryRun, force)
 }
 
-func setupEnrolledClaudeStatuslines(cfg *config.Config, dryRun bool) []integrationResult {
+// setupClaudeStatuslines writes to the accounts that were added to Clawmeter.
+// When none was added, it writes to the normal login's folder, if that exists.
+func setupClaudeStatuslines(cfg *config.Config, dryRun bool) []integrationResult {
 	registry := provider.NewRegistry()
 	all.Register(registry, cfg)
 	paths := make(map[string]int)
+	accountsAdded := false
+	normalLogin := ""
 	for _, source := range registry.GetFamily("claude") {
 		p, ok := source.(*anthropic.Provider)
-		if !ok || registry.IsDisabled(source) || !p.IsEnrolledSource() {
+		if !ok {
 			continue
 		}
-		if dir := p.StatuslineDirectory(); dir != "" {
+		accountsAdded = accountsAdded || p.IsEnrolledSource()
+		dir := p.StatuslineDirectory()
+		if dir == "" || registry.IsDisabled(source) {
+			continue
+		}
+		if p.IsEnrolledSource() {
 			paths[filepath.Join(dir, "settings.json")]++
+		} else {
+			normalLogin = dir
 		}
 	}
+	skipped := func(detail string) []integrationResult {
+		return []integrationResult{{Name: "Claude Code statusline", Status: "skipped", Detail: detail}}
+	}
 	if len(paths) == 0 {
-		return []integrationResult{{Name: "Claude Code statusline", Status: "skipped", Detail: "no enabled enrolled Claude accounts"}}
+		switch {
+		case accountsAdded:
+			return skipped("every Claude account you added is turned off")
+		case normalLogin == "":
+			return skipped("Claude is turned off in Clawmeter")
+		}
+		if info, err := os.Stat(normalLogin); err != nil || !info.IsDir() {
+			return skipped(normalLogin + " does not exist; start Claude Code once, then run setup again")
+		}
+		paths[filepath.Join(normalLogin, "settings.json")]++
 	}
 	order := make([]string, 0, len(paths))
 	for path := range paths {
