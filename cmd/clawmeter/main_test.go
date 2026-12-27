@@ -259,6 +259,12 @@ func configPathForHome(home string) string {
 // inherit the host environment: provider tokens and config overrides live there.
 func runWithHome(t *testing.T, bin, home string, args ...string) (string, string, int) {
 	t.Helper()
+	return runWithHomeEnv(t, bin, home, nil, args...)
+}
+
+// runWithHomeEnv is runWithHome with more variables, such as a proxy.
+func runWithHomeEnv(t *testing.T, bin, home string, env []string, args ...string) (string, string, int) {
+	t.Helper()
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = home
 	volume := filepath.VolumeName(home)
@@ -282,6 +288,7 @@ func runWithHome(t *testing.T, bin, home string, args ...string) (string, string
 	if runtime.GOOS == "windows" {
 		cmd.Env = append(cmd.Env, "SYSTEMROOT="+os.Getenv("SYSTEMROOT"))
 	}
+	cmd.Env = append(cmd.Env, env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

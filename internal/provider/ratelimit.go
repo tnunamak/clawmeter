@@ -128,11 +128,17 @@ func backoffKey(p Provider) string {
 	return key
 }
 
+// SavedUsageCapability is implemented by a provider that also has readings which
+// need no request, such as balances a browser extension saved on this machine.
+// They stay readable while the service has asked us to wait. Nil means none.
+type SavedUsageCapability interface{ SavedUsage() *UsageData }
+
 // FetchSource is the one place a source is fetched. It skips sources that are
 // in a rate-limit backoff, starts or extends the backoff when the provider
 // reports a RateLimitError, and clears it after a clean reading. A rate limit
 // is returned as data with Error set, not as an error, so callers fall back to
-// the last good reading and mark it stale. A request the provider did not send
+// the last good reading and mark it stale. A provider with saved readings of its
+// own (SavedUsageCapability) returns those during the backoff instead. A request the provider did not send
 // because the login was asked about a moment ago (NotDueError) also comes back as
 // data with Error set; see IsNotDue.
 func FetchSource(ctx context.Context, p Provider) (*UsageData, error) {
@@ -141,6 +147,11 @@ func FetchSource(ctx context.Context, p Provider) (*UsageData, error) {
 	// success can tell whether a 429 landed while the request was in flight.
 	before, _ := readBackoff(key)
 	if backoffNow().Before(before.Until) {
+		if source, ok := p.(SavedUsageCapability); ok {
+			if data := source.SavedUsage(); data != nil {
+				return data, nil
+			}
+		}
 		return rateLimitedData(p, before.Until), nil
 	}
 	start := time.Now()
