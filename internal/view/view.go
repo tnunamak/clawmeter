@@ -95,6 +95,10 @@ type Window struct {
 	Scope     string
 	// Used is the utilization in percent.
 	Used float64
+	// ObservedAt is when this window was read. Stale means that is too long ago to
+	// be current. One window can be stale in an account whose reading is fresh.
+	ObservedAt time.Time
+	Stale      bool
 	// Money is the window's money detail, or "" when it has none.
 	Money string
 	// Pace is how far an even pace would have used by the snapshot time. It is
@@ -468,13 +472,15 @@ func allIdle(windows []provider.UsageWindow, at time.Time) bool {
 
 func buildWindow(in Inputs, key string, w provider.UsageWindow, usable, fresh bool, projectionAt, at time.Time) Window {
 	out := Window{
-		Name:      w.Name,
-		Code:      meter.Code(w),
-		Qualifier: meter.Qualifier(w),
-		Label:     meter.Label(w),
-		Scope:     w.Scope,
-		Used:      w.Utilization,
-		Reset:     Reset{Policy: w.ResetPolicy},
+		Name:       w.Name,
+		Code:       meter.Code(w),
+		Qualifier:  meter.Qualifier(w),
+		Label:      meter.Label(w),
+		Scope:      w.Scope,
+		Used:       w.Utilization,
+		ObservedAt: projectionAt,
+		Stale:      !fresh,
+		Reset:      Reset{Policy: w.ResetPolicy},
 	}
 	if !w.ResetsAt.IsZero() {
 		out.Reset.At, out.Reset.Known = w.ResetsAt, true

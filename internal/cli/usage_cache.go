@@ -125,7 +125,7 @@ func freshCachedReading(entry *cache.Entry, p provider.Provider, cfg *config.Con
 		return nil
 	}
 	polled := data.LastPolled()
-	if polled.IsZero() || now.Sub(polled) > config.PollInterval(cfg.Settings.PollInterval) ||
+	if polled.IsZero() || polled.After(now) || now.Sub(polled) > config.PollInterval(cfg.Settings.PollInterval) ||
 		data.ResetPassedSinceFetch(now) {
 		return nil
 	}

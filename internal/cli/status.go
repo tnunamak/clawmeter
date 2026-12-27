@@ -789,6 +789,12 @@ func (v outputView) agentLine() string {
 		if balances := v.agentAPIBalances(); balances != "" {
 			extra += "; api_credit_balances=" + balances
 		}
+		if balances := v.agentBalanceSummaries(); len(balances) > 0 {
+			extra += "; balances=[" + strings.Join(balances, " | ") + "]"
+		}
+		if failed := v.agentUnavailable(); len(failed) > 0 {
+			extra += "; unavailable=[" + strings.Join(failed, " | ") + "]"
+		}
 		if extra != "" {
 			return "Quota: no active quota data" + extra + "."
 		}
@@ -821,6 +827,12 @@ func (v outputView) agentLine() string {
 	}
 	if balances := v.agentAPIBalances(); balances != "" {
 		parts = append(parts, "api_credit_balances="+balances)
+	}
+	if balances := v.agentBalanceSummaries(); len(balances) > 0 {
+		parts = append(parts, "balances=["+strings.Join(balances, " | ")+"]")
+	}
+	if failed := v.agentUnavailable(); len(failed) > 0 {
+		parts = append(parts, "unavailable=["+strings.Join(failed, " | ")+"]")
 	}
 	return strings.Join(parts, "; ") + "."
 }
@@ -1742,7 +1754,8 @@ type summaryState struct {
 // is near the limit or a forecast has lapsed, and reads healthy otherwise.
 func summaryUrgency(pf *ProviderFormatter, acct *view.Account) summaryState {
 	u := summaryState{tier: 4}
-	if pf.Data != nil && (len(pf.Data.LocalModels) > 0 || len(pf.Data.CreditBenefits) > 0) && len(acct.Windows) == 0 {
+	failed := acct.Reading.State == view.ReadingError || acct.Reading.State == view.ReadingExpired
+	if pf.Data != nil && !failed && (len(pf.Data.LocalModels) > 0 || len(pf.Data.CreditBenefits) > 0) && len(acct.Windows) == 0 {
 		return summaryState{tier: 5}
 	}
 	switch {
@@ -1754,7 +1767,8 @@ func summaryUrgency(pf *ProviderFormatter, acct *view.Account) summaryState {
 		return u
 	case pf.Data.IsExpired:
 		return summaryState{tier: 0}
-	case pf.Data.Error != "" && !pf.Data.HasPresentableUsage():
+	case pf.Data.Error != "" && (len(acct.Windows) == 0 || !pf.Data.HasPresentableUsage()):
+		// Credits read beside a failed usage reading say nothing about the quota.
 		return summaryState{tier: 1}
 	}
 	var maxPct float64
