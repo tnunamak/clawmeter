@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/tnunamak/clawmeter/internal/config"
+	"github.com/tnunamak/clawmeter/internal/provider"
 )
 
 func TestSetupClaudeStatuslineTargetsOnlyEnrolledDirectories(t *testing.T) {
@@ -127,5 +128,32 @@ func TestSetupClaudeStatuslineLeavesTheNormalLoginAloneAndSaysWhy(t *testing.T) 
 	}
 	if _, err := os.Stat(filepath.Join(folder, "settings.json")); !os.IsNotExist(err) {
 		t.Fatalf("the normal login received a write: %v", err)
+	}
+}
+
+func TestSetupClaudeStatuslineSkipsAnAddedDefaultLoginThatIsReadWithAToken(t *testing.T) {
+	home := integrationTestHome(t)
+	folder, work := filepath.Join(home, ".claude"), t.TempDir()
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	native := config.SourceConfig{ID: "default", Credential: config.CredentialRef{Kind: "native"}}
+	other := config.SourceConfig{ID: "work", Credential: config.CredentialRef{Kind: "config-dir", Ref: work}}
+	setup := func(sources ...config.SourceConfig) []integrationResult {
+		cfg := config.DefaultConfig()
+		cfg.Providers["claude"] = config.ProviderConfig{Enabled: true, OAuthToken: "invented", Sources: sources}
+		return setupClaudeStatuslines(cfg, false)
+	}
+	alone := setup(native)
+	if len(alone) != 1 || alone[0].Status != "skipped" || !strings.Contains(alone[0].Detail, "the token in its settings") {
+		t.Fatalf("default login alone = %#v", alone)
+	}
+	both := setup(native, other)
+	if len(both) != 2 || both[0].Status != "installed" || !strings.HasPrefix(both[0].Detail, provider.CanonicalPath(work)) ||
+		both[1].Status != "skipped" || !strings.Contains(both[1].Detail, "default login") {
+		t.Fatalf("default login and another account = %#v", both)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "settings.json")); !os.IsNotExist(err) {
+		t.Fatalf("the default login received a write: %v", err)
 	}
 }
