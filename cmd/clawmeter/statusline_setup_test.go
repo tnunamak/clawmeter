@@ -94,7 +94,7 @@ func TestSetupClaudeStatuslineUsesTheNormalLoginWhenNoAccountWasAdded(t *testing
 	}
 }
 
-func TestSetupClaudeStatuslineLeavesTheNormalLoginAloneWhenAnAccountIsTurnedOff(t *testing.T) {
+func TestSetupClaudeStatuslineLeavesTheNormalLoginAloneAndSaysWhy(t *testing.T) {
 	home := integrationTestHome(t)
 	folder := filepath.Join(home, ".claude")
 	if err := os.Mkdir(folder, 0o700); err != nil {
@@ -106,9 +106,23 @@ func TestSetupClaudeStatuslineLeavesTheNormalLoginAloneWhenAnAccountIsTurnedOff(
 	}}
 	off := config.DefaultConfig()
 	off.Providers["claude"] = config.ProviderConfig{Enabled: false}
-	for name, cfg := range map[string]*config.Config{"added account off": added, "Claude off": off} {
-		if results := setupClaudeStatuslines(cfg, false); len(results) != 1 || results[0].Status != "skipped" || !strings.Contains(results[0].Detail, "turned off") {
-			t.Fatalf("%s: %#v", name, results)
+	accountOnClaudeOff := config.DefaultConfig()
+	accountOnClaudeOff.Providers["claude"] = config.ProviderConfig{Enabled: false, Sources: []config.SourceConfig{
+		{ID: "work", Credential: config.CredentialRef{Kind: "config-dir", Ref: t.TempDir()}},
+	}}
+	token := config.DefaultConfig()
+	token.Providers["claude"] = config.ProviderConfig{Enabled: true, OAuthToken: "invented"}
+	for _, c := range []struct {
+		name, reason string
+		cfg          *config.Config
+	}{
+		{"added account off", "account you added is turned off", added},
+		{"Claude off", "Claude is turned off", off},
+		{"Claude off, account on", "Claude is turned off", accountOnClaudeOff},
+		{"token in the settings", "the token in its settings", token},
+	} {
+		if results := setupClaudeStatuslines(c.cfg, false); len(results) != 1 || results[0].Status != "skipped" || !strings.Contains(results[0].Detail, c.reason) {
+			t.Fatalf("%s: %#v", c.name, results)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(folder, "settings.json")); !os.IsNotExist(err) {

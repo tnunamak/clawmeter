@@ -86,14 +86,12 @@ func setupClaudeStatuslines(cfg *config.Config, dryRun bool) []integrationResult
 	registry := provider.NewRegistry()
 	all.Register(registry, cfg)
 	paths := make(map[string]int)
-	accountsAdded := false
 	normalLogin := ""
 	for _, source := range registry.GetFamily("claude") {
 		p, ok := source.(*anthropic.Provider)
 		if !ok {
 			continue
 		}
-		accountsAdded = accountsAdded || p.IsEnrolledSource()
 		dir := p.StatuslineDirectory()
 		if dir == "" || registry.IsDisabled(source) {
 			continue
@@ -108,14 +106,26 @@ func setupClaudeStatuslines(cfg *config.Config, dryRun bool) []integrationResult
 		return []integrationResult{{Name: "Claude Code statusline", Status: "skipped", Detail: detail}}
 	}
 	if len(paths) == 0 {
+		// Accounts that are turned off are not in the registry, so the reasons come from the settings.
+		claude, _ := cfg.GetProvider("claude")
 		switch {
-		case accountsAdded:
-			return skipped("every Claude account you added is turned off")
-		case normalLogin == "":
+		case cfg.IsProviderDisabled("claude"):
 			return skipped("Claude is turned off in Clawmeter")
+		case len(claude.Sources) > 0:
+			return skipped("every Claude account you added is turned off")
+		case claude.OAuthToken != "":
+			return skipped("Clawmeter reads Claude with the token in its settings, so it cannot tell whose numbers the statusline has")
+		case normalLogin == "":
+			return skipped("your home folder was not found")
 		}
-		if info, err := os.Stat(normalLogin); err != nil || !info.IsDir() {
+		info, err := os.Stat(normalLogin)
+		switch {
+		case os.IsNotExist(err):
 			return skipped(normalLogin + " does not exist; start Claude Code once, then run setup again")
+		case err != nil:
+			return []integrationResult{{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}}
+		case !info.IsDir():
+			return []integrationResult{{Name: "Claude Code statusline", Status: "error", Detail: normalLogin + " is not a folder"}}
 		}
 		paths[filepath.Join(normalLogin, "settings.json")]++
 	}
