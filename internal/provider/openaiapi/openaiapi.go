@@ -197,6 +197,26 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 			return nil, fmt.Errorf("open OpenAI billing with the Clawmeter extension enabled")
 		}
 	}
+	data := p.combine(saved, direct)
+	var limited *provider.RateLimitError
+	if errors.As(directErr, &limited) {
+		return data, directErr
+	}
+	return data, nil
+}
+
+// SavedUsage returns the balances the browser extension saved, without asking
+// OpenAI, or nil when there are none.
+func (p *Provider) SavedUsage() *provider.UsageData {
+	saved, err := p.read()
+	if err != nil || len(saved) == 0 {
+		return nil
+	}
+	return p.combine(saved, nil)
+}
+
+// combine joins the saved browser receipts with this poll's benefits.
+func (p *Provider) combine(saved []openaicredits.Snapshot, direct []provider.UsageCreditBenefit) *provider.UsageData {
 	data := &provider.UsageData{Provider: p.Name()}
 	polled := map[string]bool{}
 	for _, benefit := range direct {
@@ -257,9 +277,5 @@ func (p *Provider) FetchUsage(ctx context.Context) (*provider.UsageData, error) 
 		}
 	}
 	provider.MarkBenefitGrants(data.APICreditBalances, data.CreditBenefits)
-	var limited *provider.RateLimitError
-	if errors.As(directErr, &limited) {
-		return data, directErr
-	}
-	return data, nil
+	return data
 }
