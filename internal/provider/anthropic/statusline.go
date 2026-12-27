@@ -21,6 +21,12 @@ func (p *Provider) StatuslineDirectory() string {
 	return provider.CanonicalPath(dir)
 }
 
+// ReadsWithSavedToken reports whether this is the default login and Clawmeter
+// reads it with a token from its own settings. StatuslineSource then ignores it.
+func (p *Provider) ReadsWithSavedToken() bool {
+	return !p.explicitSource && p.cfg.OAuthToken != ""
+}
+
 // StatuslineSource binds stdin to the one configured route whose directory
 // the Claude Code process uses. Ambient credentials are not directory
 // identities, and an unrecognized directory is never treated as Default.

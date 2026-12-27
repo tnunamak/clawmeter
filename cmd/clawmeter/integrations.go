@@ -87,36 +87,41 @@ func setupClaudeStatuslines(cfg *config.Config, dryRun bool) []integrationResult
 	all.Register(registry, cfg)
 	paths := make(map[string]int)
 	normalLogin := ""
+	savedToken, noHome := false, false
 	for _, source := range registry.GetFamily("claude") {
 		p, ok := source.(*anthropic.Provider)
 		if !ok {
 			continue
 		}
 		dir := p.StatuslineDirectory()
-		if dir == "" || registry.IsDisabled(source) {
-			continue
-		}
-		if p.IsEnrolledSource() {
+		switch {
+		case registry.IsDisabled(source):
+		case p.ReadsWithSavedToken():
+			savedToken = true
+		case dir == "":
+			noHome = true
+		case p.IsEnrolledSource():
 			paths[filepath.Join(dir, "settings.json")]++
-		} else {
+		default:
 			normalLogin = dir
 		}
 	}
 	skipped := func(detail string) []integrationResult {
 		return []integrationResult{{Name: "Claude Code statusline", Status: "skipped", Detail: detail}}
 	}
+	const tokenReason = "Clawmeter reads Claude with the token in its settings, so it cannot tell whose numbers the statusline has"
 	if len(paths) == 0 {
 		// Accounts that are turned off are not in the registry, so the reasons come from the settings.
 		claude, _ := cfg.GetProvider("claude")
 		switch {
 		case cfg.IsProviderDisabled("claude"):
 			return skipped("Claude is turned off in Clawmeter")
+		case savedToken:
+			return skipped(tokenReason)
+		case noHome:
+			return skipped("your home folder was not found")
 		case len(claude.Sources) > 0:
 			return skipped("every Claude account you added is turned off")
-		case claude.OAuthToken != "":
-			return skipped("Clawmeter reads Claude with the token in its settings, so it cannot tell whose numbers the statusline has")
-		case normalLogin == "":
-			return skipped("your home folder was not found")
 		}
 		info, err := os.Stat(normalLogin)
 		switch {
@@ -141,6 +146,9 @@ func setupClaudeStatuslines(cfg *config.Config, dryRun bool) []integrationResult
 			continue
 		}
 		results = append(results, setupClaudeStatuslineAt(path, dryRun, false))
+	}
+	if savedToken {
+		results = append(results, skipped("the default login: "+tokenReason)...)
 	}
 	return results
 }

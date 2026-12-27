@@ -53,7 +53,11 @@ Consumers should:
 A fresh usage reading can still have an unknown forecast. In particular, a
 monthly quota with an unknown start can omit `usage.stale` and report legacy
 `indicator="unknown"`. An absent `usage.stale` means false; use the source's
-evaluated `view.reading.state` as the freshness field. A stale reading can carry a known forecast for up to
+evaluated `view.reading.state` as the freshness field. One window can be older than
+its account's fresh reading; that window then carries its own `reading` with state
+`stale` and its `observed_at`, and `--agent` gives it `status=stale` and `data=stale`.
+`--agent` lists accounts it has no quota for under `unavailable=[...]` and prepaid
+balances under `balances=[...]`. A stale reading can carry a known forecast for up to
 one hour after its observation time. That estimate uses the earlier reading, so
 check the state before acting on it. Consumers must not treat
 `projected_pct=0` as a prediction of zero use. Prefer the matching window in

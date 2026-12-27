@@ -70,9 +70,11 @@ func Read() (*Entry, error) {
 	return &entry, nil
 }
 
-// IsFresh reports whether the entry was fetched within maxAge.
+// IsFresh reports whether the entry was fetched within maxAge. An entry dated in
+// the future comes from a clock that was since set back, so its age is unknown.
 func (e *Entry) IsFresh(maxAge time.Duration) bool {
-	return time.Since(e.FetchedAt) < maxAge
+	age := time.Since(e.FetchedAt)
+	return age >= 0 && age < maxAge
 }
 
 // IsProviderStale reports whether a source's reading is older than maxAge at
