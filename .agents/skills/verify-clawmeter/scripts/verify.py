@@ -107,17 +107,34 @@ def inside(name, evidence):
 def older_version(evidence):
     """Build the older version from this repository's history, once per evidence folder. None when that is not possible."""
     folder = evidence / f"older-{OLDER}"
-    if not (folder / "clawmeter").exists() and shutil.which("go"):
+    if not (folder / "clawmeter").is_file() and shutil.which("go"):
         # Under its own name only when it is finished: a build that was stopped halfway is never used.
         building = pathlib.Path(tempfile.mkdtemp(prefix=f"building-{OLDER}-", dir=evidence))
         source = subprocess.run(["git", "archive", OLDER], cwd=ROOT, capture_output=True)
         if source.returncode == 0:
             subprocess.run(["tar", "-x", "-C", str(building)], input=source.stdout, check=True)
-            subprocess.run(["go", "build", "-tags", "tray", "-ldflags", f"-X main.Version={OLDER}", "-o", "clawmeter",
-                            "./cmd/clawmeter"], cwd=building, capture_output=True)
-        if (building / "clawmeter").exists() and not folder.exists():
-            building.rename(folder)
-    return folder / "clawmeter" if (folder / "clawmeter").exists() else None
+            built = subprocess.run(["go", "build", "-tags", "tray", "-ldflags", f"-X main.Version={OLDER}", "-o", "clawmeter",
+                                    "./cmd/clawmeter"], cwd=building, capture_output=True)
+            program = building / "clawmeter"
+            if built.returncode == 0 and program.is_file():
+                # Publish only the finished executable, even when the cache
+                # directory already holds earlier incomplete evidence. Never
+                # replace a directory or an executable from another build.
+                try:
+                    folder.mkdir(exist_ok=True)
+                except FileExistsError:
+                    pass
+                if folder.is_dir() and not folder.is_symlink():
+                    try:
+                        os.link(program, folder / "clawmeter")
+                    except FileExistsError:
+                        pass
+                if (folder / "clawmeter").is_file():
+                    return folder / "clawmeter"
+                # A non-directory occupying the cache name need not block a
+                # newly finished build in its own evidence folder.
+                return program
+    return folder / "clawmeter" if (folder / "clawmeter").is_file() else None
 
 
 def space(evidence, older=None):
@@ -176,15 +193,44 @@ def find_chromium():
     return chromium()
 
 
+def complete_loopback_report(name, claims, output, returncode, reason=""):
+    """Keep each declared claim visible even if a child stops before reporting it."""
+    lines = re.findall(r"^(?:PASS|FAIL|BLOCKED) .*$", output, re.M)
+    said = {re.split(r"[ :]", line)[1] for line in lines}
+    if reason:
+        lines.append(f"BLOCKED {name}: {reason}")
+    blocked = bool(reason) or (any(line.startswith("BLOCKED ") for line in lines)
+                               and not any(line.startswith("FAIL ") for line in lines))
+    word = "BLOCKED" if blocked else "FAIL"
+    if returncode and not blocked and not any(line.startswith("FAIL ") for line in lines):
+        lines.append(f"FAIL {name}: journey exited {returncode}")
+    lines += [f"{word} {claim}: not reached" for claim in claims if claim not in said]
+    return lines
+
+
 def loopback(name, evidence):
+    from loopback import CLAIMS
+    folder = pathlib.Path(tempfile.mkdtemp(prefix=f"opencode-{name}-", dir=evidence))
+    lines = [f"EVIDENCE opencode-{name} {folder}"]
+    output, errors, returncode, reason = "", "", 2, ""
     if sys.platform != "linux" or not shutil.which("bwrap"):
-        return [f"BLOCKED {name}: needs {'bwrap' if sys.platform == 'linux' else 'Linux'}"]
-    try:
-        done = subprocess.run([*space(evidence), os.path.realpath(sys.executable), "-B", str(SCRIPTS / "loopback.py"), name,
-                               "--evidence-dir", str(evidence)], capture_output=True, text=True, timeout=LIMIT)
-    except subprocess.TimeoutExpired:
-        return [f"FAIL {name}: stopped after {LIMIT} seconds"]
-    return [line for line in done.stdout.splitlines() if line] or [f"BLOCKED {name}: the closed space did not start: {done.stderr[-300:]}"]
+        reason = f"needs {'bwrap' if sys.platform == 'linux' else 'Linux'}"
+    else:
+        try:
+            done = subprocess.run([*space(folder), os.path.realpath(sys.executable), "-B", str(SCRIPTS / "loopback.py"), name,
+                                   "--evidence-dir", str(folder)], capture_output=True, text=True, timeout=LIMIT)
+            output, errors, returncode = done.stdout, done.stderr, done.returncode
+        except subprocess.TimeoutExpired as err:
+            # TimeoutExpired may carry bytes even when text=True.
+            as_text = lambda value: value.decode(errors="replace") if isinstance(value, bytes) else value or ""
+            output, errors, returncode = as_text(err.stdout), as_text(err.stderr), 1
+            output += f"\nFAIL {name}: stopped after {LIMIT} seconds\n"
+        except Exception as error:
+            errors, returncode = traceback.format_exc(), 1
+            output += f"\nFAIL {name}: stopped early: {' '.join(str(error).split())[:300]}\n"
+    lines += complete_loopback_report(name, CLAIMS[name], output, returncode, reason)
+    (folder / "journey.txt").write_text(f"exit={returncode}\nstdout:\n{output}\nstderr:\n{errors}\nreport:\n" + "\n".join(lines) + "\n")
+    return lines
 
 
 def main():
