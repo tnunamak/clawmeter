@@ -236,6 +236,11 @@ func mergeClaudeFetch(prior, incoming *provider.UsageData) *provider.UsageData {
 			continue
 		}
 		w = normalizeObservation(w, prior.FetchedAt)
+		// A saved window dated in the future comes from a clock that was since set
+		// back. Discard it even when the new poll did not report this window.
+		if w.ObservedAt.After(time.Now()) {
+			continue
+		}
 		i := findWindow(out.Windows, w.Name)
 		if i >= 0 && windowWins(out.Windows[i], w) {
 			continue

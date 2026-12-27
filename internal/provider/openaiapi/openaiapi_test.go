@@ -226,6 +226,48 @@ func TestRateLimitedPollKeepsSavedBalanceAndReportsLimit(t *testing.T) {
 	}
 }
 
+func TestWaitShowsSavedBalanceWithoutAsking(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	now := time.Now().UTC()
+	store := &openaicredits.Store{Dir: t.TempDir()}
+	asked := &fakeCodex{key: "first", err: &provider.RateLimitError{RetryAfter: time.Hour}}
+	p := New([]provider.Provider{asked}, 11*time.Minute)
+	p.Store = store
+	fetch := func() *provider.UsageData {
+		t.Helper()
+		data, err := provider.FetchSource(context.Background(), p)
+		if err != nil || data == nil {
+			t.Fatalf("no reading: %v %v", data, err)
+		}
+		return data
+	}
+	if fetch(); !provider.IsRateLimited(fetch()) {
+		t.Fatal("a wait without a saved balance must say that OpenAI asked for it")
+	}
+	link := openaicredits.Snapshot{Pool: strings.Repeat("d", 64), Name: "Linked org", Link: &openaicredits.Link{State: "unlinked", ObservedAt: now}}
+	if err := store.Save(link, now); err != nil {
+		t.Fatal(err)
+	}
+	if !provider.IsRateLimited(fetch()) {
+		t.Fatal("a saved link without a balance must not hide that OpenAI asked to wait")
+	}
+	reads := asked.reads
+	for _, balance := range []int64{10000, 7500} {
+		now = now.Add(time.Second)
+		if err := store.Save(openaicredits.Snapshot{Pool: strings.Repeat("e", 64), Name: "Synthetic org", Credits: &openaicredits.Credits{Currency: "USD", Balance: balance, ObservedAt: now, Grants: []openaicredits.Grant{}}}, now); err != nil {
+			t.Fatal(err)
+		}
+		data := fetch()
+		if data.Error != "" || len(data.APICreditBalances) != 1 || data.APICreditBalances[0].Balance != balance || !data.APICreditBalances[0].ObservedAt.Equal(now) {
+			t.Fatalf("saved balance hidden during the wait: %+v", data)
+		}
+	}
+	if asked.reads != reads {
+		t.Fatalf("OpenAI was asked %d times during its wait", asked.reads-reads)
+	}
+}
+
 func TestTwoLoginsShowOneOrganizationOnce(t *testing.T) {
 	now := time.Now().UTC()
 	pool := strings.Repeat("f", 64)

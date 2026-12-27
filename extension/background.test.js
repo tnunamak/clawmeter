@@ -119,6 +119,26 @@ test("an open-existing-alarm check does not replace the browser's poll schedule"
   assert.equal(w.created.length, before);
 });
 
+test("a click that wakes the worker still opens OpenAI billing", async () => {
+  const w = worker(async () => ({ status: "ok", payloads: [] }));
+  const registered = new Set();
+  w.context.chrome.permissions = { contains: async () => true };
+  w.context.chrome.scripting.getRegisteredContentScripts = async () => [...registered].map(id => ({ id }));
+  w.context.chrome.scripting.unregisterContentScripts = async ({ ids }) => {
+    for (const id of ids) if (!registered.delete(id)) throw new Error("Nonexistent script ID '" + id + "'");
+  };
+  w.context.chrome.scripting.registerContentScripts = async scripts => {
+    for (const { id } of scripts) if (registered.has(id)) throw new Error("Duplicate script ID '" + id + "'");
+    for (const { id } of scripts) registered.add(id);
+  };
+  const atStart = vm.runInContext("installOpenAICollectors()", w.context);
+  const opened = await new Promise(resolve => w.listeners.message("open-openai", { id: "self" }, resolve));
+  await atStart;
+  assert.equal(opened, true);
+  assert.deepEqual(w.opened.map(tab => tab.url), ["https://platform.openai.com/settings/organization/billing/overview"]);
+  assert.deepEqual([...registered], ["openai-relay", "openai-observer"]);
+});
+
 test("open-openai reports false without opening a tab when optional permission is absent", async () => {
   const w = worker(async () => ({ status: "ok", payloads: [] }));
   await tick();

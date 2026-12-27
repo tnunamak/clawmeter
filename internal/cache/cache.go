@@ -70,9 +70,11 @@ func Read() (*Entry, error) {
 	return &entry, nil
 }
 
-// IsFresh reports whether the entry was fetched within maxAge.
+// IsFresh reports whether the entry was fetched within maxAge. An entry dated in
+// the future comes from a clock that was since set back, so its age is unknown.
 func (e *Entry) IsFresh(maxAge time.Duration) bool {
-	return time.Since(e.FetchedAt) < maxAge
+	age := time.Since(e.FetchedAt)
+	return age >= 0 && age < maxAge
 }
 
 // IsProviderStale reports whether a source's reading is older than maxAge at
@@ -80,7 +82,7 @@ func (e *Entry) IsFresh(maxAge time.Duration) bool {
 // caller passes now, so the marking and the view it feeds share one clock. The
 // reading's own timestamp decides, so a local update neither inherits nor
 // refreshes another source's age. Legacy readings without a timestamp fall back
-// to the aggregate age; a missing timestamp stays stale.
+// to the aggregate age; a missing or future timestamp stays stale.
 func (e *Entry) IsProviderStale(name string, maxAge time.Duration, now time.Time) bool {
 	fetchedAt := e.FetchedAt
 	if data := e.ProviderData[name]; data != nil && !data.FetchedAt.IsZero() {
@@ -89,7 +91,8 @@ func (e *Entry) IsProviderStale(name string, maxAge time.Duration, now time.Time
 	if fetchedAt.IsZero() {
 		return true
 	}
-	return now.Sub(fetchedAt) > maxAge
+	age := now.Sub(fetchedAt)
+	return age < 0 || age > maxAge
 }
 
 // Covers reports whether the cache contains an entry — error or data — for

@@ -9,7 +9,14 @@ async function openAIEnabled() {
   return !!chrome.permissions && await chrome.permissions.contains({ origins: openAIMatches });
 }
 
-async function installOpenAICollectors() {
+// The worker installs when it starts and again on a click, and that click may be what started it.
+// One after the other: two at once would register the same scripts twice, which the browser refuses.
+let openAIInstall = Promise.resolve();
+function installOpenAICollectors() {
+  openAIInstall = openAIInstall.catch(() => {}).then(registerOpenAICollectors);
+  return openAIInstall;
+}
+async function registerOpenAICollectors() {
   if (!await openAIEnabled()) return;
   const existing = await chrome.scripting.getRegisteredContentScripts({ ids: ["openai-observer", "openai-relay"] });
   if (existing.length) await chrome.scripting.unregisterContentScripts({ ids: existing.map(script => script.id) });

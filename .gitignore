@@ -13,3 +13,6 @@ packaging/winget/out/
 # Generated Windows version/icon resource
 cmd/clawmeter/rsrc_windows_amd64.syso
 /clawmeter.exe
+
+# Transcripts of the verification recipe
+/artifacts/

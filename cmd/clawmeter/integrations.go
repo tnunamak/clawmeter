@@ -80,21 +80,59 @@ func setupClaudeStatuslineIntegration(dryRun, force bool) integrationResult {
 	return setupClaudeStatuslineAt(path, dryRun, force)
 }
 
-func setupEnrolledClaudeStatuslines(cfg *config.Config, dryRun bool) []integrationResult {
+// setupClaudeStatuslines writes to the accounts that were added to Clawmeter.
+// When none was added, it writes to the normal login's folder, if that exists.
+func setupClaudeStatuslines(cfg *config.Config, dryRun bool) []integrationResult {
 	registry := provider.NewRegistry()
 	all.Register(registry, cfg)
 	paths := make(map[string]int)
+	normalLogin := ""
+	savedToken, noHome := false, false
 	for _, source := range registry.GetFamily("claude") {
 		p, ok := source.(*anthropic.Provider)
-		if !ok || registry.IsDisabled(source) || !p.IsEnrolledSource() {
+		if !ok {
 			continue
 		}
-		if dir := p.StatuslineDirectory(); dir != "" {
+		dir := p.StatuslineDirectory()
+		switch {
+		case registry.IsDisabled(source):
+		case p.ReadsWithSavedToken():
+			savedToken = true
+		case dir == "":
+			noHome = true
+		case p.IsEnrolledSource():
 			paths[filepath.Join(dir, "settings.json")]++
+		default:
+			normalLogin = dir
 		}
 	}
+	skipped := func(detail string) []integrationResult {
+		return []integrationResult{{Name: "Claude Code statusline", Status: "skipped", Detail: detail}}
+	}
+	const tokenReason = "Clawmeter reads Claude with the token in its settings, so it cannot tell whose numbers the statusline has"
 	if len(paths) == 0 {
-		return []integrationResult{{Name: "Claude Code statusline", Status: "skipped", Detail: "no enabled enrolled Claude accounts"}}
+		// Accounts that are turned off are not in the registry, so the reasons come from the settings.
+		claude, _ := cfg.GetProvider("claude")
+		switch {
+		case cfg.IsProviderDisabled("claude"):
+			return skipped("Claude is turned off in Clawmeter")
+		case savedToken:
+			return skipped(tokenReason)
+		case noHome:
+			return skipped("your home folder was not found")
+		case len(claude.Sources) > 0:
+			return skipped("every Claude account you added is turned off")
+		}
+		info, err := os.Stat(normalLogin)
+		switch {
+		case os.IsNotExist(err):
+			return skipped(normalLogin + " does not exist; start Claude Code once, then run setup again")
+		case err != nil:
+			return []integrationResult{{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}}
+		case !info.IsDir():
+			return []integrationResult{{Name: "Claude Code statusline", Status: "error", Detail: normalLogin + " is not a folder"}}
+		}
+		paths[filepath.Join(normalLogin, "settings.json")]++
 	}
 	order := make([]string, 0, len(paths))
 	for path := range paths {
@@ -108,6 +146,9 @@ func setupEnrolledClaudeStatuslines(cfg *config.Config, dryRun bool) []integrati
 			continue
 		}
 		results = append(results, setupClaudeStatuslineAt(path, dryRun, false))
+	}
+	if savedToken {
+		results = append(results, skipped("the default login: "+tokenReason)...)
 	}
 	return results
 }

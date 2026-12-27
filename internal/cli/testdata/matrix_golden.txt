@@ -160,7 +160,7 @@ menu[claude]: no rows
 color: "Claude    expired"
 plain[claude]: Claude: expired
 statusline: CM no quota data
-agent: Quota: no active quota data. Run `clawmeter providers` if setup may be incomplete.
+agent: Quota: no active quota data; unavailable=[Claude(state=expired)].
 json[claude]: reading=expired
 
 ## out since the tray saw it

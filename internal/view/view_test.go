@@ -129,7 +129,7 @@ func TestReadingStates(t *testing.T) {
 		{"expired", expired, ReadingExpired, ""},
 		{"stale", stale, ReadingStale, format.HumanizeError("rate limited")},
 		{"stale without warning", &provider.UsageData{Provider: "claude", Stale: true}, ReadingStale, "usage unavailable"},
-		{"unavailable", nil, ReadingUnavailable, ""},
+		{"unavailable", nil, ReadingUnavailable, "no reading yet"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

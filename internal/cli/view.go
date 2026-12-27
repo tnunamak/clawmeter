@@ -17,6 +17,8 @@ type outputView struct {
 	// entries are the formatters in m.Providers order, with the source key
 	// each one is known by in the snapshot.
 	entries []viewEntry
+	// maxReadingAge is the age past which the snapshot calls a reading stale.
+	maxReadingAge time.Duration
 }
 
 type viewEntry struct {
@@ -68,6 +70,7 @@ func (m *MultiProviderOutput) buildViewTuned(now time.Time, tune func(*view.Inpu
 		}
 	}
 	tune(&in)
+	v.maxReadingAge = in.MaxReadingAge
 	v.snap = view.Build(in, now)
 	return v
 }
@@ -150,7 +153,7 @@ func (v outputView) worst() (*view.Account, view.Window, bool) {
 // projected past 90%, and unknown means the forecast cannot say.
 func agentStatus(acct *view.Account, w view.Window) string {
 	switch {
-	case acct.Reading.State != view.ReadingFresh, w.Forecast.State.Lapsed():
+	case acct.Reading.State != view.ReadingFresh, w.Stale, w.Forecast.State.Lapsed():
 		return "stale"
 	case w.Exhaustion.State == view.ExhaustionOut:
 		return "at_risk"
@@ -235,6 +238,8 @@ func agentWindowFields(acct *view.Account, w view.Window, seconds bool) []string
 	fields = append(fields, runsOutFields(w)...)
 	if acct.Reading.State != view.ReadingFresh {
 		fields = append(fields, "data="+string(acct.Reading.State))
+	} else if w.Stale {
+		fields = append(fields, "data="+string(view.ReadingStale))
 	}
 	return fields
 }
@@ -255,6 +260,63 @@ func (v outputView) agentQuotaSummaries() []string {
 				}
 			}
 			out = append(out, fmt.Sprintf("%s %s(%s)", acct.Label, w.Name, strings.Join(fields, ",")))
+		}
+	}
+	return out
+}
+
+// agentUnavailable names the accounts that have no quota to list: the reading
+// failed, the login expired, an enabled source has no reading yet, or the
+// reading reported no usage at all.
+func (v outputView) agentUnavailable() []string {
+	var out []string
+	for i := range v.snap.Accounts {
+		acct := &v.snap.Accounts[i]
+		if len(acct.Windows) > 0 {
+			continue // listed with its state among the quotas
+		}
+		switch acct.Reading.State {
+		case view.ReadingError, view.ReadingExpired:
+		case view.ReadingUnavailable:
+			if pf := v.formatter(acct.Key); pf == nil || !pf.ExplicitlyEnabled {
+				continue // --all also lists sources that are not set up
+			}
+		case view.ReadingFresh, view.ReadingStale:
+			if !acct.NoUsageReported {
+				continue // quota-free accounts with other data have their own summaries
+			}
+		default:
+			continue
+		}
+		fields := "state=" + string(acct.Reading.State)
+		if acct.Reading.Reason != "" {
+			fields += fmt.Sprintf(",reason=%q", acct.Reading.Reason)
+		}
+		out = append(out, fmt.Sprintf("%s(%s)", acct.Label, fields))
+	}
+	return out
+}
+
+// agentBalanceSummaries lists the prepaid balances plain output shows.
+func (v outputView) agentBalanceSummaries() []string {
+	var out []string
+	for i := range v.snap.Accounts {
+		acct := &v.snap.Accounts[i]
+		pf := v.formatter(acct.Key)
+		if pf == nil || pf.Data == nil || acct.Reading.State == view.ReadingError || acct.Reading.State == view.ReadingExpired {
+			continue
+		}
+		for _, balance := range pf.Data.Balances {
+			name := balance.DisplayName
+			if name == "" {
+				name = balance.Name
+			}
+			text := fmt.Sprintf("%s · %s remaining=%.2f observed_at=%s", acct.Label, name, balance.Remaining, acct.Reading.ObservedAt.Local().Format(time.RFC3339))
+			age := v.snap.At.Sub(acct.Reading.ObservedAt)
+			if acct.Reading.State != view.ReadingFresh || age < 0 || age > v.maxReadingAge {
+				text += " data=" + string(view.ReadingStale)
+			}
+			out = append(out, text)
 		}
 	}
 	return out
@@ -316,6 +378,9 @@ type JSONViewWindow struct {
 	Exhaustion JSONViewExhaustion `json:"exhaustion"`
 	Reset      JSONViewReset      `json:"reset"`
 	Shown      bool               `json:"shown"`
+	// Reading is present only when this window is older than its account's fresh
+	// reading and no longer current. Added in v1.
+	Reading *JSONViewReading `json:"reading,omitempty"`
 }
 
 // JSONViewForecast carries a pace projection only when the state is known.
@@ -390,7 +455,14 @@ func (v outputView) jsonAccount(key string) *JSONAccountView {
 		out.Reading.ObservedAt = acct.Reading.ObservedAt.Format(time.RFC3339)
 	}
 	for _, w := range acct.Windows {
-		out.Windows = append(out.Windows, jsonWindowView(w, shown[w.Name]))
+		window := jsonWindowView(w, shown[w.Name])
+		if w.Stale && acct.Reading.State == view.ReadingFresh {
+			window.Reading = &JSONViewReading{State: string(view.ReadingStale)}
+			if !w.ObservedAt.IsZero() {
+				window.Reading.ObservedAt = w.ObservedAt.Format(time.RFC3339)
+			}
+		}
+		out.Windows = append(out.Windows, window)
 	}
 	return out
 }

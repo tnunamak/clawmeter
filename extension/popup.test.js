@@ -113,6 +113,8 @@ test("a partial Console reading lists its pools and the tabs that did not answer
   const rendered = context.credits({ state: "ok", unchecked: 2, failures: [],
     pools: [{ name: "Team", balance: 1250, currency: "USD" }] }).map(text).join("\n");
   assert.match(rendered, /Team/);
+  const expected = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(12.5);
+  assert.ok(rendered.includes(expected), `expected ${expected} in ${rendered}`);
   assert.match(rendered, /2 tabs didn't answer/);
 });
 

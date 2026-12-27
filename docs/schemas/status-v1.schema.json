@@ -206,9 +206,9 @@
           "type": "object",
           "required": ["state"],
           "properties": {
-            "state": { "enum": ["fresh", "stale", "error", "expired", "unavailable"] },
+            "state": { "enum": ["fresh", "stale", "error", "expired", "unavailable"], "description": "Unavailable means no reading; fresh can mean a successful read reporting no usage data. Future observations are stale, not fresh." },
             "observed_at": { "type": "string", "format": "date-time" },
-            "reason": { "type": "string" }
+            "reason": { "type": "string", "description": "Explains unavailable, stale, failed, or empty readings; for example no reading yet, no usage reported, or observation time in future." }
           },
           "additionalProperties": true
         },
@@ -228,6 +228,16 @@
         "label": { "type": "string" },
         "used": { "type": "number" },
         "shown": { "type": "boolean", "description": "Whether list surfaces show this window to people." },
+        "reading": {
+          "type": "object",
+          "description": "Present only when this window is older than its account's fresh reading and no longer current.",
+          "required": ["state"],
+          "properties": {
+            "state": { "enum": ["stale"] },
+            "observed_at": { "type": "string", "format": "date-time" }
+          },
+          "additionalProperties": true
+        },
         "forecast": {
           "type": "object",
           "required": ["state"],
