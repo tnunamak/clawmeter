@@ -126,11 +126,29 @@ const capital = text => text === "claude.ai" ? text : text[0].toUpperCase() + te
 const report = () => link("report it", "https://github.com/tnunamak/clawmeter/issues");
 
 // unread is a row for something that could not be read, with the reason below.
+// Only these literal parser diagnostics may leave the parser; no provider text.
+const diagnosticFields = {
+  organizations: ["organizations", "id", "capabilities"],
+  balance: ["balance", "amount", "amount_without_scoped_credits", "currency", "balance.credits: exponent", "computed balance",
+    ...["tranches", "promo_tranches"].flatMap(list => [list, ...["granted_amount_minor_units", "remaining_amount_minor_units", "granted_at", "expires_at"].map(field => list + ": " + field)])],
+  spend: ["amount", "resets_at"],
+  workspaces: ["workspaces"],
+  "daily costs": ["costs", ...["costs", "web_search_costs", "code_execution_costs", "session_usage_costs"].flatMap(kind => [kind, kind + ": date", kind + ": total"])],
+};
+const diagnosticProblems = ["missing", "null", "text instead of a number", "a number instead of text", "not a whole number", "negative",
+  "a list expected", "too many", "not a date", "larger than granted", "unknown form"];
+function diagnosticOf({part, field, problem} = {}) {
+  return Object.hasOwn(diagnosticFields, part) && diagnosticFields[part].includes(field) && diagnosticProblems.includes(problem)
+    ? {field, problem} : {};
+}
+
 function unread(site, failure) {
   const div = document.createElement("div");
   div.className = "unread";
   const [text, action] = why(site, failure);
   div.append(row(failure.name, "couldn't read", "warn"), action ? fix(text, action, "reason") : paragraph(text, "reason"));
+  const detail = diagnosticOf(failure);
+  if (failure.error === "Claude Console credit data changed format" && detail.field) div.append(paragraph(detail.field + ": " + detail.problem, "reason"));
   return div;
 }
 
@@ -170,6 +188,7 @@ function credits(status) {
   if (status.state === "signed_out") return [fix("Signed out of the Claude Console.", link("Sign in", "https://platform.claude.com/"))];
   if (status.state !== "ok") return [unread(consoleSite, { ...status, name: "The Claude Console" })];
   const rows = status.pools.map(pool => row(pool.name, money(pool.balance, pool.currency)));
+  for (const pool of status.noCredits || []) rows.push(row(pool.name, "no credits", "muted"));
   for (const failure of status.failures || []) rows.push(unread(consoleSite, failure));
   rows.push(...unchecked(status));
   return rows.length ? rows : [paragraph("No API organizations.", "muted")];

@@ -688,7 +688,7 @@ def tray_after_an_outage(j):
 
 
 @journey("installed waits-for-login resets-in-popup credit-in-popup in-the-tray on-the-command-line for-agents "
-         "doctor-sees-it signed-out-again", needs=(*TRAY, "chromium"))
+         "doctor-sees-it no-credits-drops-the-old-balance balance-comes-back no-credits-is-no-error refused-field-named refused-field-in-file used-up-credits signed-out-again", needs=(*TRAY, "chromium"))
 def browser_extension(j):
     from browser import Browser, chromium
     c = j.computer()
@@ -712,6 +712,41 @@ def browser_extension(j):
     j.has("for-agents", c.run("status", "--agent").stdout, "123.45")
     text = c.run("doctor").stdout
     j.check("doctor-sees-it", bool(re.search(r"Browser extension: +connected", text)), "a connected extension", text[-600:])
+    # The Console now answers that this organization never bought credits: the
+    # balance read before must not stay anywhere.
+    never_bought = {"amount": None, "amount_without_scoped_credits": None, "currency": None, "balance": {"credits": None}}
+    ada.credit_answer, ada.api_spent = never_bought, 0
+    popup = browser.popup()
+    popup.click("Refresh")
+    said = soon(lambda: "no credits" in popup.words(), 25)
+    gone = soon(lambda: "$123.45" not in d.words(), 15)
+    shown = c.run("--plain").stdout + c.run("status", "--agent").stdout
+    j.check("no-credits-drops-the-old-balance", said and gone and "123.45" not in shown,
+            "no credits in the popup, and no $123.45 in the tray or on the command line", popup.words() + d.words() + shown)
+    del ada.credit_answer
+    ada.api_spent = 655
+    popup.click("Refresh")
+    # The popup shows the balance only when the whole check has ended.
+    j.check("balance-comes-back", soon(lambda: "$123.45" in popup.words() and "$123.45" in d.words(), 25),
+            "$123.45 in the popup and the tray again", popup.words() + d.words())
+    # Two more organizations: one never bought credits, one has an answer that
+    # the extension must refuse. Ada's credits are used up meanwhile.
+    bea, cyd = (c.sign_in_claude(name, folder=c.home / name) for name in ("bea", "cyd"))
+    bea.api_credit = cyd.api_credit = bea.api_spent = cyd.api_spent = 0
+    bea.credit_answer = never_bought
+    cyd.credit_answer = {"amount": "secret-4242", "amount_without_scoped_credits": 0, "currency": "USD"}
+    ada.credit_answer = {"amount": 0, "amount_without_scoped_credits": 0, "currency": "USD", "tranches": [], "promo_tranches": []}
+    c.outside.browser_login = [ada, bea, cyd]
+    popup = browser.popup()
+    popup.click("Refresh")
+    soon(lambda: "no credits" in popup.words(), 25)
+    words = popup.words()
+    c.keep("popup-credits.txt", words)
+    j.check("no-credits-is-no-error", f"{bea.name} API" in words and "no credits" in words and words.count("couldn't read") == 1, "Bea without credits, one refusal", words)
+    j.has("refused-field-named", words, f"{cyd.name} API", "amount: text instead of a number", lacks=["secret-4242"])
+    unread = c.home / ".cache/clawmeter/claude-api-unread.json"
+    j.has("refused-field-in-file", unread.read_text() if soon(unread.is_file, 10) else "", '"field":"amount"', '"problem":"text instead of a number"', lacks=["secret-4242", cyd.name])
+    j.check("used-up-credits", "$0.00" in words and soon(lambda: "$123.45" not in d.words(), 15), "a balance of $0.00, and not the old one in the tray", words + d.words())
     c.outside.browser_login = None
     again = browser.popup()
     j.check("signed-out-again", soon(lambda: again.words().strip() != "", 5) and "Clawmeter" in again.words(), "a popup that still works", again.words())

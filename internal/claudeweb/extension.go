@@ -311,9 +311,61 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 			result.Resets = summary
 		} else if r.URL.Path == "/v1/status" {
 			var payload struct {
-				Status string `json:"status"`
+				Status   string          `json:"status"`
+				Failures json.RawMessage `json:"failures"`
+				// Pool and ObservedAt come with no_credits alone.
+				Pool       *string `json:"pool"`
+				ObservedAt *string `json:"observed_at"`
 			}
-			if decoder.Decode(&payload) != nil || decoder.Decode(&trailing) != io.EOF || payload.Status != "signed_out" {
+			if decoder.Decode(&payload) != nil || decoder.Decode(&trailing) != io.EOF {
+				http.Error(w, "invalid status", http.StatusBadRequest)
+				return
+			}
+			if payload.Status == "no_credits" {
+				if payload.Failures != nil || payload.Pool == nil || !poolIDPattern.MatchString(*payload.Pool) || payload.ObservedAt == nil {
+					http.Error(w, "invalid status", http.StatusBadRequest)
+					return
+				}
+				observedAt, err := extensionObservedAt(*payload.ObservedAt, now)
+				if err != nil {
+					http.Error(w, "invalid status", http.StatusBadRequest)
+					return
+				}
+				// An older answer, for example from another browser profile,
+				// must not replace a newer one.
+				at, balance := savedAPICredits(*payload.Pool, now)
+				newer := at.After(observedAt)
+				if !newer && retireAPICreditPool(*payload.Pool, observedAt) != nil {
+					http.Error(w, msgSaveFailed, http.StatusInternalServerError)
+					return
+				}
+				_ = clearUnread(*payload.Pool, observedAt)
+				acknowledgeSavedReading(w)
+				// The tray redraws only when a balance was taken away.
+				if balance && !newer && saved != nil {
+					saved(Result{})
+				}
+				return
+			}
+			if payload.Pool != nil || payload.ObservedAt != nil {
+				http.Error(w, "invalid status", http.StatusBadRequest)
+				return
+			}
+			if payload.Status == "unread" {
+				entries, err := decodeUnread(payload.Failures, now, true)
+				if err != nil {
+					http.Error(w, "invalid status", http.StatusBadRequest)
+					return
+				}
+				if mergeUnread(entries, now) != nil {
+					http.Error(w, msgSaveFailed, http.StatusInternalServerError)
+					return
+				}
+				// A diagnostic is not a reading and must not refresh its observation.
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if payload.Status != "signed_out" || payload.Failures != nil {
 				http.Error(w, "invalid status", http.StatusBadRequest)
 				return
 			}
@@ -360,10 +412,17 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 				http.Error(w, msgConsoleUnreadable, http.StatusBadRequest)
 				return
 			}
+			// A delayed reading must not replace a newer answer.
+			if at, _ := savedAPICredits(pool.Pool, now); at.After(pool.ObservedAt) {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			if WriteAPICreditPool(pool) != nil {
 				http.Error(w, msgSaveFailed, http.StatusInternalServerError)
 				return
 			}
+			// Do not make a real reading fail because an optional diagnostic could not be cleared.
+			_ = clearUnread(pool.Pool, pool.ObservedAt)
 		}
 		acknowledgeSavedReading(w)
 		if saved != nil {

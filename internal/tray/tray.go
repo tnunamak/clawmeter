@@ -2480,6 +2480,18 @@ func publishLocalResetSource(refreshing sync.Locker, registry *provider.Registry
 	if registry.IsDisabled(p) {
 		return true // saved; a disabled provider stays hidden
 	}
+	// The last saved API credit balance can be taken away: an organization
+	// read as having no credits. A fetch would then fail and keep the old one.
+	if sourceKey == provider.ClaudeAPISourceName && !p.IsConfigured() {
+		s.mu.Lock()
+		results := maps.Clone(s.lastResults)
+		delete(results, provider.SourceKey(p))
+		s.lastResults = results
+		statuses := s.statuses
+		s.mu.Unlock()
+		updateUI(results, statuses, menus, mReauth, iconPick, mEmpty, mProviderSetup)
+		return true
+	}
 	data, err := provider.FetchSource(context.Background(), p)
 	if err != nil || data == nil {
 		if err != nil {

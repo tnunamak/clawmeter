@@ -154,6 +154,45 @@ func WriteAPICreditPool(pool APICreditPool) error {
 
 const apiCreditFilePrefix = "claude-api-credits-"
 
+// savedAPICredits reports what is saved for pool: the time it was observed,
+// zero when there is nothing, and whether it is a balance. A time ahead of
+// now, as after the clock was set back, counts as nothing, so that it does not
+// keep every later answer out.
+func savedAPICredits(pool string, now time.Time) (observed time.Time, balance bool) {
+	dir, err := stateDir()
+	if err != nil {
+		return time.Time{}, false
+	}
+	data, err := os.ReadFile(filepath.Join(dir, apiCreditFilePrefix+pool[:16]+".json"))
+	if err != nil {
+		return time.Time{}, false
+	}
+	var saved APICreditPool
+	if json.Unmarshal(data, &saved) != nil || saved.ObservedAt.After(now.Add(time.Minute)) {
+		return time.Time{}, false
+	}
+	return saved.ObservedAt, saved.Validate() == nil
+}
+
+// retireAPICreditPool takes a saved balance out of use: its organization was
+// read as having no credits. What stays is not a reading, so every reader
+// skips it, also an older Clawmeter; its time keeps a delayed older balance
+// from coming back.
+func retireAPICreditPool(pool string, observed time.Time) error {
+	data, err := json.Marshal(struct {
+		Pool       string    `json:"pool"`
+		ObservedAt time.Time `json:"observed_at"`
+	}{pool, observed})
+	if err != nil {
+		return err
+	}
+	dir, err := stateDir()
+	if err != nil {
+		return err
+	}
+	return writePrivateFile(filepath.Join(dir, apiCreditFilePrefix+pool[:16]+".json"), data)
+}
+
 // ReadAPICreditPools returns every saved pool, ordered by name. Unreadable
 // or invalid files are skipped.
 func ReadAPICreditPools() ([]APICreditPool, error) {
