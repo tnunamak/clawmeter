@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -191,34 +193,28 @@ func TestListenAddressSpellsLocalhostAsALoopbackIP(t *testing.T) {
 }
 
 func TestHubCmdPrintsTheAddressItReallyListensOn(t *testing.T) {
+	const child = "CLAWMETER_TEST_RUN_HUB"
+	if os.Getenv(child) == "1" {
+		os.Exit(hubCmd([]string{"--listen", "127.0.0.1:0"}))
+	}
+	// The hub serves until it is stopped, so it runs as its own process.
 	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
-	t.Setenv(hubKeyEnv, validHubKey)
-	reader, writer, err := os.Pipe()
+	hub := exec.Command(os.Args[0], "-test.run=^TestHubCmdPrintsTheAddressItReallyListensOn$")
+	hub.Env = append(os.Environ(), child+"=1", "HOME="+home,
+		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"), hubKeyEnv+"="+validHubKey)
+	stderr, err := hub.StderrPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	previous := os.Stderr
-	os.Stderr = writer
-	go hubCmd([]string{"--listen", "127.0.0.1:0"})
-	lines := make(chan string, 1)
-	go func() {
-		data, _ := io.ReadAll(reader)
-		lines <- string(data)
-	}()
-	// The hub keeps serving after it prints; give the pipe a moment, then
-	// close our end so the read finishes with what was printed.
-	time.Sleep(2 * time.Second)
-	os.Stderr = previous
-	writer.Close()
-	select {
-	case out := <-lines:
-		if !strings.Contains(out, "listening on http://127.0.0.1:") || strings.Contains(out, "127.0.0.1:0") {
-			t.Fatalf("hub printed the wrong address: %q", out)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("hub printed nothing")
+	if err := hub.Start(); err != nil {
+		t.Fatal(err)
 	}
-	reader.Close()
+	stop := time.AfterFunc(20*time.Second, func() { _ = hub.Process.Kill() })
+	defer stop.Stop()
+	line, _ := bufio.NewReader(stderr).ReadString('\n')
+	_ = hub.Process.Kill()
+	_ = hub.Wait()
+	if !strings.Contains(line, "listening on http://127.0.0.1:") || strings.Contains(line, "127.0.0.1:0") {
+		t.Fatalf("hub printed the wrong address: %q", line)
+	}
 }
