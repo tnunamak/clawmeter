@@ -1273,11 +1273,12 @@ func TestLatestTrayStateWaitsForRenderBarrier(t *testing.T) {
 		barrier.Unlock()
 		close(done)
 	}()
-	<-started
 	select {
+	case <-started:
 	case <-done:
 		t.Fatal("render crossed the locked barrier")
-	default:
+	case <-time.After(10 * time.Second):
+		t.Fatal("render never came to the barrier")
 	}
 	// A usage refresh publishes while the older status render is queued.
 	s.mu.Lock()

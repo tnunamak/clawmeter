@@ -126,7 +126,7 @@ def guest_exec(socket_path: Path, args: list[str], timeout: int) -> int:
             raise TimeoutError(timed_out)
         if not isinstance(status, dict):
             raise RuntimeError(f"invalid guest status reply; guest pid {pid} may still be running")
-        exited = status.get("exited", False)
+        exited = status.get("exited")
         if type(exited) is not bool:
             raise RuntimeError(f"invalid guest status reply; guest pid {pid} may still be running")
         if exited:
