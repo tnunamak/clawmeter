@@ -36,11 +36,11 @@ func (f *fakeGH) run(_ context.Context, args ...string) ([]byte, []byte, error) 
 	key := strings.Join(args, " ")
 	f.calls = append(f.calls, key)
 	switch key {
-	case "auth status":
+	case "auth status --hostname github.com":
 		return nil, nil, f.authErr
-	case "api user/starred/tnunamak/clawmeter":
+	case "api --hostname github.com user/starred/tnunamak/clawmeter":
 		return nil, f.getStderr, f.getErr
-	case "api -X PUT user/starred/tnunamak/clawmeter":
+	case "api --hostname github.com -X PUT user/starred/tnunamak/clawmeter":
 		return nil, f.putStderr, f.putErr
 	}
 	return nil, nil, errors.New("unexpected gh " + key)
@@ -68,6 +68,32 @@ func lastShown(t *testing.T, shown *[]bool) bool {
 	return (*shown)[len(*shown)-1]
 }
 
+// With GH_HOST set to a company server, gh would ask that server instead
+// of github.com unless every call names the host.
+func TestStarRepoNamesGitHubDotComOnEveryGHCall(t *testing.T) {
+	var calls []string
+	r, _ := newTestStarRepo(&fakeGH{})
+	r.run = func(_ context.Context, args ...string) ([]byte, []byte, error) {
+		calls = append(calls, strings.Join(args, " "))
+		if args[0] == "api" && !strings.Contains(strings.Join(args, " "), " PUT ") {
+			return nil, notStarred, errExit1
+		}
+		return nil, nil, nil
+	}
+	r.Check()
+	if err := r.Star(); err != nil {
+		t.Fatalf("Star: %v", err)
+	}
+	if len(calls) != 3 {
+		t.Fatalf("gh calls = %v, want auth, lookup and star", calls)
+	}
+	for _, call := range calls {
+		if !strings.Contains(call, "--hostname github.com") {
+			t.Errorf("gh call does not name github.com: %q", call)
+		}
+	}
+}
+
 func TestStarRepoHidesWhenGHMissing(t *testing.T) {
 	f := &fakeGH{missing: true}
 	r, shown := newTestStarRepo(f)
@@ -87,7 +113,7 @@ func TestStarRepoHidesWhenNotLoggedIn(t *testing.T) {
 	if lastShown(t, shown) {
 		t.Fatal("item shown when gh auth status failed")
 	}
-	if len(f.calls) != 1 || f.calls[0] != "auth status" {
+	if len(f.calls) != 1 || f.calls[0] != "auth status --hostname github.com" {
 		t.Fatalf("expected only auth status before giving up, got %v", f.calls)
 	}
 }
@@ -115,7 +141,7 @@ func TestStarRepoStarClickHidesItem(t *testing.T) {
 	if lastShown(t, shown) {
 		t.Fatal("item still shown after a successful star")
 	}
-	if got := f.calls[len(f.calls)-1]; got != "api -X PUT user/starred/tnunamak/clawmeter" {
+	if got := f.calls[len(f.calls)-1]; got != "api --hostname github.com -X PUT user/starred/tnunamak/clawmeter" {
 		t.Fatalf("star call = %q", got)
 	}
 
@@ -146,11 +172,11 @@ func TestStarRepoCheckCannotShowAfterConcurrentStarSucceeds(t *testing.T) {
 	putStarted := make(chan struct{})
 	r.run = func(_ context.Context, args ...string) ([]byte, []byte, error) {
 		switch strings.Join(args, " ") {
-		case "auth status":
+		case "auth status --hostname github.com":
 			return nil, nil, nil
-		case "api user/starred/" + starRepoSlug:
+		case "api --hostname github.com user/starred/" + starRepoSlug:
 			return nil, notStarred, errExit1
-		case "api -X PUT user/starred/" + starRepoSlug:
+		case "api --hostname github.com -X PUT user/starred/" + starRepoSlug:
 			close(putStarted)
 			return nil, nil, nil
 		default:

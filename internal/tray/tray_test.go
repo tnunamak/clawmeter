@@ -1772,6 +1772,21 @@ func TestTrayOffersTheBrowserExtensionUntilItIsSetUp(t *testing.T) {
 	}
 }
 
+// When the extension listener cannot start, its menu item stays shown with
+// the reason, even for someone who already set the extension up.
+func TestTrayShowsWhyTheExtensionCannotConnect(t *testing.T) {
+	now := time.Now()
+	if !extensionItemVisible(true, true, true, now, now) {
+		t.Error("listener down but the extension item is hidden for a set-up extension")
+	}
+	if extensionItemVisible(false, true, false, time.Time{}, now) {
+		t.Error("extension item shown with no Claude provider")
+	}
+	if !strings.Contains(extensionDownTitle, "cannot connect") || !strings.Contains(extensionDownTitle, "port") {
+		t.Errorf("extension down title does not say why: %q", extensionDownTitle)
+	}
+}
+
 func TestIssueURLNamesTheBuildOnly(t *testing.T) {
 	got := issueURL("v0.51.0", "linux/amd64", "KDE")
 	parsed, err := url.Parse(got)

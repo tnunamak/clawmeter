@@ -564,6 +564,9 @@ func onReadyWithConfig(loaded *config.Config) {
 		})
 		if err != nil {
 			log.Printf("claude extension listener: %v", err)
+			if extensionCtx.Err() == nil {
+				showExtensionListenerDown()
+			}
 		}
 	}()
 
@@ -1835,7 +1838,7 @@ func updateUI(results map[string]*provider.UsageData, statuses map[string]*statu
 	// Recovery is attached to the affected source header, never a global hint.
 	setSharedMenuItemVisible(mReauth, false, &s.reauthVisible, &s.reauthVisibleKnown)
 	if mExtension != nil {
-		setSharedMenuItemVisible(mExtension, hasClaude && offerExtension(extensionFolderExists(), contact, now),
+		setSharedMenuItemVisible(mExtension, extensionItemVisible(hasClaude, extensionListenerDown.Load(), extensionFolderExists(), contact, now),
 			&s.extensionVisible, &s.extensionVisibleKnown)
 	}
 
@@ -2970,6 +2973,35 @@ func toggleAutostart(m *systray.MenuItem) {
 var mExtension *systray.MenuItem
 
 const extensionMenuTitle = "Connect your browser for Claude resets and API credits…"
+
+// extensionDownTitle replaces the offer when the extension listener cannot
+// start, so the menu says why instead of only inviting setup.
+const extensionDownTitle = "The browser extension cannot connect now: another program, or a second Clawmeter, uses its port."
+
+// extensionListenerDown is set when the extension listener fails to start.
+// It never clears: the listener is not retried in this run.
+var extensionListenerDown atomic.Bool
+
+// extensionItemVisible reports whether the extension menu item shows: the
+// listener-down sentence, or the setup offer while offerExtension says so.
+func extensionItemVisible(hasClaude, listenerDown, folderExists bool, lastContact, now time.Time) bool {
+	return hasClaude && (listenerDown || offerExtension(folderExists, lastContact, now))
+}
+
+// showExtensionListenerDown turns the extension item into the down sentence.
+func showExtensionListenerDown() {
+	extensionListenerDown.Store(true)
+	trayRenderMu.Lock()
+	defer trayRenderMu.Unlock()
+	if mExtension == nil {
+		return
+	}
+	mExtension.SetTitle(extensionDownTitle)
+	mExtension.Disable()
+	mExtension.Show()
+	s.extensionVisible = true
+	s.extensionVisibleKnown = true
+}
 
 // offerExtension reports whether the menu should offer the extension: it has
 // not reached Clawmeter in the past week, and the user has never opened its
