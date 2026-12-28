@@ -2,11 +2,14 @@ package claudeweb
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -103,7 +106,50 @@ func writeUnread(entries []unreadDiagnostic) error {
 	return writePrivateFile(path, data)
 }
 
-// Called under the extension handler's mutex after a valid pool was saved.
+// mergeUnread changes only the organizations a check reports on. A report
+// older than what is saved for its organization, a failure or an answer that
+// was read, changes nothing. The newest 20 are kept. Called under the
+// extension handler's mutex.
+func mergeUnread(entries []unreadDiagnostic, now time.Time) error {
+	path, err := unreadPath()
+	if err != nil {
+		return err
+	}
+	saved := map[string]unreadDiagnostic{}
+	// A file that cannot be read is written anew.
+	if raw, err := os.ReadFile(path); err == nil {
+		old, _ := decodeUnread(raw, time.Time{}, false)
+		for _, entry := range old {
+			saved[entry.Pool] = entry
+		}
+	}
+	changed := false
+	for _, entry := range entries {
+		at := entry.observed()
+		if answered, _ := savedAPICredits(entry.Pool, now); answered.After(at) {
+			continue
+		}
+		if old, ok := saved[entry.Pool]; ok && old.observed().After(at) {
+			continue
+		}
+		saved[entry.Pool], changed = entry, true
+	}
+	if !changed {
+		return nil
+	}
+	merged := slices.SortedFunc(maps.Values(saved), func(a, b unreadDiagnostic) int {
+		return cmp.Or(b.observed().Compare(a.observed()), cmp.Compare(a.Pool, b.Pool))
+	})
+	return writeUnread(merged[:min(len(merged), 20)])
+}
+
+// observed is the entry's time; decodeUnread admits none that does not parse.
+func (d unreadDiagnostic) observed() time.Time {
+	at, _ := time.Parse(time.RFC3339Nano, d.At)
+	return at
+}
+
+// Called under the extension handler's mutex after an answer was read.
 // An older observation must not clear a newer failure.
 func clearUnread(pool string, observed time.Time) error {
 	path, err := unreadPath()
@@ -123,8 +169,7 @@ func clearUnread(pool string, observed time.Time) error {
 	}
 	kept := make([]unreadDiagnostic, 0, len(entries))
 	for _, entry := range entries {
-		at, _ := time.Parse(time.RFC3339Nano, entry.At)
-		if entry.Pool != pool || observed.Before(at) {
+		if entry.Pool != pool || observed.Before(entry.observed()) {
 			kept = append(kept, entry)
 		}
 	}

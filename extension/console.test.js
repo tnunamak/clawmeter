@@ -242,7 +242,7 @@ test("a failing organization is reported and does not hide the others", async ()
   const posted = [];
   const result = await readConsole(f.getJSON, now, {}, async payload => posted.push(payload));
   assert.deepEqual(posted.map(payload => payload.name), ["Example"]);
-  assert.deepEqual(result.failures, [{ pool: poolHash("org-broken"), name: "Broken", error: "Claude Console request failed", status: 500, part: "balance",
+  assert.deepEqual(result.failures, [{ pool: poolHash("org-broken"), name: "Broken", at: new Date(now).toISOString(), error: "Claude Console request failed", status: 500, part: "balance",
     amounts: undefined, currency: undefined }]);
 });
 
@@ -316,7 +316,7 @@ test("an organization whose costs do not match is named, not reported as missing
   f.data["/api/organizations/org-lagging/current_spend"].amount = 1000;
   const result = await readConsole(f.getJSON, now, {}, async payload => posted.push(payload));
   assert.deepEqual(posted.map(payload => payload.name), ["Example"]);
-  assert.deepEqual(result.failures, [{ pool: poolHash("org-lagging"), name: "Lagging", status: undefined, part: undefined,
+  assert.deepEqual(result.failures, [{ pool: poolHash("org-lagging"), name: "Lagging", at: new Date(now).toISOString(), status: undefined, part: undefined,
     amounts: [11.29645, 1000], currency: "usd",
     error: "Lagging: the daily costs do not match the spend yet. It will be tried again by itself." }]);
 });
@@ -370,7 +370,7 @@ test("a malformed field is named without including its value", async () => {
     [c => { c.promo_tranches[0].remaining_amount_minor_units = -987654321; }, "promo_tranches: remaining_amount_minor_units", "negative"],
     [c => { c.promo_tranches[0].remaining_amount_minor_units = 987654321; }, "promo_tranches: remaining_amount_minor_units", "larger than granted"],
     [c => { c.promo_tranches[0].expires_at = "UNIQUE_FIELD_SECRET"; }, "promo_tranches: expires_at", "not a date"],
-    [c => { c.promo_tranches = Array(51).fill(c.promo_tranches[0]); }, "tranches", "too many"],
+    [c => { c.promo_tranches = Array(51).fill(c.promo_tranches[0]); }, "promo_tranches", "too many"],
     [c => { c.balance.credits.exponent = 3; }, "balance.credits: exponent", "unknown form"],
     [c => { c.balance.credits.exponent = "SECRET"; }, "balance.credits: exponent", "text instead of a number"],
   ];
@@ -435,4 +435,62 @@ test("used-up credits are still sent as a balance of 0, so that the old balance 
   assert.equal(r.noCredits, undefined);
   assert.equal(r.payloads.length, 1);
   assert.equal(writes[0].balance, 0);
+});
+
+const creditsPath = "/api/organizations/org-api/prepaid/credits";
+const spendPath = "/api/organizations/org-api/current_spend";
+const noBalance = { amount: null, amount_without_scoped_credits: null, currency: null, balance: { credits: null } };
+
+test("an organization without credits is reported as its pool and time only", async () => {
+  const f = fixture(), reports = [];
+  f.data[creditsPath] = noBalance;
+  f.data[spendPath] = { amount: null, resets_at: null };
+  await readConsole(f.getJSON, now, {}, undefined, null, report => reports.push(report));
+  assert.deepEqual(reports, [{ pool: poolHash("org-api"), observed_at: new Date(now).toISOString() }]);
+});
+
+test("spend without a balance is refused and named, never dropped as no credits", async () => {
+  const f = fixture(), reports = [];
+  f.data[creditsPath] = noBalance;
+  f.data[spendPath] = { amount: 500, resets_at: "2026-11-01T00:00:00Z" };
+  await assert.rejects(readConsole(f.getJSON, now, {}, undefined, null, report => reports.push(report)), error => {
+    assert.deepEqual([error.part, error.field, error.problem], ["spend", "amount", "unknown form"]);
+    return true;
+  });
+  assert.deepEqual(reports, []);
+});
+
+test("a currency without amounts is refused, not taken as no credits", async () => {
+  const f = fixture(), reports = [];
+  f.data[creditsPath] = { ...noBalance, currency: "USD" };
+  f.data[spendPath] = { amount: null, resets_at: null };
+  await assert.rejects(readConsole(f.getJSON, now, {}, undefined, null, report => reports.push(report)), error => {
+    assert.deepEqual([error.part, error.field, error.problem], ["balance", "amount", "null"]);
+    return true;
+  });
+  assert.deepEqual(reports, []);
+});
+
+test("the named field is the wrong one: balance before spend, each grant list by its name", async () => {
+  for (const [mutate, expected] of [
+    [f => { f.data[creditsPath].amount = "x"; f.data[spendPath].amount = "x"; }, ["balance", "amount"]],
+    [f => { f.data[creditsPath].promo_tranches = Array(51).fill(f.data[creditsPath].promo_tranches[0]); }, ["balance", "promo_tranches"]],
+  ]) {
+    const f = fixture();
+    mutate(f);
+    await assert.rejects(readConsole(f.getJSON, now, {}), error => {
+      assert.deepEqual([error.part, error.field], expected);
+      return true;
+    });
+  }
+});
+
+test("a refusal keeps the time its organization was read", async () => {
+  const f = fixture();
+  f.data["/api/organizations"].push({ uuid: "another", name: "Unreadable", capabilities: ["api"] });
+  f.data["/api/organizations/another/prepaid/credits"] = { amount: 5, amount_without_scoped_credits: 5 };
+  f.data["/api/organizations/another/current_spend"] = { amount: 0, resets_at: "2026-11-01T00:00:00Z" };
+  let time = new Date(now).getTime();
+  const result = await readConsole(f.getJSON, () => time += 1000, {});
+  assert.equal(result.failures[0].at, new Date(new Date(now).getTime() + 3000).toISOString());
 });

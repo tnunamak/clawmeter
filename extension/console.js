@@ -11,7 +11,9 @@ const retainedCostAge = 60 * 60 * 1000;
 // reads several sessions passes shared = { seen, read }: pools found and pools
 // posted. A pool posted by one session is not read again; one that failed can
 // still be read by the next. That caller drops stale cache entries itself.
-async function readConsole(getJSON, now, cache, post = async () => {}, shared = null) {
+// none is told of each organization without credits, so that a balance read
+// before does not stay.
+async function readConsole(getJSON, now, cache, post = async () => {}, shared = null, none = async () => {}) {
   const clock = typeof now === "function" ? now : () => now;
   const time = new Date(clock()).getTime();
   if (!Number.isFinite(time) || !cache || typeof cache !== "object") throw new Error("Invalid poll state");
@@ -86,13 +88,13 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     const name = String(organization?.name || "Claude API").trim().slice(0, 120);
     // One organization's failure must not hide the others, and neither must
     // an entry of the list that is not in the known form.
+    const observedAt = new Date(clock()).toISOString();
+    const observedTime = Date.parse(observedAt);
     try {
       if (!id) changed("organizations", "id", "missing");
       if (!known) changed("organizations", "capabilities", absent(organization?.capabilities) || "a list expected");
       const base = "/api/organizations/" + encodeURIComponent(id);
       let credits, spend;
-      const observedAt = new Date(clock()).toISOString();
-      const observedTime = Date.parse(observedAt);
       try {
         [credits, spend] = await Promise.all([request(base + "/prepaid/credits", "balance"), request(base + "/current_spend", "spend")]);
     } catch (error) {
@@ -106,27 +108,36 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
       if (credits[field] != null && !Array.isArray(credits[field])) changed("balance", field, "a list expected");
     }
     const tranches = [...(credits.tranches || []), ...(credits.promo_tranches || [])];
-    if (tranches.length > 50) changed("balance", "tranches", "too many");
+    if (tranches.length > 50) {
+      changed("balance", (credits.promo_tranches?.length || 0) > (credits.tranches?.length || 0) ? "promo_tranches" : "tranches", "too many");
+    }
     const nested = credits.balance?.credits;
     const emptyMoney = value => value == null || value === 0;
     const emptyNested = emptyMoney(nested) || (object(nested) && nested.exponent === 2 && emptyMoney(nested.amount_minor));
     // Used-up credits (0 in a known currency) are a reading like any other, so
-    // that the saved balance falls to 0. Only what has no amount or no currency
-    // is an organization that never bought credits.
+    // that the saved balance falls to 0. Only what has no currency, no amount
+    // and no spend is an organization that never bought credits.
     const usedUp = credits.amount === 0 && credits.amount_without_scoped_credits === 0 && credits.currency != null;
     const empty = !usedUp && !tranches.length && emptyMoney(credits.amount) && emptyMoney(credits.amount_without_scoped_credits) &&
-      (credits.balance == null || object(credits.balance)) && emptyNested;
-    if (!(empty && credits.currency == null) && (typeof credits.currency !== "string" || !/^[A-Za-z]{3}$/.test(credits.currency))) {
-      changed("balance", "currency", textProblem(credits.currency));
-    }
-    if (nested && nested.exponent !== 2) changed("balance", "balance.credits: exponent", numberProblem(nested.exponent) || "unknown form");
-    if (!(empty && spend?.amount == null)) requireAmount("spend", "amount", spend?.amount);
-    if (!(empty && spend?.resets_at == null) && !timestamp(spend?.resets_at)) changed("spend", "resets_at", dateProblem(spend?.resets_at));
+      credits.currency == null && (credits.balance == null || object(credits.balance)) && emptyNested;
+    const requireResetTime = () => {
+      if (!timestamp(spend?.resets_at)) changed("spend", "resets_at", dateProblem(spend?.resets_at));
+    };
     if (empty) {
+      // Spend without a balance is a form this reader does not know.
+      if (!emptyMoney(spend?.amount)) changed("spend", "amount", numberProblem(spend.amount) || "unknown form");
+      if (spend?.resets_at != null) requireResetTime();
+      await none({ pool, observed_at: observedAt });
       noCredits.push({ pool, name });
       read.add(pool);
       continue;
     }
+    // The balance is checked before the spend, so that the field named is the
+    // one that is wrong.
+    if (typeof credits.currency !== "string" || !/^[A-Za-z]{3}$/.test(credits.currency)) {
+      changed("balance", "currency", textProblem(credits.currency));
+    }
+    if (nested && nested.exponent !== 2) changed("balance", "balance.credits: exponent", numberProblem(nested.exponent) || "unknown form");
     requireAmount("balance", "amount", credits.amount, true);
     requireAmount("balance", "amount_without_scoped_credits", credits.amount_without_scoped_credits, true);
     const grants = [];
@@ -147,6 +158,8 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     const promotional = (credits.promo_tranches || []).reduce((sum, tranche) => sum + tranche.remaining_amount_minor_units, 0);
     const balance = credits.amount_without_scoped_credits + promotional;
     requireAmount("balance", "computed balance", balance, true);
+    requireAmount("spend", "amount", spend?.amount);
+    requireResetTime();
     if (Math.abs(balance - credits.amount) > Math.max(5, Math.abs(credits.amount) * 0.01)) {
       throw Object.assign(new Error("The parts of the balance do not add up"), { amounts: [balance, credits.amount], currency: credits.currency });
     }
@@ -241,7 +254,7 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     payloads.push(payload);
     read.add(pool);
     } catch (error) {
-      failures.push({ pool, name, error: String(error?.message || error), status: error?.status, part: error?.part, ...(error?.field ? {field:error.field, problem:error.problem} : {}),
+      failures.push({ pool, name, at: observedAt, error: String(error?.message || error), status: error?.status, part: error?.part, ...(error?.field ? {field:error.field, problem:error.problem} : {}),
         amounts: error?.amounts, currency: error?.currency });
       first ??= error && typeof error.message === "string" ? error : new Error("Unknown error");
     }

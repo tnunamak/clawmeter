@@ -313,8 +313,41 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 			var payload struct {
 				Status   string          `json:"status"`
 				Failures json.RawMessage `json:"failures"`
+				// Pool and ObservedAt come with no_credits alone.
+				Pool       *string `json:"pool"`
+				ObservedAt *string `json:"observed_at"`
 			}
 			if decoder.Decode(&payload) != nil || decoder.Decode(&trailing) != io.EOF {
+				http.Error(w, "invalid status", http.StatusBadRequest)
+				return
+			}
+			if payload.Status == "no_credits" {
+				if payload.Failures != nil || payload.Pool == nil || !poolIDPattern.MatchString(*payload.Pool) || payload.ObservedAt == nil {
+					http.Error(w, "invalid status", http.StatusBadRequest)
+					return
+				}
+				observedAt, err := extensionObservedAt(*payload.ObservedAt, now)
+				if err != nil {
+					http.Error(w, "invalid status", http.StatusBadRequest)
+					return
+				}
+				// An older answer, for example from another browser profile,
+				// must not replace a newer one.
+				at, balance := savedAPICredits(*payload.Pool, now)
+				newer := at.After(observedAt)
+				if !newer && retireAPICreditPool(*payload.Pool, observedAt) != nil {
+					http.Error(w, msgSaveFailed, http.StatusInternalServerError)
+					return
+				}
+				_ = clearUnread(*payload.Pool, observedAt)
+				acknowledgeSavedReading(w)
+				// The tray redraws only when a balance was taken away.
+				if balance && !newer && saved != nil {
+					saved(Result{})
+				}
+				return
+			}
+			if payload.Pool != nil || payload.ObservedAt != nil {
 				http.Error(w, "invalid status", http.StatusBadRequest)
 				return
 			}
@@ -324,7 +357,7 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 					http.Error(w, "invalid status", http.StatusBadRequest)
 					return
 				}
-				if writeUnread(entries) != nil {
+				if mergeUnread(entries, now) != nil {
 					http.Error(w, msgSaveFailed, http.StatusInternalServerError)
 					return
 				}
@@ -377,6 +410,11 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 			}
 			if pool.Validate() != nil {
 				http.Error(w, msgConsoleUnreadable, http.StatusBadRequest)
+				return
+			}
+			// A delayed reading must not replace a newer answer.
+			if at, _ := savedAPICredits(pool.Pool, now); at.After(pool.ObservedAt) {
+				w.WriteHeader(http.StatusNoContent)
 				return
 			}
 			if WriteAPICreditPool(pool) != nil {

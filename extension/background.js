@@ -407,7 +407,10 @@ async function check() {
     let main = null;
     const elsewhere = new Set();
     const credits = await readEverySession("https://platform.claude.com/*", getJSON, async read => {
-      const result = await readConsole(read, Date.now, cache, payload => send("/v1/api-credits", payload), pools)
+      // Not sent with send: an older Clawmeter refuses the message, which is
+      // no reason to ask for an update.
+      const result = await readConsole(read, Date.now, cache, payload => send("/v1/api-credits", payload), pools,
+        none => post("/v1/status", { status: "no_credits", ...none }))
         .catch(error => ({ error, listed: error?.listed }));
       const listed = new Set(result.listed || []);
       if (read === getJSON && !main) {
@@ -449,25 +452,21 @@ async function check() {
     const failures = [...failed(rawFailures, "pool", pools.read),
       ...credits.results.map((result, i) => ({ name: i ? "A Claude Console tab" : "The Claude Console", ...result }))
         .filter(result => result.error && !result.error.failures).map(({ name, error }) => ({ name, ...problem(error) }))];
-    // One best-effort local status per check; never copy account names, values,
-    // arbitrary errors or list indexes. A failed diagnostic must not change
-    // the delivery status of genuine readings.
+    // One best-effort local status per check, about the organizations it could
+    // not read; Clawmeter clears one when a later answer for it arrives. Never
+    // copy account names, values, arbitrary errors or list indexes. A failed
+    // diagnostic must not change the delivery status of genuine readings.
     const noted = new Set(pools.read), diagnostics = [];
     for (const failure of rawFailures) {
       const detail = diagnosticOf(failure);
       if (failure.error !== "Claude Console credit data changed format" || !detail.field ||
           typeof failure.pool !== "string" || !/^[0-9a-f]{64}$/.test(failure.pool) || noted.has(failure.pool)) continue;
       noted.add(failure.pool);
-      diagnostics.push({pool:failure.pool, part:failure.part, ...detail, at:new Date(now).toISOString()});
+      diagnostics.push({pool:failure.pool, part:failure.part, ...detail, at:failure.at});
       if (diagnostics.length === 20) break;
     }
-    try {
-      const {status: previous} = await chrome.storage.session.get("status");
-      const prior = (previous?.console?.failures || []).some(f => diagnosticOf(f).field);
-      if (diagnostics.length || (prior && complete && read.length)) {
-        await post("/v1/status", {status:"unread", failures:diagnostics});
-      }
-    } catch { /* only the optional local diagnostic was not saved */ }
+    // post never throws.
+    if (diagnostics.length) await post("/v1/status", {status:"unread", failures:diagnostics});
     const noCredits = read.flatMap(result => result.noCredits || []).map(({name}) => ({name}));
     if (read.length || credits.results.some(result => result.error?.failures)) {
       status.console = { state: "ok", unchecked: credits.unavailable, failures, ...(noCredits.length ? {noCredits} : {}),

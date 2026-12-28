@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +19,8 @@ import (
 	"github.com/tnunamak/clawmeter/internal/forecast"
 	"github.com/tnunamak/clawmeter/internal/meter"
 	"github.com/tnunamak/clawmeter/internal/provider"
+	"github.com/tnunamak/clawmeter/internal/provider/claudeapi"
+	"github.com/tnunamak/clawmeter/internal/systray"
 	"github.com/tnunamak/clawmeter/internal/update"
 	"github.com/tnunamak/clawmeter/internal/view"
 )
@@ -1634,6 +1637,25 @@ func TestAPICreditTimerUsesLatestPublishedState(t *testing.T) {
 				return
 			}
 		}
+	}
+}
+
+func TestLocalPublicationDropsAWithdrawnCreditBalance(t *testing.T) {
+	registry := provider.NewRegistry()
+	if err := registry.Register(claudeapi.New(nil)); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	old := s.lastResults
+	s.lastResults = map[string]*provider.UsageData{"claude_api": {Provider: "claude_api", CreditPools: []provider.UsageCreditPool{{Name: "Invented"}}}}
+	s.mu.Unlock()
+	defer func() { s.lastResults = old }()
+	// No balance is saved any more.
+	publishLocalResetSource(&sync.Mutex{}, registry, "claude_api", nil, systray.AddMenuItem("reauth", ""), newIconPicker(), systray.AddMenuItem("empty", ""), systray.AddMenuItem("setup", ""))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lastResults["claude_api"] != nil {
+		t.Fatal("the tray kept the balance that was taken away")
 	}
 }
 
