@@ -87,7 +87,7 @@ def forecast(j):
             "no wild forecast ten seconds into a window", early["forecast"])
 
 
-@journey("schema same-numbers agent-summary agent-names-the-worst tool-with-a-problem")
+@journey("schema same-numbers agent-summary agent-names-the-worst future-reading-marked tool-with-a-problem")
 def programs_read_it(j):
     import jsonschema
     validator = jsonschema.Draft202012Validator(json.loads((ROOT / "docs/schemas/status-v1.schema.json").read_text()))
@@ -101,6 +101,22 @@ def programs_read_it(j):
     j.has("agent-summary", agent, "Claude 5h(current=40%,projected_at_reset=80%", "Claude 7d All(current=30%",
           "Codex 5h(current=20%", "Codex 7d(current=60%,projected_at_reset=120%")
     j.has("agent-names-the-worst", agent, "worst=Codex 7d;", "status=at_risk", "runs_out_early_by=1d4h")
+    # Another reading has refreshed the cache, but this reading's clock is ahead.
+    path = c.home / ".cache/clawmeter/usage.json"
+    saved = path.read_text()
+    entry = json.loads(saved)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    entry["fetched_at"] = now.isoformat()
+    entry["provider_data"]["openai"]["fetched_at"] = (now + datetime.timedelta(hours=1)).isoformat()
+    try:
+        path.write_text(json.dumps(entry))
+        future = json.loads(c.run("--json").stdout)["providers"]["openai"]
+    finally:
+        path.write_text(saved)
+    j.check("future-reading-marked", future["usage"].get("stale") is True
+            and future["view"]["reading"]["state"] == "stale"
+            and {w["name"]: w["used"] for w in future["view"]["windows"]} == {"5h": 20, "7d": 60},
+            "the invented 20% and 60% readings marked stale, not fresh", future["view"]["reading"])
     c.later(15)
     codex.answer = 503
     broken = c.run("--json").stdout
