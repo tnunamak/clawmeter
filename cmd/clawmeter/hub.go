@@ -41,6 +41,10 @@ func hubCmd(args []string) int {
 		return 1
 	}
 	address := listenAddress(*listen)
+	if err := checkListenAddress(address); err != nil {
+		fmt.Fprintf(os.Stderr, "clawmeter: --listen needs an address and a port, such as 127.0.0.1:8318: %v\n", err)
+		return 1
+	}
 	if !isLoopbackAddress(address) && *tlsCert == "" {
 		fmt.Fprintln(os.Stderr, "clawmeter: refusing plain HTTP on a non-loopback address; configure TLS or use a loopback reverse proxy")
 		return 1
@@ -96,6 +100,14 @@ func listenAddress(address string) string {
 		return net.JoinHostPort("127.0.0.1", port)
 	}
 	return address
+}
+
+func checkListenAddress(address string) error {
+	_, port, err := net.SplitHostPort(address)
+	if err == nil {
+		_, err = net.LookupPort("tcp", port)
+	}
+	return err
 }
 
 // isLoopbackAddress reports whether address is a loopback IP and port.

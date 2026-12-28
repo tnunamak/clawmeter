@@ -344,7 +344,8 @@ async function check() {
     let shown = null;
     try {
       const { status: previous } = await chrome.storage.session.get("status");
-      if (previous?.openai) status.openai = previous.openai;
+      // Without the permission nothing is read any more, so an old "saved" would mislead.
+      if (previous?.openai && await openAIEnabled()) status.openai = previous.openai;
       shown = signal(status, previous);
     } catch {}
     // A failed cost-cache write must not lose the status or renewal lookups.
