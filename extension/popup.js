@@ -115,6 +115,7 @@ function why(site, { error = "", status, part, amounts, currency }) {
   if (status === 429) return [`${capital(site.name)} asks for fewer requests (error 429). ${retry}`];
   if (status >= 500) return [`${capital(site.name)} had a problem of its own (error ${Number(status)}). ${retry}`];
   if (Number.isInteger(status)) return [`${capital(site.name)} refused ${what} (error ${status}). ${retry} If this lasts for hours,`, report()];
+  if (error === "Redirected") return [`${capital(site.name)} sent Clawmeter to another page. You may have to sign in again.`, open()];
   if (error === "Unreadable answer") return [`${capital(site.name)} sent a page instead of data. It may want something from you.`, open()];
   if (error === "Tab did not answer") return ["Its tab didn't answer. Reload that tab, or open a new one.", open()];
   if (error === "Timeout" || error === "Not reached") return [`${capital(site.name)} couldn't be reached. ${retry} If this lasts,`, link("open it yourself", site.home)];
