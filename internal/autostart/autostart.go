@@ -54,6 +54,17 @@ func execPath() (string, error) {
 	return resolved, nil
 }
 
+// startNow runs start, which starts the entry in the desktop session. Without a
+// session, as over SSH with nobody logged in, there is nothing to start: the
+// file alone takes effect at the next login, so that is no failure.
+func startNow(start, session func() error) error {
+	err := start()
+	if err != nil && session() != nil {
+		return nil
+	}
+	return err
+}
+
 // writeAndLoad writes an autostart file, then runs load, which hands it to the
 // system. If load fails the file is put back as it was: IsInstalled goes by the
 // file, so one the system would not take must not be left behind.

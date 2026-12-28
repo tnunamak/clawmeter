@@ -40,3 +40,28 @@ func TestAFailedSwitchOnLeavesNothingTicked(t *testing.T) {
 		t.Fatalf("earlier entry = %q, %v; want it unchanged", got, err)
 	}
 }
+
+// Setting up a Mac over SSH, with nobody logged in, must keep the entry for the
+// next login.
+func TestSwitchOnWithoutADesktopSessionKeepsTheEntry(t *testing.T) {
+	refused, none := errors.New("refused"), errors.New("no session")
+	fail := func(err error) func() error { return func() error { return err } }
+	for _, c := range []struct {
+		name           string
+		start, session error
+		kept           bool
+	}{
+		{"started", nil, nil, true},
+		{"no session", refused, none, true},
+		{"refused in a session", refused, nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "tray.plist")
+			err := writeAndLoad(path, []byte("new"), func() error { return startNow(fail(c.start), fail(c.session)) })
+			_, statErr := os.Stat(path)
+			if kept := statErr == nil; kept != c.kept || (err == nil) != c.kept {
+				t.Fatalf("kept = %v, error = %v; want kept = %v", kept, err, c.kept)
+			}
+		})
+	}
+}

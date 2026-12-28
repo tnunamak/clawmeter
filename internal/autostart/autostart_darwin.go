@@ -55,7 +55,10 @@ func install(bin string) error {
 		// logged-in GUI session, which is exactly when a tray makes sense).
 		// `bootout` first in case a stale entry exists from a previous install.
 		exec.Command("launchctl", "bootout", guiDomain()+"/"+launchAgentLabel).Run()
-		return exec.Command("launchctl", "bootstrap", guiDomain(), path).Run()
+		return startNow(
+			exec.Command("launchctl", "bootstrap", guiDomain(), path).Run,
+			exec.Command("launchctl", "print", guiDomain()).Run,
+		)
 	})
 }
 
