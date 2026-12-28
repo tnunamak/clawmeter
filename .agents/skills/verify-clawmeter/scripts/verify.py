@@ -11,6 +11,7 @@ PASS: the claim held. FAIL: it did not. BLOCKED: it could not be judged. Exit 0,
 """
 import argparse
 import concurrent.futures
+import hashlib
 import os
 import pathlib
 import re
@@ -105,9 +106,26 @@ def inside(name, evidence):
 
 
 def older_version(evidence):
-    """Build the older version from this repository's history, once per evidence folder. None when that is not possible."""
+    """Build the older version from this repository's history; reuse only a complete cache."""
     folder = evidence / f"older-{OLDER}"
-    if not (folder / "clawmeter").is_file() and shutil.which("go"):
+    cached = folder / "clawmeter"
+    stamp = folder / "clawmeter.sha256"
+
+    def digest(program):
+        with program.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    def finished_cache():
+        try:
+            return (folder.is_dir() and not folder.is_symlink()
+                    and cached.is_file() and cached.stat().st_size > 0
+                    and stamp.read_text(encoding="ascii").strip() == digest(cached))
+        except (OSError, UnicodeError):
+            return False
+
+    if finished_cache():
+        return cached
+    if shutil.which("go"):
         # Under its own name only when it is finished: a build that was stopped halfway is never used.
         building = pathlib.Path(tempfile.mkdtemp(prefix=f"building-{OLDER}-", dir=evidence))
         source = subprocess.run(["git", "archive", OLDER], cwd=ROOT, capture_output=True)
@@ -116,25 +134,19 @@ def older_version(evidence):
             built = subprocess.run(["go", "build", "-tags", "tray", "-ldflags", f"-X main.Version={OLDER}", "-o", "clawmeter",
                                     "./cmd/clawmeter"], cwd=building, capture_output=True)
             program = building / "clawmeter"
-            if built.returncode == 0 and program.is_file():
-                # Publish only the finished executable, even when the cache
-                # directory already holds earlier incomplete evidence. Never
-                # replace a directory or an executable from another build.
+            if built.returncode == 0 and program.is_file() and program.stat().st_size > 0:
+                # A damaged cache may belong to an earlier check. Never replace it.
+                # The new build can run from its own folder if publishing fails.
                 try:
                     folder.mkdir(exist_ok=True)
-                except FileExistsError:
+                    if folder.is_dir() and not folder.is_symlink():
+                        os.link(program, cached)
+                        with stamp.open("x", encoding="ascii") as stream:
+                            stream.write(digest(program) + "\n")
+                except OSError:
                     pass
-                if folder.is_dir() and not folder.is_symlink():
-                    try:
-                        os.link(program, folder / "clawmeter")
-                    except FileExistsError:
-                        pass
-                if (folder / "clawmeter").is_file():
-                    return folder / "clawmeter"
-                # A non-directory occupying the cache name need not block a
-                # newly finished build in its own evidence folder.
-                return program
-    return folder / "clawmeter" if (folder / "clawmeter").is_file() else None
+                return cached if finished_cache() else program
+    return None
 
 
 def space(evidence, older=None):

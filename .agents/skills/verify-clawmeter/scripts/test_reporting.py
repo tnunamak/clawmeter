@@ -86,6 +86,49 @@ class ReportTests(unittest.TestCase):
                 self.assertEqual(verify.older_version(evidence), got)
                 self.assertEqual(acquisition.call_count, 3)
 
+    def test_damaged_old_cache_is_not_reused_or_overwritten(self):
+        for damaged in (b"", b"cut off"):
+            with self.subTest(damaged=damaged), tempfile.TemporaryDirectory() as folder:
+                evidence = pathlib.Path(folder)
+                old = evidence / f"older-{verify.OLDER}"
+                old.mkdir()
+                cached = old / "clawmeter"
+                cached.write_bytes(damaged)
+                (old / "clawmeter.sha256").write_text("not a matching digest")
+                def fake_run(argv, **kwargs):
+                    if argv[0] == "go":
+                        (kwargs["cwd"] / "clawmeter").write_bytes(b"invented complete build")
+                    return subprocess.CompletedProcess(argv, 0, stdout=b"")
+                with patch.object(verify.shutil, "which", return_value="invented-go"), patch.object(verify.subprocess, "run", side_effect=fake_run):
+                    got = verify.older_version(evidence)
+                    self.assertNotEqual(got, cached)
+                    self.assertEqual(got.read_bytes(), b"invented complete build")
+                    self.assertEqual(cached.read_bytes(), damaged)
+                    self.assertEqual((old / "clawmeter.sha256").read_text(), "not a matching digest")
+
+    def test_old_build_runs_when_cache_cannot_be_published(self):
+        for operation in ("mkdir", "link"):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as folder:
+                evidence = pathlib.Path(folder)
+                old = evidence / f"older-{verify.OLDER}"
+                def fake_run(argv, **kwargs):
+                    if argv[0] == "go":
+                        (kwargs["cwd"] / "clawmeter").write_bytes(b"invented complete build")
+                    return subprocess.CompletedProcess(argv, 0, stdout=b"")
+                mkdir = pathlib.Path.mkdir
+                def fail_cache_mkdir(path, *args, **kwargs):
+                    if path == old:
+                        raise OSError("invented unavailable cache")
+                    return mkdir(path, *args, **kwargs)
+                publisher = (patch.object(pathlib.Path, "mkdir", fail_cache_mkdir) if operation == "mkdir"
+                             else patch.object(verify.os, "link", side_effect=OSError("invented link failure")))
+                with patch.object(verify.shutil, "which", return_value="invented-go"), patch.object(verify.subprocess, "run", side_effect=fake_run), publisher:
+                    got = verify.older_version(evidence)
+                    self.assertNotEqual(got, old / "clawmeter")
+                    self.assertEqual(got.read_bytes(), b"invented complete build")
+                    self.assertFalse((old / "clawmeter").exists())
+
+
     def test_failed_old_build_does_not_publish_partial_program(self):
         with tempfile.TemporaryDirectory() as folder:
             evidence = pathlib.Path(folder)
