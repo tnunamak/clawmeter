@@ -218,6 +218,7 @@ func (t *exhaustionTracker) load(path string, maxGap time.Duration) {
 // tracked. Cached fallbacks are skipped: they are not readings taken now.
 // Every reading is stamped with now, the tray's clock.
 func (t *exhaustionTracker) observeFetched(results, cached map[string]*provider.UsageData, identities map[string]string, now time.Time, maxGap time.Duration) {
+	now = now.Round(0) // readings on both sides of a sleep are far apart
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.maxGap = maxGap

@@ -611,3 +611,8 @@ func windowBadgeLabel(name string) string {
 	}
 	return b.String()
 }
+
+// wallNow is the time by the wall clock alone. Go's monotonic clock stops while
+// Linux and macOS sleep, so an age taken between two values that carry it
+// leaves the sleep out.
+func wallNow() time.Time { return time.Now().Round(0) }

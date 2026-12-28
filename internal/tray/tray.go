@@ -1650,7 +1650,7 @@ func updateUI(results map[string]*provider.UsageData, statuses map[string]*statu
 	// lock first must be the one this render draws.
 	contact := lastExtensionContact()
 	extensionReady := extensionFolderExists()
-	duets := trayDuetBonuses(menus, time.Now())
+	duets := trayDuetBonuses(menus, wallNow())
 
 	results, statuses = lockLatestTrayState(&trayRenderMu)
 	defer trayRenderMu.Unlock()
@@ -1660,7 +1660,7 @@ func updateUI(results map[string]*provider.UsageData, statuses map[string]*statu
 	defer systray.EndMenuUpdate()
 
 	// One snapshot serves the whole render: every row, the icon and the tooltip.
-	now := time.Now()
+	now := wallNow()
 	shown := trayShown(results, fetched, menus, setups)
 	snap := view.Build(trayViewInputs(shown, menus, now, contact, currentIconPin()), now)
 
@@ -2018,7 +2018,7 @@ func presentedResults(results map[string]*provider.UsageData) map[string]*provid
 		pollSeconds = cfg.Settings.PollInterval
 	}
 	s.mu.Unlock()
-	return resetfeed.AnnounceAll(provider.PresentResetCreditSources(results), latestFeedReading(), time.Now(), config.ReadingMaxAge(pollSeconds))
+	return resetfeed.AnnounceAll(provider.PresentResetCreditSources(results), latestFeedReading(), wallNow(), config.ReadingMaxAge(pollSeconds))
 }
 
 // refreshResetAnnouncements reads the codex-resets.com feed when the user
@@ -2049,7 +2049,7 @@ var resetFeedClient = resetfeed.Default
 
 // refreshClock is the time a refresh starts and ends, and the time the reset poll
 // checks. Tests replace it to move time forward by hand.
-var refreshClock = time.Now
+var refreshClock = wallNow
 
 // usageRefresher polls the configured providers and redraws the menu.
 type usageRefresher struct {
@@ -2307,7 +2307,7 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 	currentCfg := cfg
 	s.mu.Unlock()
 	if currentCfg.Settings.NotifyQuotaAvailable && len(available) > 0 {
-		if title, body := quotaAvailableNotice(available, result.Results, r.menus, time.Now()); title != "" {
+		if title, body := quotaAvailableNotice(available, result.Results, r.menus, wallNow()); title != "" {
 			go notify(title, body, "low")
 		}
 	}
@@ -2645,7 +2645,7 @@ func renderIconAndTooltip(menus map[string]*providerMenuItems, contact time.Time
 	raw := lastResults()
 	results := presentedResults(raw)
 	shown := trayShown(results, raw, menus, nil)
-	now := time.Now()
+	now := wallNow()
 	snap := view.Build(trayViewInputs(shown, menus, now, contact, currentIconPin()), now)
 	updateTrayIcon(snap)
 	updateTrayTitle(results)
@@ -2885,7 +2885,7 @@ var sendThresholdNotification = func(title, body, urgency string) {
 func checkThresholds(results map[string]*provider.UsageData, displayNames map[string]string) {
 	type notification struct{ title, body, urgency string }
 	var pending []notification
-	now := time.Now()
+	now := wallNow()
 	s.mu.Lock()
 	if s.thresholdUtilization == nil {
 		s.thresholdUtilization = make(map[iconTarget]thresholdSample)
@@ -3333,7 +3333,7 @@ func scheduleAPICreditRows(results map[string]*provider.UsageData, menus map[str
 		results := presentedResults(latest)
 		systray.BeginMenuUpdate()
 		defer systray.EndMenuUpdate()
-		now := time.Now()
+		now := wallNow()
 		shown := trayShown(results, latest, menus, nil)
 		snap := view.Build(trayViewInputs(shown, menus, now, contact, currentIconPin()), now)
 		for name, menu := range menus {
