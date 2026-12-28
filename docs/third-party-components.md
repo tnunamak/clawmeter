@@ -35,17 +35,24 @@ This table is based on:
 GOOS=windows GOARCH=amd64 GOFLAGS='-tags=tray' go-licenses report ./cmd/clawmeter
 ```
 
+The latest revision did not re-run `go-licenses`. It compared the rows with the
+modules that `go list -deps` reports for the same build, and read the license
+file of each added module.
+
 | Component | Use | License |
 | --- | --- | --- |
 | `github.com/tnunamak/clawmeter` | application code | MIT |
+| `aead.dev/minisign` | update signature verification | MIT |
+| `github.com/BurntSushi/toml` | TOML parsing | MIT |
+| `github.com/clipperhouse/uax29/v2` | text segmentation | MIT |
+| `github.com/mattn/go-runewidth` | terminal text width | MIT |
+| `golang.org/x/crypto` | cryptography | BSD-3-Clause |
 | `github.com/tnunamak/clawmeter/internal/systray` (vendored `fyne.io/systray` fork) | system tray integration | Apache-2.0 |
 | `github.com/tadvi/systray` | systray fork ancestry | MIT |
 | `git.sr.ht/~jackmordaunt/go-toast` | Windows toast integration | MIT |
 | `github.com/gen2brain/beeep` | desktop notification helper | BSD-2-Clause |
 | `github.com/go-ole/go-ole` | Windows OLE support | MIT |
 | `github.com/godbus/dbus/v5` | Linux desktop integration dependency | BSD-2-Clause |
-| `github.com/jackmordaunt/icns/v3` | macOS icon support dependency | MIT |
-| `github.com/nfnt/resize` | image resizing | ISC |
 | `github.com/pkg/browser` | opening release/update links in the system browser | BSD-2-Clause |
 | `github.com/sergeymakinen/go-bmp` | BMP image support | BSD-3-Clause |
 | `github.com/sergeymakinen/go-ico` | ICO image support | BSD-3-Clause |

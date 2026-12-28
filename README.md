@@ -87,7 +87,9 @@ refuses requests that do not come from its own pages, so keep a claude.ai tab
 open; the extension also tries without one, but claude.ai usually refuses that.
 
 The extension sends each organization's ID and grants (remaining count, start,
-expiry, paused state, and kind) to Clawmeter on this computer. Clawmeter keeps only
+expiry, paused state, and kind) to Clawmeter on this computer. It also sends the
+weekly Claude Duet bonus and, for a linked plan, the next API credit date.
+Clawmeter keeps only
 the organization a Claude source is signed in to, files the grants under that
 source, and stores a salted hash of the organization ID, never the ID itself.
 Only grants usable now count. Clawmeter stores no cookies or raw responses. If
@@ -321,6 +323,8 @@ In T3, enter `http://127.0.0.1:8318` as the hub URL and the same key as the mana
 | OpenRouter | Wallet credit balance and finite API-key limits |
 | JetBrains AI | Monthly credits |
 | Kimi K2 | Credit balance |
+| Synthetic | Rolling 5-hour, weekly token and hourly search limits |
+| z.ai | Provider-reported token and time limits |
 | Alibaba Coding Plan | Coding Plan 5-hour, weekly, and monthly quotas |
 | Alibaba Token Plan | Personal Token Plan 5-hour, 7-day, and reset-credit data after one-time Model Studio quota connection |
 | DeepSeek | Account balance only (read-only); no utilization, spend, or reset-time data |
@@ -430,7 +434,7 @@ brew services stop clawmeter
 | Codex | `~/.codex/auth.json` |
 | Antigravity | The `agy` CLI's own login (OS keyring, or the older `~/.gemini/antigravity-cli/antigravity-oauth-token`) |
 | Gemini | `~/.gemini/` OAuth credentials |
-| GitHub Copilot | `~/.config/github-copilot/hosts.json` |
+| GitHub Copilot | Clawmeter config, then `COPILOT_API_TOKEN`, then `~/.config/github-copilot/hosts.json` |
 | Grok/xAI | `~/.grok/auth.json` from `grok login`; or `XAI_MANAGEMENT_API_KEY` with optional `XAI_TEAM_ID` |
 | Kimi | `~/.kimi/credentials/kimi-code.json` |
 | OpenRouter | `OPENROUTER_API_KEY` or config; optional `OPENROUTER_MANAGEMENT_KEY` for wallet credits |
@@ -439,6 +443,8 @@ brew services stop clawmeter
 | Alibaba Coding Plan | Dedicated Model Studio console login (`bl auth login --console`) or `ALIBABA_CODING_PLAN_API_KEY` / `BAILIAN_CODING_PLAN_API_KEY` (Coding Plan key only) |
 | Alibaba Token Plan | One-time Model Studio quota connection via `clawmeter providers connect token-plan`; existing `~/.bailian` session is reused |
 | DeepSeek | `DEEPSEEK_API_KEY` or config |
+| Synthetic | `SYNTHETIC_API_KEY` or config |
+| z.ai | `Z_AI_API_KEY` or config |
 
 For Grok/xAI, `grok login` enables Grok weekly usage-pool tracking from the
 read-only grok.com billing surface. `XAI_MANAGEMENT_API_KEY` enables xAI API

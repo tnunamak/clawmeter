@@ -48,9 +48,11 @@ Consumers should:
 - require a supported top-level `schema_version`;
 - treat missing providers, provider errors, and stale readings as distinct from zero use;
 - ignore unknown fields;
-- use `usage.windows[].name` as the key into `forecast.windows`, and read its
-  `projected_pct` only when `indicator` is a percentage; `stale` and `unknown`
-  indicators carry a numeric zero placeholder for compatibility, not a forecast;
+- use `usage.windows[].name` as the key into `forecast.windows`, when that entry
+  exists. A window with no known reset has no entry, and if no window has one,
+  `forecast` is absent. Read `projected_pct` only when `indicator` is a
+  percentage; `stale` and `unknown` indicators carry a numeric zero placeholder
+  for compatibility, not a forecast;
 - impose their own timeout when invoking Clawmeter.
 
 A fresh usage reading can still have an unknown forecast. In particular, a
@@ -59,14 +61,17 @@ monthly quota with an unknown start can omit `usage.stale` and report legacy
 evaluated `view.reading.state` as the freshness field. One window can be older than
 its account's fresh reading; that window then carries its own `reading` with state
 `stale` and its `observed_at`, and `--agent` gives it `status=stale` and `data=stale`.
-`--agent` lists accounts with failed or expired readings, explicitly enabled
-sources with no reading (`state=unavailable`, `reason="no reading yet"`), and
-successful readings that reported no usage data (`state=fresh`,
-`reason="no usage reported"`) under `unavailable=[...]`. The latter is not a
-failed read or zero quota usage. A stale empty reading is listed as `state=stale`
+`--agent` lists under `unavailable=[...]` accounts with failed or expired readings
+and no retained quota windows, explicitly enabled sources with no reading
+(`state=unavailable`, `reason="no reading yet"`), and successful readings that
+reported no usage data (`state=fresh`, `reason="no usage reported"`). An account
+with retained quota windows appears in `quotas=[...]` with its reading state
+instead. A reading that reported no usage is not a failed read or zero quota
+usage. A stale empty reading is listed as `state=stale`
 with its stale reason. JSON `view.reading` carries the same state and reason.
 Accounts with balances, credits or local usage keep their own summaries;
-prepaid balances are under `balances=[...]`. A stale reading can carry a known forecast for up to
+prepaid balances are under `balances=[...]`, except those of accounts whose
+reading failed or expired. A stale reading can carry a known forecast for up to
 one hour after its observation time. That estimate uses the earlier reading, so
 check the state before acting on it. Consumers must not treat
 `projected_pct=0` as a prediction of zero use. Prefer the matching window in
@@ -178,7 +183,8 @@ clawmeter providers diagnose all --json
 ```
 
 The response follows [`diagnose-v1.schema.json`](schemas/diagnose-v1.schema.json).
-Diagnosing one provider performs a live probe through Clawmeter's normal quota-fetch path
+Diagnosing one provider without `--raw` looks at its default source only, not the other
+sources you added. It performs a live probe through Clawmeter's normal quota-fetch path
 when its setup is ready, even if normal polling is disabled. Diagnosing `all` probes only
 providers Clawmeter would normally poll and reports setup state for the others.
 Claude is asked at most once per login every 4 minutes on one machine. A probe within that
