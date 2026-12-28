@@ -1142,3 +1142,53 @@ test("the worker says which build it runs", () => {
   w.listeners.message("build", { id: "self" }, value => { said = value; });
   assert.equal(said, "source");
 });
+
+test("an organization no session can read is listed once with its reason, however many tabs try it", async () => {
+  const { readConsole } = require("./console.js");
+  const { readResets } = require("./resets.js");
+  const console = { "/api/organizations": [{ uuid: "good", name: "Good", capabilities: ["api"] }, { uuid: "bad", name: "Bad", capabilities: ["api"] }],
+    "/api/organizations/good/prepaid/credits": { amount: 100, amount_without_scoped_credits: 100, currency: "usd" },
+    "/api/organizations/good/current_spend": { amount: 0, resets_at: "2099-01-01T00:00:00Z" },
+    "/api/console/organizations/good/workspaces": [], "/api/organizations/good/workspaces/default/usage_cost": { costs: {} } };
+  const claude = { "/api/organizations": [{ uuid: "good", name: "Good" }, { uuid: "bad", name: "Bad" }],
+    "/api/organizations/good/usage": { cedar_ember: { grants: [] } } };
+  const answer = address => {
+    const { origin, pathname } = new URL(address);
+    const body = (origin === "https://claude.ai" ? claude : console)[pathname];
+    return body ? { status: 200, body } : { status: 500, body: null };
+  };
+  const fetch = async address => {
+    if (address.startsWith("http://127.0.0.1")) return { ok: true, status: 204, headers: new Headers() };
+    const { status, body } = answer(address);
+    return { ok: status === 200, status, json: async () => body };
+  };
+  const w = worker(readConsole, fetch, readResets, {
+    tabs: [{ id: 1 }, { id: 2 }, { id: 3, url: "https://platform.claude.com/a" }, { id: 4, url: "https://platform.claude.com/b" }],
+    executeScript: async ({ args: [address] }) => [{ result: answer(address) }] });
+  await vm.runInContext("poll()", w.context);
+  const { status } = w.sessions.at(-1);
+  assert.deepEqual(status.console.pools.map(pool => pool.name), ["Good"]);
+  assert.deepEqual(status.console.failures, [{ name: "Bad", error: "Claude Console request failed", status: 500, part: "balance" }]);
+  assert.deepEqual(status.claude.accounts.map(({ name, error, status }) => [name, error, status]),
+    [["Good", undefined, undefined], ["Bad", "Claude request failed", 500]]);
+});
+
+test("an organization one tab could not read and the next could is not a failure", async () => {
+  let reads = 0;
+  const w = worker(async (getJSON, now, cache, post, pools) => {
+    if (reads++ === 0) throw Object.assign(new Error("Claude Console request failed"), { listed: ["p"], failures: [{ pool: "p", name: "Team", error: "Claude Console request failed", status: 500 }] });
+    pools.read.add("p");
+    return { status: "ok", payloads: [{ name: "Team", balance: 1, currency: "USD" }], listed: ["p"], failures: [] };
+  }, undefined, undefined, { tabs: [{ id: 3, url: "https://platform.claude.com/" }] });
+  await vm.runInContext("poll()", w.context);
+  const { status } = w.sessions.at(-1);
+  assert.deepEqual(status.console.failures, []);
+  assert.deepEqual(status.console.pools.map(pool => pool.name), ["Team"]);
+});
+
+test("a page instead of data leaves nothing of itself in the status", async () => {
+  const { readConsole } = require("./console.js");
+  const w = worker(readConsole, async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => JSON.parse("<secret-fixture>") }));
+  await vm.runInContext("poll()", w.context);
+  assert.deepEqual(w.sessions.at(-1).status.console, { state: "error", error: "Unreadable answer" });
+});

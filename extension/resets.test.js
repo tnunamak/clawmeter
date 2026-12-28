@@ -121,7 +121,7 @@ test("the popup count holds only resets usable now, and one failing organization
   const result = await readResets(getJSON, now, async payload => { posts.push(payload); return "saved"; });
   assert.deepEqual(posts.map(payload => payload.grants.length), [4]);
   assert.deepEqual(result.accounts, [
-    { name: "Bad", error: "Claude request failed" },
+    { organization: "org-bad", name: "Bad", error: "Claude request failed", status: 500 },
     { name: "Max", resets: 2, fableResets: 0, delivery: "saved" },
   ]);
 });

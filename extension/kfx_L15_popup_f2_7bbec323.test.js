@@ -29,7 +29,7 @@ test("a partial Claude reading guides the failed account without echoing provide
   const status = { claude: { state: "ok", accounts: [
     { name: "Working account", resets: 2 },
     { name: "Changed response", error: "Claude reset data changed format" },
-    { name: "Failed request", error: "Claude request failed" },
+    { name: "Failed request", error: "Claude request failed", status: 503 },
     { name: "Unknown failure", error: "private-provider-fixture" },
   ] } };
   context.render(status);
@@ -37,7 +37,7 @@ test("a partial Claude reading guides the failed account without echoing provide
   const output = section.children.map(text).join("\n");
   assert.match(output, /Working account.*2 resets/);
   assert.match(output, /Changed response.*Update Clawmeter/);
-  assert.match(output, /Failed request.*Refresh to try again/);
-  assert.match(output, /Unknown failure.*couldn't read/);
+  assert.match(output, /Failed request.*problem of its own.*error 503.*tries again by itself/);
+  assert.match(output, /Unknown failure.*couldn't read.*doesn't know why/);
   assert.doesNotMatch(output, /private-provider-fixture/);
 });

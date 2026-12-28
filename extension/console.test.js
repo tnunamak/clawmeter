@@ -241,7 +241,7 @@ test("a failing organization is reported and does not hide the others", async ()
   const posted = [];
   const result = await readConsole(f.getJSON, now, {}, async payload => posted.push(payload));
   assert.deepEqual(posted.map(payload => payload.name), ["Example"]);
-  assert.deepEqual(result.failures, [{ name: "Broken", error: "Claude Console request failed" }]);
+  assert.deepEqual(result.failures, [{ pool: poolHash("org-broken"), name: "Broken", error: "Claude Console request failed", status: 500, part: "balance" }]);
 });
 
 test("a cost report that fails to load keeps the fresh balance on retained costs", async () => {
@@ -307,6 +307,6 @@ test("an organization whose costs do not match is named, not reported as missing
   f.data["/api/organizations/org-lagging/current_spend"].amount = 1000;
   const result = await readConsole(f.getJSON, now, {}, async payload => posted.push(payload));
   assert.deepEqual(posted.map(payload => payload.name), ["Example"]);
-  assert.deepEqual(result.failures, [{ name: "Lagging",
+  assert.deepEqual(result.failures, [{ pool: poolHash("org-lagging"), name: "Lagging", status: undefined, part: undefined,
     error: "Lagging: the daily costs do not match the spend yet. It will be tried again by itself." }]);
 });

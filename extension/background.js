@@ -190,7 +190,20 @@ async function readEverySession(pattern, fallback, read, mainSession = false) {
   return { tabs: tabs.length, unavailable, results };
 }
 
-const message = error => String(error?.message || error);
+// problem is what the popup needs to say why a read failed. The popup turns
+// it into its own words and never shows an error's text.
+const problem = ({ message, error = message, status, part }) => ({ error: String(error), status, part });
+
+// failed lists each organization that no session could read, once, although
+// every tab tries it again. key is the field that tells organizations apart.
+function failed(failures, key, read) {
+  const seen = new Set(read);
+  return failures.filter(failure => {
+    if (failure[key] === undefined) return true;
+    if (seen.has(failure[key])) return false;
+    return seen.add(failure[key]);
+  }).map(failure => ({ name: failure.name, ...problem(failure) }));
+}
 
 // signal sets the toolbar icon from a check's status and the one before it.
 // The icon turns grey while this user's Clawmeter app can't be reached,
@@ -270,7 +283,10 @@ async function check() {
   const getJSON = async url => request(url, {
     method: "GET", credentials: "include", cache: "no-store",
     headers: { Accept: "application/json" },
-  }, async response => ({ status: response.status, body: response.ok ? await response.json() : null }));
+  }, async response => ({ status: response.status, body: response.ok ? await response.json() : null })).catch(error => {
+    // A page instead of data puts a piece of itself in the error's text.
+    throw new Error({ SyntaxError: "Unreadable answer", AbortError: "Timeout" }[error?.name] || "Not reached");
+  });
   // The popup shows this. It lives in session storage, so organization names
   // never reach the disk.
   const status = { at: new Date().toISOString(), delivery: [], claude: null, console: null };
@@ -297,8 +313,11 @@ async function check() {
   const resetsRead = resets.results.filter(result => result.status === "ok");
   // Resets and credits are independent; a failure in one never blocks the other.
   if (resetsRead.length) {
-    status.claude = { state: "ok", unchecked: resets.unavailable, accounts: [...resetsRead.flatMap(result => result.accounts),
-      ...resets.results.filter(result => result.error).map(result => ({ name: "A claude.ai tab", error: message(result.error) }))] };
+    const accounts = resetsRead.flatMap(result => result.accounts || []);
+    const failures = resets.results.flatMap(result => result.error?.failures || []);
+    status.claude = { state: "ok", unchecked: resets.unavailable, accounts: [...accounts.filter(account => !account.error),
+      ...failed([...accounts.filter(account => account.error), ...failures], "organization", resetOrganizations),
+      ...resets.results.filter(result => result.error && !result.error.failures).map(result => ({ name: "A claude.ai tab", ...problem(result.error) }))] };
   } else if (!resets.tabs) {
     status.claude = { state: "no_tab" };
   } else if (resets.results.some(result => result.status === "signed_out")) {
@@ -306,7 +325,7 @@ async function check() {
     // Clawmeter stops Duet work on a stale reading anyway; this says why.
     await send("/v1/duet-bonus", { observed_at: new Date().toISOString(), signed_out: true });
   } else {
-    status.claude = { state: "error", error: message(resets.results[0].error) };
+    status.claude = { state: "error", ...problem(resets.results[0].error) };
   }
   try {
     const stored = await chrome.storage.local.get(["cache", "sessions"]);
@@ -359,10 +378,12 @@ async function check() {
         delete sessions[pool];
       }
     }
-    if (read.length) {
-      status.console = { state: "ok", unchecked: credits.unavailable,
-        failures: [...read.flatMap(result => result.failures),
-          ...credits.results.filter(result => result.error).map(result => ({ name: "A Claude Console tab", error: message(result.error) }))],
+    // The browser's own session is read first, then each tab.
+    const failures = [...failed(credits.results.flatMap(result => result.failures || result.error?.failures || []), "pool", pools.read),
+      ...credits.results.map((result, i) => ({ name: i ? "A Claude Console tab" : "The Claude Console", ...result }))
+        .filter(result => result.error && !result.error.failures).map(({ name, error }) => ({ name, ...problem(error) }))];
+    if (read.length || credits.results.some(result => result.error?.failures)) {
+      status.console = { state: "ok", unchecked: credits.unavailable, failures,
         pools: read.flatMap(result => result.payloads)
           .map(payload => ({ name: payload.name, balance: payload.balance, currency: payload.currency })) };
     } else if (complete && credits.results.every(result => result.status === "signed_out")) {
@@ -375,7 +396,7 @@ async function check() {
     }
   } catch (error) {
     // Failed polls never refresh the receiver's observation time.
-    status.console = { state: "error", error: message(error) };
+    status.console = { state: "error", ...problem(error) };
   } finally {
     let shown = null;
     try {

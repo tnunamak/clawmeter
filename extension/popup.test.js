@@ -198,3 +198,33 @@ for (const [worker, answer, shown] of [["the same worker", "aa11", false], ["an 
     assert.equal(reloads, 1);
   });
 }
+
+test("a row that couldn't be read says why and what to do, never an answer's text", () => {
+  const { context, text } = popup();
+  const shown = failure => context.credits({ state: "ok", pools: [], failures: [{ name: "Team", ...failure }] }).map(text).join("\n");
+  const failure = { error: "Claude Console request failed", part: "daily costs" };
+  for (const [input, expected] of [
+    [{ ...failure, status: 401 }, /sign in again.*Sign in/],
+    [{ ...failure, status: 403 }, /doesn't show the daily costs to this sign-in \(error 403\).*open billing/],
+    [{ ...failure, status: 404 }, /no answer for the daily costs \(error 404\).*Open the Claude Console/],
+    [{ ...failure, status: 429 }, /fewer requests.*tries again by itself/],
+    [{ ...failure, status: 503 }, /problem of its own.*error 503.*tries again by itself/],
+    [{ ...failure, status: 418 }, /error 418.*report it/],
+    [{ error: "Claude Console credit data changed format", part: "balance" }, /answer for the balance.*Update Clawmeter/],
+    [{ error: "Team: the daily costs do not match the spend yet. It will be tried again by itself." }, /don't add up.*tries again by itself/],
+    [{ error: "Unreadable answer" }, /a page instead of data.*Open the Claude Console/],
+    [{ error: "Tab did not answer" }, /Reload that tab/],
+    [{ error: "Not reached" }, /couldn't be reached.*tries again by itself/],
+    [{ error: "secret-fixture", part: "secret-fixture" }, /doesn't know why.*tries again by itself.*report it/],
+  ]) {
+    const rendered = shown(input);
+    assert.match(rendered, /^Team \| couldn't read \| /);
+    assert.match(rendered, expected);
+    assert.doesNotMatch(rendered, /secret-fixture/);
+  }
+  for (const section of ["credits", "claude"]) {
+    const rendered = context[section]({ state: "error", error: "secret-fixture" }).map(text).join("\n");
+    assert.match(rendered, /couldn't read.*doesn't know why/);
+    assert.doesNotMatch(rendered, /secret-fixture/);
+  }
+});

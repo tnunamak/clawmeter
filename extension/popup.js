@@ -89,10 +89,44 @@ function untracked(accounts) {
     : [];
 }
 
-function claudeAccountWarning(error) {
-  if (error === "Claude reset data changed format") return "Claude changed its format. Update Clawmeter.";
-  if (error === "Claude request failed") return "Couldn't read. Refresh to try again.";
-  return "couldn't read";
+const claudeSite = { name: "claude.ai", home: "https://claude.ai/", signIn: "https://claude.ai/login" };
+const consoleSite = { name: "the Claude Console", home: "https://platform.claude.com/", signIn: "https://platform.claude.com/",
+  billing: "https://platform.claude.com/settings/billing" };
+
+// why says in plain words why a read failed and what the person can do. It
+// never repeats an error's text, which can hold a piece of an answer.
+function why(site, { error = "", status, part }) {
+  const what = ["organizations", "balance", "spend", "workspaces", "daily costs"].includes(part) ? "the " + part : "its data";
+  const retry = "Clawmeter tries again by itself.";
+  const open = () => link("Open " + site.name, site.home);
+  if (/daily costs do not match the spend yet/.test(error)) {
+    return [`The daily costs don't add up to the month's spend yet, often because they arrive late. ${retry} If this lasts for hours,`, report()];
+  }
+  if (/changed format/.test(error)) {
+    return [`The answer for ${what} has a form this version doesn't know. Update Clawmeter. If it is up to date,`, report()];
+  }
+  if (status === 401) return [`${capital(site.name)} asks you to sign in again.`, link("Sign in", site.signIn)];
+  if (status === 403) return [`${capital(site.name)} doesn't show ${what} to this sign-in (error 403).`, site.billing ? link("See if you can open billing", site.billing) : open()];
+  if (status === 404) return [`${capital(site.name)} has no answer for ${what} (error 404).`, open()];
+  if (status === 429) return [`${capital(site.name)} asks for fewer requests (error 429). ${retry}`];
+  if (status >= 500) return [`${capital(site.name)} had a problem of its own (error ${Number(status)}). ${retry}`];
+  if (Number.isInteger(status)) return [`${capital(site.name)} refused ${what} (error ${status}). ${retry} If this lasts for hours,`, report()];
+  if (error === "Unreadable answer") return [`${capital(site.name)} sent a page instead of data. It may want something from you.`, open()];
+  if (error === "Tab did not answer") return ["Its tab didn't answer. Reload that tab, or open a new one.", open()];
+  if (error === "Timeout" || error === "Not reached") return [`${capital(site.name)} couldn't be reached. ${retry} If this lasts,`, link("open it yourself", site.home)];
+  return [`Clawmeter doesn't know why. ${retry} If this lasts for hours,`, report()];
+}
+
+const capital = text => text === "claude.ai" ? text : text[0].toUpperCase() + text.slice(1);
+const report = () => link("report it", "https://github.com/tnunamak/clawmeter/issues");
+
+// unread is a row for something that could not be read, with the reason below.
+function unread(site, failure) {
+  const div = document.createElement("div");
+  div.className = "unread";
+  const [text, action] = why(site, failure);
+  div.append(row(failure.name, "couldn't read", "warn"), action ? fix(text, action, "reason") : paragraph(text, "reason"));
+  return div;
 }
 
 // resetText says how many weekly and Fable resets an account has. A Fable
@@ -113,7 +147,7 @@ function claude(status) {
       if (!status.accounts?.length) {
         return status.unchecked ? unchecked(status) : [paragraph("No Claude plan in this browser.", "muted")];
       }
-      return [...status.accounts.map(account => account.error ? row(account.name, claudeAccountWarning(account.error), "warn") : account.delivery === "ignored"
+      return [...status.accounts.map(account => account.error ? unread(claudeSite, account) : account.delivery === "ignored"
         ? row(account.name, "not in Clawmeter", "muted")
         : row(account.name, resetText(account))),
         ...unchecked(status), ...untracked(status.accounts)];
@@ -122,16 +156,16 @@ function claude(status) {
     case "signed_out":
       return [fix("Signed out of claude.ai.", link("Sign in", "https://claude.ai/login"))];
     default:
-      return [paragraph("Couldn't read claude.ai: " + status.error, "warn")];
+      return [unread(claudeSite, { ...status, name: "claude.ai" })];
   }
 }
 
 function credits(status) {
   if (!status) return [paragraph("Not read yet.", "muted")];
   if (status.state === "signed_out") return [fix("Signed out of the Claude Console.", link("Sign in", "https://platform.claude.com/"))];
-  if (status.state !== "ok") return [paragraph("Couldn't read the Claude Console: " + status.error, "warn")];
+  if (status.state !== "ok") return [unread(consoleSite, { ...status, name: "The Claude Console" })];
   const rows = status.pools.map(pool => row(pool.name, money(pool.balance, pool.currency)));
-  for (const failure of status.failures || []) rows.push(row(failure.name, "couldn't read", "warn"));
+  for (const failure of status.failures || []) rows.push(unread(consoleSite, failure));
   rows.push(...unchecked(status));
   return rows.length ? rows : [paragraph("No API organizations.", "muted")];
 }

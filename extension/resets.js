@@ -119,11 +119,14 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
       accounts.push({ name, resets: count("weekly"), fableResets: count("full"), delivery });
     } catch (error) {
       failure ??= error;
-      accounts.push({ name, error: String(error?.message || error) });
+      accounts.push({ organization: id, name, error: String(error?.message || error), status: error?.status });
     }
   }
-  // With no organization read, the whole poll failed.
-  if (failure && !payloads.length) throw failure;
+  // With no organization read, the whole poll failed. The error still says
+  // which organizations failed.
+  if (failure && !payloads.length) {
+    throw Object.assign(failure instanceof Error ? failure : new Error(String(failure)), { failures: accounts.filter(account => account.error) });
+  }
   return { status: "ok", payloads, accounts };
 }
 
