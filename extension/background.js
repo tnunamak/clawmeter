@@ -35,9 +35,12 @@ async function receiveOpenAI(receipt, sender) {
     // the poll's delivery result stay as the last poll left them, so the
     // popup's "Updated" line and the refusal count keep describing the
     // poll; signal therefore sees an empty delivery and keeps what the
-    // poll found. This message's own result is kept in openai.
-    const next = { ...status, delivery: status.delivery || [], openai: { delivery, at } };
-    const shown = signal({ ...next, delivery: [] }, status);
+    // poll found. This message's own result is kept in openai. One thing it
+    // does prove: when the app answered, it is running.
+    const answered = delivery !== "unreachable" && delivery !== "foreign";
+    const poll = answered ? { ...status, off: "" } : status;
+    const next = { ...poll, delivery: status.delivery || [], openai: { delivery, at } };
+    const shown = signal({ ...next, delivery: [] }, poll);
     await chrome.storage.session.set({ status: next });
     await showSignal(shown);
     return delivery === "saved";

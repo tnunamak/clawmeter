@@ -117,6 +117,21 @@ test("a saved OpenAI billing reading does not set back the poll refusal count", 
   assert.equal(status.openai.delivery, "saved", "the OpenAI row keeps its own result");
 });
 
+test("an OpenAI billing reading that reached the app ends the message that it isn't running", async () => {
+  const sender = { url: "https://platform.openai.com/settings/organization/billing/overview" };
+  for (const [http, off] of [[204, ""], [500, ""], [401, "unreachable"]]) {
+    const w = worker(async () => ({ status: "ok", payloads: [] }), async url =>
+      url.endsWith("pairing.json") ? { json: async () => ({ token: "synthetic-pair" }) }
+        : { ok: http === 204, status: http, headers: new Headers() });
+    await tick();
+    w.context.chrome.permissions = { contains: async () => true };
+    w.sessions.push({ status: { at: "2026-01-01T00:00:00.000Z", delivery: ["unreachable"], off: "unreachable", refusals: 0 } });
+    await w.context.receiveOpenAI({ name: "Synthetic" }, sender);
+    assert.equal(w.sessions.at(-1).status.off, off, `answer ${http}`);
+    assert.equal(w.badges.at(-1), off ? "The Clawmeter app isn't running" : "Clawmeter", `title after ${http}`);
+  }
+});
+
 test("a poll forgets the OpenAI billing status once the permission is removed", async () => {
   const w = worker(async () => ({ status: "ok", payloads: [] }));
   await tick();

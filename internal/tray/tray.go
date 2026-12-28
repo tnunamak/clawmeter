@@ -2989,6 +2989,7 @@ func extensionItemVisible(hasClaude, listenerDown, folderExists bool, lastContac
 }
 
 // showExtensionListenerDown turns the extension item into the down sentence.
+// The next redraw shows it, because only that knows whether Claude is used.
 func showExtensionListenerDown() {
 	extensionListenerDown.Store(true)
 	trayRenderMu.Lock()
@@ -2998,9 +2999,6 @@ func showExtensionListenerDown() {
 	}
 	mExtension.SetTitle(extensionDownTitle)
 	mExtension.Disable()
-	mExtension.Show()
-	s.extensionVisible = true
-	s.extensionVisibleKnown = true
 }
 
 // offerExtension reports whether the menu should offer the extension: it has
