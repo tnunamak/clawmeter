@@ -107,3 +107,50 @@ func TestAnOldReadingWarnsAboutNothing(t *testing.T) {
 	r.read(85, reset)
 	r.want(t, "the first current reading", "normal")
 }
+
+// A percentage can fall and rise within one period: some windows are rolling,
+// and a service can answer 0% between correct answers.
+func TestFallAndRiseWithinAPeriodWarnsOnce(t *testing.T) {
+	for _, used := range [][]float64{{81, 79, 81}, {85, 0, 85}} {
+		r := newThresholdRun(t)
+		reset := time.Now().Add(72 * time.Hour)
+		for _, value := range used {
+			r.read(value, reset)
+		}
+		r.want(t, "one period", "normal")
+		r.start()
+		r.read(used[1], reset)
+		r.read(used[2], reset)
+		r.want(t, "the same period after a restart")
+		r.read(96, reset)
+		r.read(81, reset)
+		r.read(96, reset)
+		r.want(t, "the higher level", "critical")
+		r.read(85, reset.Add(7*24*time.Hour))
+		r.want(t, "the next period", "normal")
+	}
+}
+
+// A rolling window's reset moves on with every reading and never passes, so
+// what was warned about is held for one period only, not for good.
+func TestRollingWindowWarnsAgainAPeriodLater(t *testing.T) {
+	r := newThresholdRun(t)
+	first := time.Now().Add(time.Hour)
+	r.read(85, first)
+	r.want(t, "first crossing", "normal")
+
+	// An hour and more later, without a wait: the period the warning came in
+	// has ended, while the latest reset seen is still ahead.
+	s.mu.Lock()
+	key := iconTarget{Provider: "openai", Window: "7d"}
+	sample := s.thresholdUtilization[key]
+	sample.HeldUntil = time.Now().Add(-time.Minute)
+	sample.ResetsAt = time.Now().Add(55 * time.Minute)
+	s.thresholdUtilization[key] = sample
+	s.mu.Unlock()
+
+	r.read(60, time.Now().Add(time.Hour))
+	r.want(t, "usage falls")
+	r.read(85, time.Now().Add(time.Hour))
+	r.want(t, "usage rises again", "normal")
+}

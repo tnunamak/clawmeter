@@ -117,6 +117,7 @@ type iconTarget struct {
 type thresholdSample struct {
 	Utilization float64   `json:"used_pct"`
 	ResetsAt    time.Time `json:"resets_at"`
+	HeldUntil   time.Time `json:"held_until"`
 }
 
 // resetJump is how far a window's reset time must move to mean another period,
@@ -2917,12 +2918,17 @@ func checkThresholds(results map[string]*provider.UsageData, displayNames map[st
 			pct, oldPct := window.Used, previous.Utilization
 			// A new reset period rearms thresholds even if low samples were missed.
 			// So does a reset that moved much earlier: the source now reads
-			// another login or plan.
+			// another login or plan. Within a period the highest value stands,
+			// so a fall and a rise do not warn twice.
+			sample := thresholdSample{Utilization: pct, ResetsAt: window.Reset.At, HeldUntil: window.Reset.At}
 			if newResetPeriod(previous.ResetsAt, window.Reset.At, now) || previous.ResetsAt.Sub(window.Reset.At) > resetJump {
 				oldPct = 0
+			} else if now.Before(previous.HeldUntil) {
+				// HeldUntil is the first reset seen for the period. A rolling
+				// window's reset keeps moving and never passes.
+				sample.Utilization, sample.HeldUntil = max(pct, oldPct), previous.HeldUntil
 			}
-			sample := thresholdSample{Utilization: pct, ResetsAt: window.Reset.At}
-			if sample.Utilization != previous.Utilization || !sample.ResetsAt.Equal(previous.ResetsAt) {
+			if sample != previous {
 				s.thresholdUtilization[key] = sample
 				changed = true
 			}
