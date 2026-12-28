@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/tls"
 	"flag"
 	"fmt"
 	"net"
@@ -79,12 +80,24 @@ func hubCmd(args []string) int {
 	if *tlsCert != "" {
 		scheme = "https"
 	}
+	if *tlsCert != "" {
+		if _, err := tls.LoadX509KeyPair(*tlsCert, *tlsKey); err != nil {
+			fmt.Fprintf(os.Stderr, "clawmeter: hub server: %v\n", err)
+			return 1
+		}
+	}
+	// Say "listening" only once the address is taken, so nobody waits for a hub that never started.
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "clawmeter: hub server: %v\n", err)
+		return 1
+	}
 	fmt.Fprintf(os.Stderr, "clawmeter: read-only CLIProxyAPI-compatible hub listening on %s://%s\n", scheme, address)
 
 	if *tlsCert != "" {
-		err = server.ListenAndServeTLS(*tlsCert, *tlsKey)
+		err = server.ServeTLS(listener, *tlsCert, *tlsKey)
 	} else {
-		err = server.ListenAndServe()
+		err = server.Serve(listener)
 	}
 	if err != nil && err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, "clawmeter: hub server: %v\n", err)

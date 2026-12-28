@@ -266,6 +266,10 @@ func statusCmd(args []string) int {
 	showAll := fs.Bool("all", false, "show all providers including unavailable ones")
 	noHistory := fs.Bool("no-history", false, "do not record this refresh in local history")
 	fs.Parse(args)
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "clawmeter: status does not take %q; to show one provider, use --provider NAME\n", fs.Arg(0))
+		return 2
+	}
 
 	if *checkMode {
 		if *providerFlag != "" {
@@ -385,6 +389,10 @@ func trayCmd(args []string) int {
 	install := fs.Bool("install", false, "enable launch at login")
 	uninstall := fs.Bool("uninstall", false, "disable launch at login")
 	fs.Parse(args)
+	if *install && *uninstall {
+		fmt.Fprintln(os.Stderr, "clawmeter: use either --install or --uninstall, not both")
+		return 1
+	}
 
 	if *install {
 		if err := autostart.Install(); err != nil {
@@ -580,7 +588,7 @@ func configShowCmd(args []string) int {
 }
 
 func configSetCmd(args []string) int {
-	if len(args) < 2 {
+	if len(args) != 2 {
 		fmt.Fprintln(os.Stderr, "Usage: clawmeter config set <key> <value>")
 		fmt.Fprintln(os.Stderr, "  poll_interval <seconds>")
 		fmt.Fprintln(os.Stderr, "  warning_threshold <percent>")
@@ -598,16 +606,19 @@ func configSetCmd(args []string) int {
 		case "poll_interval":
 			seconds, err := strconv.Atoi(strings.TrimSpace(value))
 			if err != nil {
-				return fmt.Errorf("invalid value %q", value)
+				return fmt.Errorf("invalid value %q: %s takes a whole number of seconds", value, key)
 			}
 			if seconds < config.MinimumPollIntervalSeconds {
 				return fmt.Errorf("poll_interval must be >= %d seconds", config.MinimumPollIntervalSeconds)
+			}
+			if seconds > config.MaximumPollIntervalSeconds {
+				return fmt.Errorf("poll_interval must be <= %d seconds (one day)", config.MaximumPollIntervalSeconds)
 			}
 			cfg.Settings.PollInterval = seconds
 		case "warning_threshold":
 			pct, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
 			if err != nil {
-				return fmt.Errorf("invalid value %q", value)
+				return fmt.Errorf("invalid value %q: %s takes a percentage from 0 to 100", value, key)
 			}
 			if math.IsNaN(pct) || math.IsInf(pct, 0) || pct < 0 || pct > 100 {
 				return fmt.Errorf("warning_threshold must be 0-100")
@@ -619,7 +630,7 @@ func configSetCmd(args []string) int {
 		case "critical_threshold":
 			pct, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
 			if err != nil {
-				return fmt.Errorf("invalid value %q", value)
+				return fmt.Errorf("invalid value %q: %s takes a percentage from 0 to 100", value, key)
 			}
 			if math.IsNaN(pct) || math.IsInf(pct, 0) || pct < 0 || pct > 100 {
 				return fmt.Errorf("critical_threshold must be 0-100")
@@ -631,25 +642,25 @@ func configSetCmd(args []string) int {
 		case "check_for_updates":
 			enabled, err := strconv.ParseBool(strings.TrimSpace(value))
 			if err != nil {
-				return fmt.Errorf("invalid value %q", value)
+				return fmt.Errorf("invalid value %q: %s takes true or false", value, key)
 			}
 			cfg.Settings.CheckForUpdates = &enabled
 		case "codex_reset_announcements":
 			enabled, err := strconv.ParseBool(value)
 			if err != nil {
-				return fmt.Errorf("invalid value %q", value)
+				return fmt.Errorf("invalid value %q: %s takes true or false", value, key)
 			}
 			cfg.Settings.CodexResetAnnouncements = enabled
 		case "notify_quota_available":
 			enabled, err := strconv.ParseBool(value)
 			if err != nil {
-				return fmt.Errorf("invalid value %q", value)
+				return fmt.Errorf("invalid value %q: %s takes true or false", value, key)
 			}
 			cfg.Settings.NotifyQuotaAvailable = enabled
 		case "usage_history":
 			enabled, err := strconv.ParseBool(value)
 			if err != nil {
-				return fmt.Errorf("invalid value %q", value)
+				return fmt.Errorf("invalid value %q: %s takes true or false", value, key)
 			}
 			cfg.Settings.UsageHistory = &enabled
 		default:
@@ -1460,7 +1471,7 @@ Examples:
   clawmeter status --agent           # Token-efficient all-quota summary
   clawmeter claude --json            # Show Claude usage as JSON
   clawmeter --check                  # Exit code for monitoring
-  clawmeter setup --all              # Install mainstream local integrations
+  clawmeter setup --all              # Install the Claude statusline only
   clawmeter setup --browser-extension # Install the extension for Claude resets and API credits
   clawmeter codex                    # Show Codex quota
   clawmeter grok                     # Show Grok quota after grok login

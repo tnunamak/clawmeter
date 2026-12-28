@@ -19,6 +19,10 @@ import (
 // remain available when the user needs an immediate reading.
 const MinimumPollIntervalSeconds = 300
 
+// MaximumPollIntervalSeconds is one day. A longer interval is a typing error:
+// the tray would stop refreshing without a word.
+const MaximumPollIntervalSeconds = 86400
+
 // ReadingSlack is operational slack on top of two poll intervals. It covers the
 // poll's network deadline, the tray's scheduling jitter, and the gap between a
 // fetch and its observation. It is not a guarantee: a suspended machine can
