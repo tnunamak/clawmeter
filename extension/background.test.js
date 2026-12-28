@@ -1340,3 +1340,26 @@ test('failed optional renewal/link requests do not invent missing accounts; fail
     assert.ok(!JSON.stringify(status).includes('private-fixture'));
   }
 });
+
+test("unread diagnostic status names only fixed words and a hashed pool, never provider values", async () => {
+  const bad = "a".repeat(64), good = "b".repeat(64), posts = [];
+  const w=worker(async (_get, _now, _cache, post, pools) => {
+    pools.read.add(good);
+    await post({pool:good,name:"Good",balance:5,currency:"USD"});
+    return {status:"ok",payloads:[{pool:good,name:"Good",balance:5,currency:"USD"}],listed:[bad,good],
+      failures:[{pool:bad,name:"SECRET_NAME",error:"Claude Console credit data changed format",part:"balance",field:"currency",problem:"missing",
+        amounts:[987654321,987654322],currency:"ZZZ",raw:"SECRET_RAW"},
+        {pool:"c".repeat(64),name:"Other",error:"Claude Console credit data changed format",part:"balance",field:"SECRET_FIELD",problem:"SECRET_PROBLEM"}]};
+  },async (url,options) => {
+    if(url.startsWith("http://127.0.0.1")) posts.push([url,JSON.parse(options.body)]);
+    return {ok:true,status:204,headers:new Headers()};
+  });
+  await vm.runInContext("poll()",w.context);
+  const message=posts.find(([url,body])=>url.endsWith("/v1/status") && body.status==="unread")?.[1];
+  assert.ok(message);
+  assert.equal(message.failures.length,1);
+  assert.deepEqual({...message.failures[0],at:undefined},{pool:bad,part:"balance",field:"currency",problem:"missing",at:undefined});
+  assert.ok(Number.isFinite(Date.parse(message.failures[0].at)));
+  assert.doesNotMatch(JSON.stringify(message),/SECRET_|987654321|987654322|ZZZ/);
+  assert.deepEqual(w.sessions.at(-1).status.console.pools.map(p=>p.name),["Good"]);
+});

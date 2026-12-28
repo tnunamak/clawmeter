@@ -303,6 +303,8 @@ class Outside:
                 if not path.startswith(start + "api-" + a.organization + "/"):
                     continue
                 rest = path.removeprefix(start + "api-" + a.organization)
+                if rest == "/prepaid/credits" and hasattr(a, "credit_answer"):
+                    return 200, a.credit_answer, {}
                 if rest == "/prepaid/credits":
                     return 200, {"amount": a.api_credit, "amount_without_scoped_credits": 0, "currency": "USD",
                                  "balance": {"credits": {"exponent": 2}}, "tranches": [], "promo_tranches": [

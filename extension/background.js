@@ -221,14 +221,31 @@ async function readEverySession(pattern, fallback, read, mainSession = false) {
 const knownErrors = new Set(["Redirected", "Unreadable answer", "Timeout", "Not reached", "Tab did not answer",
   "Claude request failed", "Claude Console request failed", "Claude reset data changed format",
   "Claude Console credit data changed format", "The parts of the balance do not add up"]);
-function problem({ message, error = message, status, part, amounts, currency } = {}) {
+// Only these literal parser diagnostics may leave the parser; no provider text.
+const diagnosticFields = {
+  organizations: ["organizations", "id", "capabilities"],
+  balance: ["balance", "amount", "amount_without_scoped_credits", "currency", "balance.credits: exponent", "computed balance",
+    ...["tranches", "promo_tranches"].flatMap(list => [list, ...["granted_amount_minor_units", "remaining_amount_minor_units", "granted_at", "expires_at"].map(field => list + ": " + field)])],
+  spend: ["amount", "resets_at"],
+  workspaces: ["workspaces"],
+  "daily costs": ["costs", ...["costs", "web_search_costs", "code_execution_costs", "session_usage_costs"].flatMap(kind => [kind, kind + ": date", kind + ": total"])],
+};
+const diagnosticProblems = ["missing", "null", "text instead of a number", "a number instead of text", "not a whole number", "negative",
+  "a list expected", "too many", "not a date", "larger than granted", "unknown form"];
+function diagnosticOf({part, field, problem} = {}) {
+  return Object.hasOwn(diagnosticFields, part) && diagnosticFields[part].includes(field) && diagnosticProblems.includes(problem)
+    ? {field, problem} : {};
+}
+
+function problem({ message, error = message, status, part, amounts, currency, field, problem: detail } = {}) {
   const fixed = knownErrors.has(error) ? error : typeof error === "string" && error.endsWith(": the daily costs do not match the spend yet. It will be tried again by itself.")
     ? "The daily costs do not match the spend yet" : "Unknown error";
   return { error: fixed,
+    ...(fixed === "Claude Console credit data changed format" ? diagnosticOf({part, field, problem:detail}) : {}),
     status: Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined,
     part: ["organizations", "balance", "spend", "workspaces", "daily costs"].includes(part) ? part : undefined,
-    amounts: Array.isArray(amounts) && amounts.length === 2 && amounts.every(Number.isFinite) ? amounts : undefined,
-    currency: typeof currency === "string" && /^[A-Za-z]{3}$/.test(currency) ? currency : undefined };
+    amounts: fixed !== "Claude Console credit data changed format" && Array.isArray(amounts) && amounts.length === 2 && amounts.every(Number.isFinite) ? amounts : undefined,
+    currency: fixed !== "Claude Console credit data changed format" && typeof currency === "string" && /^[A-Za-z]{3}$/.test(currency) ? currency : undefined };
 }
 
 // failed lists each organization that no session could read, once, although
@@ -428,11 +445,32 @@ async function check() {
       }
     }
     // The browser's own session is read first, then each tab.
-    const failures = [...failed(credits.results.flatMap(result => result.failures || result.error?.failures || []), "pool", pools.read),
+    const rawFailures = credits.results.flatMap(result => result.failures || result.error?.failures || []);
+    const failures = [...failed(rawFailures, "pool", pools.read),
       ...credits.results.map((result, i) => ({ name: i ? "A Claude Console tab" : "The Claude Console", ...result }))
         .filter(result => result.error && !result.error.failures).map(({ name, error }) => ({ name, ...problem(error) }))];
+    // One best-effort local status per check; never copy account names, values,
+    // arbitrary errors or list indexes. A failed diagnostic must not change
+    // the delivery status of genuine readings.
+    const noted = new Set(pools.read), diagnostics = [];
+    for (const failure of rawFailures) {
+      const detail = diagnosticOf(failure);
+      if (failure.error !== "Claude Console credit data changed format" || !detail.field ||
+          typeof failure.pool !== "string" || !/^[0-9a-f]{64}$/.test(failure.pool) || noted.has(failure.pool)) continue;
+      noted.add(failure.pool);
+      diagnostics.push({pool:failure.pool, part:failure.part, ...detail, at:new Date(now).toISOString()});
+      if (diagnostics.length === 20) break;
+    }
+    try {
+      const {status: previous} = await chrome.storage.session.get("status");
+      const prior = (previous?.console?.failures || []).some(f => diagnosticOf(f).field);
+      if (diagnostics.length || (prior && complete && read.length)) {
+        await post("/v1/status", {status:"unread", failures:diagnostics});
+      }
+    } catch { /* only the optional local diagnostic was not saved */ }
+    const noCredits = read.flatMap(result => result.noCredits || []).map(({name}) => ({name}));
     if (read.length || credits.results.some(result => result.error?.failures)) {
-      status.console = { state: "ok", unchecked: credits.unavailable, failures,
+      status.console = { state: "ok", unchecked: credits.unavailable, failures, ...(noCredits.length ? {noCredits} : {}),
         pools: read.flatMap(result => result.payloads)
           .map(payload => ({ name: payload.name, balance: payload.balance, currency: payload.currency })) };
     } else if (complete && credits.results.every(result => result.status === "signed_out")) {

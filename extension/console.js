@@ -16,11 +16,22 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
   const time = new Date(clock()).getTime();
   if (!Number.isFinite(time) || !cache || typeof cache !== "object") throw new Error("Invalid poll state");
   // part says in the popup's words which answer it was.
-  const changed = part => { throw Object.assign(new Error("Claude Console credit data changed format"), { part }); };
+  const changed = (part, field, problem = "unknown form") => {
+    throw Object.assign(new Error("Claude Console credit data changed format"), { part, field, problem });
+  };
+  const absent = value => value === undefined ? "missing" : value === null ? "null" : null;
+  const numberProblem = (value, signed = false, whole = true) => absent(value) ||
+    (typeof value === "string" ? "text instead of a number" : typeof value !== "number" || !Number.isFinite(value) ? "unknown form" :
+      whole && !Number.isSafeInteger(value) ? "not a whole number" : !signed && value < 0 ? "negative" : null);
+  const textProblem = value => absent(value) || (typeof value === "number" ? "a number instead of text" : "unknown form");
+  const dateProblem = value => absent(value) || (typeof value === "number" ? "a number instead of text" : "not a date");
+  const requireAmount = (part, field, value, signed = false) => {
+    const problem = numberProblem(value, signed);
+    if (problem) changed(part, field, problem);
+  };
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
   const amount = value => Number.isSafeInteger(value) && value >= 0;
   // Spend past the credits leaves an unpaid, negative balance.
-  const signedAmount = value => Number.isSafeInteger(value);
   const timestamp = value => typeof value === "string" && Number.isFinite(Date.parse(value));
   const request = async (path, part) => {
     let result;
@@ -39,7 +50,7 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     throw error;
   }
   const organizations = Array.isArray(data) ? data : data?.organizations;
-  if (!Array.isArray(organizations)) changed("organizations");
+  if (!Array.isArray(organizations)) changed("organizations", "organizations", absent(organizations) || "a list expected");
   const hash = async value => {
     const crypto = globalThis.crypto || require("node:crypto").webcrypto;
     return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))),
@@ -51,6 +62,7 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
   const startingOn = day(Math.min(monthStart, time - 6 * 86400000));
   const endingBefore = day(time + 86400000);
   const payloads = [];
+  const noCredits = [];
   const failures = [];
   let first = null;
   const seen = shared?.seen || new Set();
@@ -75,7 +87,8 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     // One organization's failure must not hide the others, and neither must
     // an entry of the list that is not in the known form.
     try {
-      if (!id || !known) changed("organizations");
+      if (!id) changed("organizations", "id", "missing");
+      if (!known) changed("organizations", "capabilities", absent(organization?.capabilities) || "a list expected");
       const base = "/api/organizations/" + encodeURIComponent(id);
       let credits, spend;
       const observedAt = new Date(clock()).toISOString();
@@ -88,26 +101,55 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
       if (error.status === 403) continue;
       throw error;
     }
-    if (!object(credits) || (credits.tranches != null && !Array.isArray(credits.tranches)) ||
-        (credits.promo_tranches != null && !Array.isArray(credits.promo_tranches))) changed("balance");
+    if (!object(credits)) changed("balance", "balance", absent(credits) || "unknown form");
+    for (const field of ["tranches", "promo_tranches"]) {
+      if (credits[field] != null && !Array.isArray(credits[field])) changed("balance", field, "a list expected");
+    }
     const tranches = [...(credits.tranches || []), ...(credits.promo_tranches || [])];
+    if (tranches.length > 50) changed("balance", "tranches", "too many");
+    const nested = credits.balance?.credits;
+    const emptyMoney = value => value == null || value === 0;
+    const emptyNested = emptyMoney(nested) || (object(nested) && nested.exponent === 2 && emptyMoney(nested.amount_minor));
+    // Used-up credits (0 in a known currency) are a reading like any other, so
+    // that the saved balance falls to 0. Only what has no amount or no currency
+    // is an organization that never bought credits.
+    const usedUp = credits.amount === 0 && credits.amount_without_scoped_credits === 0 && credits.currency != null;
+    const empty = !usedUp && !tranches.length && emptyMoney(credits.amount) && emptyMoney(credits.amount_without_scoped_credits) &&
+      (credits.balance == null || object(credits.balance)) && emptyNested;
+    if (!(empty && credits.currency == null) && (typeof credits.currency !== "string" || !/^[A-Za-z]{3}$/.test(credits.currency))) {
+      changed("balance", "currency", textProblem(credits.currency));
+    }
+    if (nested && nested.exponent !== 2) changed("balance", "balance.credits: exponent", numberProblem(nested.exponent) || "unknown form");
+    if (!(empty && spend?.amount == null)) requireAmount("spend", "amount", spend?.amount);
+    if (!(empty && spend?.resets_at == null) && !timestamp(spend?.resets_at)) changed("spend", "resets_at", dateProblem(spend?.resets_at));
+    if (empty) {
+      noCredits.push({ pool, name });
+      read.add(pool);
+      continue;
+    }
+    requireAmount("balance", "amount", credits.amount, true);
+    requireAmount("balance", "amount_without_scoped_credits", credits.amount_without_scoped_credits, true);
+    const grants = [];
+    for (const field of ["tranches", "promo_tranches"]) {
+      for (const tranche of credits[field] || []) {
+        if (!object(tranche)) changed("balance", field, absent(tranche) || "unknown form");
+        const granted = field + ": granted_amount_minor_units", remaining = field + ": remaining_amount_minor_units";
+        requireAmount("balance", granted, tranche.granted_amount_minor_units);
+        requireAmount("balance", remaining, tranche.remaining_amount_minor_units);
+        if (tranche.remaining_amount_minor_units > tranche.granted_amount_minor_units) changed("balance", remaining, "larger than granted");
+        if (!timestamp(tranche.granted_at)) changed("balance", field + ": granted_at", dateProblem(tranche.granted_at));
+        if (tranche.expires_at != null && !timestamp(tranche.expires_at)) changed("balance", field + ": expires_at", dateProblem(tranche.expires_at));
+        grants.push({ name: String(tranche.name || "API credit").trim().slice(0, 120),
+          granted: tranche.granted_amount_minor_units, remaining: tranche.remaining_amount_minor_units,
+          granted_at: tranche.granted_at, expires_at: tranche.expires_at ?? null });
+      }
+    }
     const promotional = (credits.promo_tranches || []).reduce((sum, tranche) => sum + tranche.remaining_amount_minor_units, 0);
     const balance = credits.amount_without_scoped_credits + promotional;
-    if (!signedAmount(credits.amount) || !signedAmount(credits.amount_without_scoped_credits) || !signedAmount(balance) ||
-        (typeof credits.currency !== "string" || !/^[A-Za-z]{3}$/.test(credits.currency)) || (credits.balance?.credits && credits.balance.credits.exponent !== 2) ||
-        tranches.length > 50) changed("balance");
+    requireAmount("balance", "computed balance", balance, true);
     if (Math.abs(balance - credits.amount) > Math.max(5, Math.abs(credits.amount) * 0.01)) {
       throw Object.assign(new Error("The parts of the balance do not add up"), { amounts: [balance, credits.amount], currency: credits.currency });
     }
-    if (!amount(spend?.amount) || !timestamp(spend.resets_at)) changed("spend");
-    const grants = tranches.map(tranche => {
-      if (!amount(tranche.granted_amount_minor_units) || !amount(tranche.remaining_amount_minor_units) ||
-          tranche.remaining_amount_minor_units > tranche.granted_amount_minor_units || !timestamp(tranche.granted_at) ||
-          (tranche.expires_at != null && !timestamp(tranche.expires_at))) changed("balance");
-      return { name: String(tranche.name || "API credit").trim().slice(0, 120),
-        granted: tranche.granted_amount_minor_units, remaining: tranche.remaining_amount_minor_units,
-        granted_at: tranche.granted_at, expires_at: tranche.expires_at ?? null };
-    });
     let link = null;
     try {
       const state = await request("/api/quirky-lollipop/organizations/" + encodeURIComponent(id) + "/link-state");
@@ -119,19 +161,21 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     } catch {}
     const readCosts = async () => {
       const workspaces = await request("/api/console/organizations/" + encodeURIComponent(id) + "/workspaces", "workspaces");
-      if (!Array.isArray(workspaces)) changed("workspaces");
+      if (!Array.isArray(workspaces)) changed("workspaces", "workspaces", absent(workspaces) || "a list expected");
       const spaces = new Set(["default", ...workspaces.map(workspace => String(workspace.id || "")).filter(Boolean)]);
       const daily = {};
       for (const space of spaces) {
         const costs = await request(base + "/workspaces/" + encodeURIComponent(space) +
           "/usage_cost?starting_on=" + startingOn + "&ending_before=" + endingBefore + "&group_by=api_key_id", "daily costs");
-        if (!object(costs?.costs)) changed("daily costs");
+        if (!object(costs?.costs)) changed("daily costs", "costs", absent(costs?.costs) || "unknown form");
         for (const kind of ["costs", "web_search_costs", "code_execution_costs", "session_usage_costs"]) {
-          if (costs[kind] != null && !object(costs[kind])) changed("daily costs");
+          if (costs[kind] != null && !object(costs[kind])) changed("daily costs", kind);
           for (const [date, rows] of Object.entries(costs[kind] || {})) {
-            if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Array.isArray(rows)) changed("daily costs");
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) changed("daily costs", kind + ": date", "not a date");
+            if (!Array.isArray(rows)) changed("daily costs", kind, absent(rows) || "a list expected");
             for (const row of rows) {
-              if (typeof row.total !== "number" || !Number.isFinite(row.total) || row.total < 0) changed("daily costs");
+              const problem = numberProblem(row?.total, false, false);
+              if (problem) changed("daily costs", kind + ": total", problem);
               daily[date] = (daily[date] || 0) + row.total;
             }
           }
@@ -197,20 +241,20 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     payloads.push(payload);
     read.add(pool);
     } catch (error) {
-      failures.push({ pool, name, error: String(error?.message || error), status: error?.status, part: error?.part,
+      failures.push({ pool, name, error: String(error?.message || error), status: error?.status, part: error?.part, ...(error?.field ? {field:error.field, problem:error.problem} : {}),
         amounts: error?.amounts, currency: error?.currency });
       first ??= error && typeof error.message === "string" ? error : new Error("Unknown error");
     }
   }
   // With no organization read, the whole poll failed. The error still says
   // which pools this session lists, and which of them failed.
-  if (first && !payloads.length) throw Object.assign(first, { listed: [...listed], failures });
+  if (first && !payloads.length && !noCredits.length) throw Object.assign(first, { listed: [...listed], failures });
   if (!shared) {
     for (const pool of Object.keys(cache)) {
       if (!seen.has(pool)) delete cache[pool];
     }
   }
-  return { status: "ok", payloads, listed: [...listed], failures };
+  return { status: "ok", payloads, listed: [...listed], failures, ...(noCredits.length ? { noCredits } : {}) };
 }
 
 globalThis.readConsole = readConsole;

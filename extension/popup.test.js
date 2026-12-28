@@ -231,3 +231,14 @@ test("a row that couldn't be read says why and what to do, never an answer's tex
     assert.doesNotMatch(rendered, /secret-fixture/);
   }
 });
+
+test("a format refusal adds only the fixed field and problem; a zero-credit organization is named", () => {
+  const {context, text} = popup();
+  const render = failures => context.credits({state:"ok", pools:[], noCredits:[{name:"Empty"}], failures}).map(text).join("\n");
+  const row = {name:"Example", error:"Claude Console credit data changed format", part:"balance", field:"currency", problem:"missing"};
+  const shown=render([row]);
+  assert.match(shown,/The answer for the balance has a form/);
+  assert.match(shown,/currency: missing/);
+  assert.match(shown,/Empty.*no credits/);
+  assert.doesNotMatch(render([{...row,field:"PRIVATE_FIELD_987654321",problem:"PRIVATE_PROBLEM"}]),/PRIVATE_FIELD|PRIVATE_PROBLEM/);
+});

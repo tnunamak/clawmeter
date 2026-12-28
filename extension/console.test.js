@@ -357,3 +357,82 @@ test("a balance whose parts do not add up gives both amounts", async () => {
     return true;
   });
 });
+
+test("a malformed field is named without including its value", async () => {
+  const path = "/api/organizations/org-api/prepaid/credits";
+  const cases = [
+    [c => { delete c.currency; }, "currency", "missing"],
+    [c => { c.amount = "UNIQUE_FIELD_SECRET"; }, "amount", "text instead of a number"],
+    [c => { c.amount_without_scoped_credits = 32.5; }, "amount_without_scoped_credits", "not a whole number"],
+    [c => { c.currency = 123456789; }, "currency", "a number instead of text"],
+    [c => { c.tranches = {}; }, "tranches", "a list expected"],
+    [c => { delete c.promo_tranches[0].granted_at; }, "promo_tranches: granted_at", "missing"],
+    [c => { c.promo_tranches[0].remaining_amount_minor_units = -987654321; }, "promo_tranches: remaining_amount_minor_units", "negative"],
+    [c => { c.promo_tranches[0].remaining_amount_minor_units = 987654321; }, "promo_tranches: remaining_amount_minor_units", "larger than granted"],
+    [c => { c.promo_tranches[0].expires_at = "UNIQUE_FIELD_SECRET"; }, "promo_tranches: expires_at", "not a date"],
+    [c => { c.promo_tranches = Array(51).fill(c.promo_tranches[0]); }, "tranches", "too many"],
+    [c => { c.balance.credits.exponent = 3; }, "balance.credits: exponent", "unknown form"],
+    [c => { c.balance.credits.exponent = "SECRET"; }, "balance.credits: exponent", "text instead of a number"],
+  ];
+  for (const [mutate, field, problem] of cases) {
+    const f = fixture();
+    mutate(f.data[path]);
+    await assert.rejects(readConsole(f.getJSON, now, {}), error => {
+      assert.equal(error.part, "balance"); assert.equal(error.field, field); assert.equal(error.problem, problem);
+      assert.equal(error.failures[0].field, field); assert.equal(error.failures[0].problem, problem);
+      assert.doesNotMatch(JSON.stringify({field:error.field, problem:error.problem}), /UNIQUE_FIELD_SECRET|123456789|987654321/);
+      return true;
+    });
+  }
+});
+
+test("never-bought pools are named without a fabricated currency or reading", async () => {
+  const path = "/api/organizations/org-api/prepaid/credits";
+  for (const credits of [{amount:null, amount_without_scoped_credits:null, balance:{credits:null}}, {}, {amount:0, amount_without_scoped_credits:0, balance:{credits:{exponent:2,amount_minor:0}}, tranches:[], promo_tranches:[]}]) {
+    const f = fixture(), writes = [];
+    f.data[path] = credits;
+    f.data["/api/organizations/org-api/current_spend"] = {amount:null, resets_at:null};
+    const r = await readConsole(f.getJSON, now, {}, p => writes.push(p));
+    assert.deepEqual(r.noCredits, [{pool:poolHash("org-api"), name:"Example"}]);
+    assert.deepEqual(r.payloads, []); assert.deepEqual(r.failures, []); assert.deepEqual(writes, []);
+  }
+  const f = fixture();
+  f.data[path].amount = null;
+  f.data[path].amount_without_scoped_credits = null;
+  await assert.rejects(readConsole(f.getJSON, now, {}), /changed format/);
+});
+
+test("spend, organizations, workspaces and cost refusals retain their fixed field", async () => {
+  for (const [path, mutate, part, field, detail] of [
+    ["/api/organizations", f => f.data["/api/organizations"] = {}, "organizations", "organizations", "missing"],
+    ["/api/organizations/org-api/current_spend", f => f.amount = "SECRET", "spend", "amount", "text instead of a number"],
+    ["/api/organizations/org-api/current_spend", f => f.resets_at = "SECRET", "spend", "resets_at", "not a date"],
+    ["/api/console/organizations/org-api/workspaces", f => {f.data["/api/console/organizations/org-api/workspaces"] = {};}, "workspaces", "workspaces", "a list expected"],
+    ["/api/organizations/org-api/workspaces/default/usage_cost", f => f.costs[today][0].total = 123456789 * -1, "daily costs", "costs: total", "negative"],
+  ]) {
+    const f = fixture();
+    mutate(path === "/api/organizations" || path.endsWith("/workspaces") ? f : f.data[path]);
+    await assert.rejects(readConsole(f.getJSON, now, {}), e => {
+      assert.equal(e.part,part); assert.equal(e.field,field); assert.equal(e.problem,detail); return true;
+    });
+  }
+});
+
+test("one correctly read organization still posts beside a named format refusal", async () => {
+  const f = fixture(), posted=[];
+  f.data["/api/organizations"].push({uuid:"another",name:"Unreadable",capabilities:["api"]});
+  f.data["/api/organizations/another/prepaid/credits"] = {amount:5,amount_without_scoped_credits:5};
+  f.data["/api/organizations/another/current_spend"] = {amount:0,resets_at:"2026-11-01T00:00:00Z"};
+  const result=await readConsole(f.getJSON,now,{},p=>posted.push(p));
+  assert.equal(posted.length,1); assert.equal(posted[0].pool,poolHash("org-api"));
+  assert.equal(result.failures.length,1); assert.equal(result.failures[0].field,"currency"); assert.equal(result.failures[0].problem,"missing");
+});
+
+test("used-up credits are still sent as a balance of 0, so that the old balance does not stay", async () => {
+  const f = fixture(), writes = [];
+  f.data["/api/organizations/org-api/prepaid/credits"] = {amount:0, amount_without_scoped_credits:0, currency:"USD", tranches:[], promo_tranches:[]};
+  const r = await readConsole(f.getJSON, now, {}, p => writes.push(p));
+  assert.equal(r.noCredits, undefined);
+  assert.equal(r.payloads.length, 1);
+  assert.equal(writes[0].balance, 0);
+});

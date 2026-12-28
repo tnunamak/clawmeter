@@ -311,9 +311,28 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 			result.Resets = summary
 		} else if r.URL.Path == "/v1/status" {
 			var payload struct {
-				Status string `json:"status"`
+				Status   string          `json:"status"`
+				Failures json.RawMessage `json:"failures"`
 			}
-			if decoder.Decode(&payload) != nil || decoder.Decode(&trailing) != io.EOF || payload.Status != "signed_out" {
+			if decoder.Decode(&payload) != nil || decoder.Decode(&trailing) != io.EOF {
+				http.Error(w, "invalid status", http.StatusBadRequest)
+				return
+			}
+			if payload.Status == "unread" {
+				entries, err := decodeUnread(payload.Failures, now, true)
+				if err != nil {
+					http.Error(w, "invalid status", http.StatusBadRequest)
+					return
+				}
+				if writeUnread(entries) != nil {
+					http.Error(w, msgSaveFailed, http.StatusInternalServerError)
+					return
+				}
+				// A diagnostic is not a reading and must not refresh its observation.
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if payload.Status != "signed_out" || payload.Failures != nil {
 				http.Error(w, "invalid status", http.StatusBadRequest)
 				return
 			}
@@ -364,6 +383,8 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 				http.Error(w, msgSaveFailed, http.StatusInternalServerError)
 				return
 			}
+			// Do not make a real reading fail because an optional diagnostic could not be cleared.
+			_ = clearUnread(pool.Pool, pool.ObservedAt)
 		}
 		acknowledgeSavedReading(w)
 		if saved != nil {

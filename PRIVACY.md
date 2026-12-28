@@ -63,6 +63,8 @@ By default, successful quota refreshes are also appended to `history/usage-YYYY-
 
 API credit pool snapshots are also stored in the user cache directory as `claude-api-credits-<first 16 hex characters of the pool hash>.json`. They include organization name, currency, balance, credit grants and expiry, month and daily spend, observation time, plan name, and monthly credit. The pool identity is an unsalted SHA-256 hash of `clawmeter-api-pool` plus the organization ID; a plan link uses a salted hash. Neither stores the raw organization ID or browser cookies.
 
+The optional extension unread-status file `claude-api-unread.json` keeps up to 20 hashed pool IDs, fixed parser field/problem words and observation times, not answer values, account names or credentials; a later good reading clears its entry.
+
 The announced-reset feed reading is stored as `codex-reset-feed.json` in the cache directory. It holds the feed's ETag, when the feed was last read, and the scheduled reset it listed. It holds no account data and no raw response.
 
 Claude reset grant snapshots are stored the same way as `claude-web-resets*.json`. They hold reset expiry times, the next monthly API credit date when there is one, the observation time, the Claude source they belong to, and a salted hash of the organization ID.
