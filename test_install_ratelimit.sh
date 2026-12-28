@@ -192,3 +192,29 @@ EOF
 else
   printf 'SKIP: PowerShell fallback test (pwsh unavailable)\n'
 fi
+
+# A failing tray package must not end the installer (Linux only).
+if [ "$(uname -s)" = Linux ]; then
+  for tool in ldconfig setsid sleep; do printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/$tool"; done
+  printf '#!/bin/sh\nexit 97\n' > "$SANDBOX/bin/apt-get"
+  cat > "$SANDBOX/bin/sudo" <<'EOF'
+#!/bin/sh
+[ "$1" = -n ] && exit 0
+printf '%s\n' "$*" >> "$MOCK_DIR/sudo-calls"
+exit "${MOCK_PACKAGE_STATUS:-0}"
+EOF
+  chmod +x "$SANDBOX/bin/"*
+  unset NO_MODIFY_PATH
+  export MOCK_API_STATUS=200 SHELL=/bin/bash
+  rm -f "$INSTALL_DIR/clawmeter"
+  MOCK_PACKAGE_STATUS=100 sh "$INSTALLER" --start > "$SANDBOX/output" 2>&1 \
+    || fail "a failed tray package ended the installer: $(cat "$SANDBOX/output")"
+  [ -x "$INSTALL_DIR/clawmeter" ] || fail 'the binary is missing after a failed tray package'
+  grep -q 'Clawmeter is installed. Only the package for the tray icon' "$SANDBOX/output" || fail 'no word that Clawmeter is installed'
+  grep -q 'then run: sudo apt-get install -y -qq libayatana-appindicator3-dev' "$SANDBOX/output" || fail 'no command to install the package by hand'
+  tail -n 1 "$SANDBOX/output" | grep -q 'Open a new terminal, then run: clawmeter setup --all' || fail 'the next step is not the last line'
+  [ "$(cat "$SANDBOX/sudo-calls")" = 'apt-get install -y -qq libayatana-appindicator3-dev' ] || fail 'another command ran with sudo'
+  if sh "$INSTALLER" --start > "$SANDBOX/output" 2>&1; then fail 'a tray that ends at once must still fail the installer'; fi
+  if grep -q 'Only the package for the tray icon' "$SANDBOX/output"; then fail 'a warning about a package that was installed'; fi
+  printf 'PASS: a failed tray package leaves Clawmeter installed and names the next step\n'
+fi

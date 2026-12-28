@@ -624,6 +624,19 @@ add_to_path() {
   fi
 }
 
+# --- Setup next step ---
+# The caller's shell will not inherit PATH changes from this installer.
+case ":${PATH}:" in
+  *":${INSTALL_DIR}:"*) setup_hint="Next, run: ${BINARY} setup --all" ;;
+  *)
+    if [ -n "$NO_MODIFY_PATH" ]; then
+      setup_hint="Add ${INSTALL_DIR} to PATH, then run: ${BINARY} setup --all"
+    else
+      setup_hint="Open a new terminal, then run: ${BINARY} setup --all"
+    fi
+    ;;
+esac
+
 add_to_path
 
 # --- App launcher entry ---
@@ -636,21 +649,30 @@ install_app_launcher
 # invokes sudo. Even when gated, we still require passwordless sudo so the
 # curl|sh path never hangs on a password prompt.
 
+TRAY_PACKAGE_MISSING=""
 if [ "$OS" = "linux" ] \
    && { [ "$DO_START" = "1" ] || [ "$DO_AUTOSTART" = "1" ]; } \
    && ! ldconfig -p 2>/dev/null | grep -q libayatana-appindicator3; then
   if sudo -n true 2>/dev/null; then
     say "Installing tray dependency (libayatana-appindicator3)..."
+    _tray_install=""
     if command -v apt-get >/dev/null 2>&1; then
-      sudo apt-get install -y -qq libayatana-appindicator3-dev
+      _tray_install="apt-get install -y -qq libayatana-appindicator3-dev"
     elif command -v dnf >/dev/null 2>&1; then
-      sudo dnf install -y -q libayatana-appindicator3-gtk3-devel
+      _tray_install="dnf install -y -q libayatana-appindicator3-gtk3-devel"
     elif command -v pacman >/dev/null 2>&1; then
-      sudo pacman -S --noconfirm libayatana-appindicator
+      _tray_install="pacman -S --noconfirm libayatana-appindicator"
     elif command -v zypper >/dev/null 2>&1; then
-      sudo zypper install -y libayatana-appindicator3-devel
+      _tray_install="zypper install -y libayatana-appindicator3-devel"
     elif command -v apk >/dev/null 2>&1; then
-      sudo apk add libayatana-appindicator-dev
+      _tray_install="apk add libayatana-appindicator-dev"
+    fi
+    # Clawmeter itself is installed by now: a failure here must not end the installer.
+    # shellcheck disable=SC2086 # fixed words, split on purpose
+    if [ -n "$_tray_install" ] && ! sudo $_tray_install; then
+      TRAY_PACKAGE_MISSING=1
+      warn "Clawmeter is installed. Only the package for the tray icon could not be installed."
+      warn "To try again, update your package lists, then run: sudo $_tray_install"
     fi
   else
     warn "libayatana-appindicator3 not found (needed for tray icon)"
@@ -686,7 +708,9 @@ if [ "$DO_START" = "1" ]; then
     err "tray exited after launch"
     err "try running '${INSTALL_DIR}/${BINARY} tray' from a terminal to see the error"
     err "startup log: ${_tray_log}"
-    exit 1
+    say "$setup_hint"
+    [ -n "$TRAY_PACKAGE_MISSING" ] || exit 1
+    exit 0
   fi
 fi
 
@@ -699,3 +723,5 @@ if [ "$DO_START" != "1" ] && [ "$DO_AUTOSTART" != "1" ]; then
 elif [ "$DO_START" = "1" ] && [ "$DO_AUTOSTART" != "1" ]; then
   say "Launch-at-login is NOT enabled. Run '${BINARY} tray --install' or re-run with --autostart to enable it."
 fi
+
+say "$setup_hint"

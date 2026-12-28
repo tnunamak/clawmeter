@@ -1,0 +1,28 @@
+package cli
+
+import (
+	"io"
+	"testing"
+	"time"
+)
+
+func TestStatuslineInputWithin(t *testing.T) {
+	reader, writer := io.Pipe()
+	go func() {
+		for _, piece := range []string{`{"rate`, `_limits":`, `{}}`} {
+			_, _ = writer.Write([]byte(piece))
+		}
+		_ = writer.Close()
+	}()
+	if got := string(ReadStatuslineInputWithin(reader, time.Minute)); got != `{"rate_limits":{}}` {
+		t.Fatalf("payload in pieces: %q", got)
+	}
+	silent, hold := io.Pipe()
+	defer hold.Close()
+	if got := ReadStatuslineInputWithin(silent, time.Millisecond); got != nil {
+		t.Fatalf("silent pipe gave %q", got)
+	}
+	if ReadStatuslineInputWithin(nil, time.Minute) != nil {
+		t.Fatal("no input must give nothing")
+	}
+}
