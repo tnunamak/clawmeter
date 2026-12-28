@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -62,11 +64,11 @@ func setupTmuxIntegration(dryRun bool) integrationResult {
 	if backup != "" {
 		fmt.Printf("tmux backup: %s\n", backup)
 	}
-	if err := exec.Command("tmux", "set", "-g", "status-right", next).Run(); err != nil {
+	if _, err := runTmux("set", "-g", "status-right", next); err != nil {
 		return integrationResult{Name: "tmux", Status: "error", Detail: fmt.Sprintf("set status-right: %v", err)}
 	}
 	detail := "prepended clawmeter statusline"
-	if err := exec.Command("tmux", "refresh-client", "-S").Run(); err != nil {
+	if _, err := runTmux("refresh-client", "-S"); err != nil {
 		detail += fmt.Sprintf("; refresh warning: %v", err)
 	}
 	return integrationResult{Name: "tmux", Status: "installed", Detail: detail, Changed: true}
@@ -177,7 +179,7 @@ func setupClaudeStatuslineAt(path string, dryRun, force bool) integrationResult 
 	}
 	next, changed, err := mergeClaudeStatusLine(data, force)
 	if err != nil {
-		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}
+		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: path + ": " + err.Error()}
 	}
 	if !changed {
 		if hasCustomClaudeStatusLine(data) {
@@ -220,8 +222,52 @@ func resolveClaudeSettingsTarget(path string) (string, error) {
 	return "", fmt.Errorf("resolve Claude settings: %w", err)
 }
 
+// A status-right counts as installed only when a #( ) command in it runs
+// clawmeter statusline. Plain text with those words runs nothing. The
+// command may have a path, quotes, options after it, or sit inside a
+// longer command.
+var tmuxStatuslinePattern = regexp.MustCompile(`(?:^|[\s;&|(` + "`" + `])(?:[A-Za-z_][A-Za-z0-9_]*=\S+\s+)*["']?(?:[^\s"']*/)?clawmeter(?:\.exe)?["']?\s+statusline(?:\s|$|["';|&)])`)
+
+func tmuxStatusRightRunsClawmeter(statusRight string) bool {
+	for {
+		start := strings.Index(statusRight, "#(")
+		if start < 0 {
+			return false
+		}
+		rest := statusRight[start+2:]
+		depth, quote, end := 1, byte(0), -1
+		for i := 0; i < len(rest); i++ {
+			switch c := rest[i]; {
+			case quote != 0:
+				if c == quote {
+					quote = 0
+				}
+			case c == '"' || c == '\'':
+				quote = c
+			case c == '(':
+				depth++
+			case c == ')':
+				depth--
+				if depth == 0 {
+					end = i
+				}
+			}
+			if end >= 0 {
+				break
+			}
+		}
+		if end < 0 {
+			return false
+		}
+		if tmuxStatuslinePattern.MatchString(rest[:end]) {
+			return true
+		}
+		statusRight = rest[end+1:]
+	}
+}
+
 func tmuxStatusRightWithClawmeter(existing string) (string, bool) {
-	if strings.Contains(existing, clawmeterStatuslineCommand) {
+	if tmuxStatusRightRunsClawmeter(existing) {
 		return existing, false
 	}
 	prefix := "#[fg=#9ece6a]#(" + clawmeterStatuslineCommand + ") #[fg=#565f89]| "
@@ -229,11 +275,34 @@ func tmuxStatusRightWithClawmeter(existing string) (string, bool) {
 }
 
 func tmuxStatusRight() (string, error) {
-	out, err := exec.Command("tmux", "show", "-gqv", "status-right").Output()
+	out, err := runTmux("show", "-gqv", "status-right")
 	if err != nil {
 		return "", fmt.Errorf("read tmux status-right: %w", err)
 	}
 	return strings.TrimRight(string(out), "\r\n"), nil
+}
+
+// How long a tmux call may take. A tmux server that no longer answers
+// must not hang setup or doctor for ever.
+var tmuxTimeout = 5 * time.Second
+
+func runTmux(args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "tmux", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if ctx.Err() == context.DeadlineExceeded {
+		return nil, fmt.Errorf("tmux did not answer within %s", tmuxTimeout)
+	}
+	if err != nil {
+		if message := strings.TrimSpace(stderr.String()); message != "" {
+			return nil, fmt.Errorf("%w: %s", err, message)
+		}
+		return nil, err
+	}
+	return out, nil
 }
 
 func backupTmuxStatusRight(current string) (string, error) {
@@ -354,10 +423,26 @@ func backupFile(path, suffix string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	backup := fmt.Sprintf("%s.%s.%s", path, suffix, time.Now().Format("20060102150405"))
-	file, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return "", err
+	// The name keeps its start and date. A second backup in the same
+	// second takes the next free name instead of failing, and an
+	// existing copy is never overwritten.
+	base := fmt.Sprintf("%s.%s.%s", path, suffix, time.Now().Format("20060102150405"))
+	backup := base
+	var file *os.File
+	for attempt := 2; ; attempt++ {
+		var err error
+		file, err = os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return "", err
+		}
+		if info, statErr := os.Stat(backup); statErr == nil && info.IsDir() {
+			// A folder in the way is not an earlier copy.
+			return "", err
+		}
+		backup = fmt.Sprintf("%s-%d", base, attempt)
 	}
 	if _, err := file.Write(data); err != nil {
 		file.Close()
@@ -385,7 +470,7 @@ func tmuxIntegrationStatus() integrationResult {
 	if err != nil {
 		return integrationResult{Name: "tmux", Status: "error", Detail: err.Error()}
 	}
-	if strings.Contains(current, clawmeterStatuslineCommand) {
+	if tmuxStatusRightRunsClawmeter(current) {
 		return integrationResult{Name: "tmux", Status: "installed", Detail: "status-right includes clawmeter"}
 	}
 	return integrationResult{Name: "tmux", Status: "available", Detail: "run clawmeter setup --tmux"}
@@ -405,9 +490,14 @@ func claudeStatuslineStatus() integrationResult {
 	}
 	_, changed, err := mergeClaudeStatusLine(data, false)
 	if err != nil {
-		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: err.Error()}
+		return integrationResult{Name: "Claude Code statusline", Status: "error", Detail: path + ": " + err.Error()}
 	}
-	if !changed && !hasCustomClaudeStatusLine(data) {
+	if !changed && hasCustomClaudeStatusLine(data) {
+		// Setup leaves this form alone, so doctor says the same instead
+		// of sending the person to setup and back.
+		return integrationResult{Name: "Claude Code statusline", Status: "skipped", Detail: path + "; unsupported statusLine left unchanged"}
+	}
+	if !changed {
 		return integrationResult{Name: "Claude Code statusline", Status: "installed", Detail: path}
 	}
 	return integrationResult{Name: "Claude Code statusline", Status: "available", Detail: "run clawmeter setup --claude-statusline"}

@@ -389,6 +389,10 @@ func trayCmd(args []string) int {
 	install := fs.Bool("install", false, "enable launch at login")
 	uninstall := fs.Bool("uninstall", false, "disable launch at login")
 	fs.Parse(args)
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "clawmeter: tray does not take %q\n", fs.Arg(0))
+		return 2
+	}
 	if *install && *uninstall {
 		fmt.Fprintln(os.Stderr, "clawmeter: use either --install or --uninstall, not both")
 		return 1

@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const validHubKey = "0123456789abcdef0123456789abcdef"
@@ -185,5 +189,32 @@ func TestListenAddressSpellsLocalhostAsALoopbackIP(t *testing.T) {
 		if in == "localhost:8318" && !isLoopbackAddress(listenAddress(in)) {
 			t.Error("localhost is not accepted after normalization")
 		}
+	}
+}
+
+func TestHubCmdPrintsTheAddressItReallyListensOn(t *testing.T) {
+	const child = "CLAWMETER_TEST_RUN_HUB"
+	if os.Getenv(child) == "1" {
+		os.Exit(hubCmd([]string{"--listen", "127.0.0.1:0"}))
+	}
+	// The hub serves until it is stopped, so it runs as its own process.
+	home := t.TempDir()
+	hub := exec.Command(os.Args[0], "-test.run=^TestHubCmdPrintsTheAddressItReallyListensOn$")
+	hub.Env = append(os.Environ(), child+"=1", "HOME="+home,
+		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"), hubKeyEnv+"="+validHubKey)
+	stderr, err := hub.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Start(); err != nil {
+		t.Fatal(err)
+	}
+	stop := time.AfterFunc(20*time.Second, func() { _ = hub.Process.Kill() })
+	defer stop.Stop()
+	line, _ := bufio.NewReader(stderr).ReadString('\n')
+	_ = hub.Process.Kill()
+	_ = hub.Wait()
+	if !strings.Contains(line, "listening on http://127.0.0.1:") || strings.Contains(line, "127.0.0.1:0") {
+		t.Fatalf("hub printed the wrong address: %q", line)
 	}
 }

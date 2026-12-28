@@ -688,8 +688,12 @@ if [ "$OS" = "linux" ] \
     warn "Install it with: ${_sudo}$_tray_install"
   else
     say "Installing tray dependency (libayatana-appindicator3)..."
+    # Read from /dev/null so the package command cannot swallow the rest
+    # of this script when it is piped in. No password is asked here: this
+    # point is only reached with passwordless sudo or as root, and sudo
+    # asks on the terminal, not on standard input.
     # shellcheck disable=SC2086 # fixed words, split on purpose
-    if ! $_sudo $_tray_install; then
+    if ! $_sudo $_tray_install </dev/null; then
       TRAY_PACKAGE_MISSING=1
       warn "Clawmeter is installed. Only the package for the tray icon could not be installed."
       warn "To try again, update your package lists, then run: ${_sudo}$_tray_install"
