@@ -159,13 +159,20 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
         // matched, so only the pace lags; the balance and spend stay current.
         entry = { ...entry, at: observedTime };
       } else {
-        continue;
+        // No costs have matched yet. Say so for this organization instead
+        // of passing over it, so it is not reported as missing.
+        throw new Error(name + ": the daily costs do not match the spend yet. It will be tried again by itself.");
       }
       // Only hashed pool IDs and aggregate costs survive worker restarts.
       cache[pool] = entry;
     }
     if (!Number.isFinite(entry.reconciledAt) || entry.reconciledAt > observedTime ||
-        observedTime - entry.reconciledAt > retainedCostAge) continue;
+        observedTime - entry.reconciledAt > retainedCostAge) {
+      // The last costs that matched are too old to show. Say so for this
+      // organization instead of passing over it, so it is not reported as
+      // missing.
+      throw new Error(name + ": the daily costs do not match the spend yet. It will be tried again by itself.");
+    }
     const payload = { pool, observed_at: observedAt, name,
       currency: credits.currency.toUpperCase(), balance, grants, month_spend: spend.amount,
       month_resets_at: spend.resets_at, daily: entry.daily, link };

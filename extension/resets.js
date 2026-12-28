@@ -4,6 +4,8 @@ const claudeOrigin = "https://claude.ai";
 // The Console's plan renewal date changes monthly, so each organization's
 // link state is read at most once an hour.
 const linkStateTTL = 60 * 60 * 1000;
+// After a failed renewal request, try again this soon instead of an hour.
+const linkStateRetry = 5 * 60 * 1000;
 
 // readResets reads promotional reset grants for each claude.ai organization in
 // the signed-in session and posts one payload per organization. The receiver
@@ -39,7 +41,14 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
       const state = await request(`/api/quirky-lollipop/link-state?organization_uuid=${encodeURIComponent(id)}`);
       if (state?.status === "linked" && timestamp(state.next_grant_at)) next = new Date(Date.parse(state.next_grant_at)).toISOString();
     } catch {
-      next = null;
+      // A failed request is tried again after five minutes, and the date
+      // known before stays in use until then. Dating the entry back by the
+      // rest of the hour keeps the saved { at, next } shape: a version that
+      // only knows the hour also retries then and shows the same date
+      // meanwhile, and entries it saved are read the same way here.
+      next = cached?.next ?? null;
+      links.set(id, { at: at - (linkStateTTL - linkStateRetry), next });
+      return next;
     }
     links.set(id, { at, next });
     return next;
