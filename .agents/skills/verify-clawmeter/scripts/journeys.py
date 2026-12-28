@@ -3,6 +3,7 @@
 Expected values come from the invented accounts and from the README, never from the
 program's own output. A journey first does the thing, then looks at the result.
 """
+import base64
 import datetime
 import json
 import pathlib
@@ -87,7 +88,7 @@ def forecast(j):
             "no wild forecast ten seconds into a window", early["forecast"])
 
 
-@journey("schema same-numbers agent-summary agent-names-the-worst tool-with-a-problem")
+@journey("schema same-numbers agent-summary agent-names-the-worst future-reading-marked agent-one-missing agent-both-missing tool-with-a-problem")
 def programs_read_it(j):
     import jsonschema
     validator = jsonschema.Draft202012Validator(json.loads((ROOT / "docs/schemas/status-v1.schema.json").read_text()))
@@ -101,6 +102,33 @@ def programs_read_it(j):
     j.has("agent-summary", agent, "Claude 5h(current=40%,projected_at_reset=80%", "Claude 7d All(current=30%",
           "Codex 5h(current=20%", "Codex 7d(current=60%,projected_at_reset=120%")
     j.has("agent-names-the-worst", agent, "worst=Codex 7d;", "status=at_risk", "runs_out_early_by=1d4h")
+    # Another reading has refreshed the cache, but this reading's clock is ahead.
+    path = c.home / ".cache/clawmeter/usage.json"
+    saved = path.read_text()
+    entry = json.loads(saved)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    entry["fetched_at"] = now.isoformat()
+    entry["provider_data"]["openai"]["fetched_at"] = (now + datetime.timedelta(hours=1)).isoformat()
+    try:
+        path.write_text(json.dumps(entry))
+        future = json.loads(c.run("--json").stdout)["providers"]["openai"]
+    finally:
+        path.write_text(saved)
+    j.check("future-reading-marked", future["usage"].get("stale") is True
+            and future["view"]["reading"]["state"] == "stale"
+            and {w["name"]: w["used"] for w in future["view"]["windows"]} == {"5h": 20, "7d": 60},
+            "the invented 20% and 60% readings marked stale, not fresh", future["view"]["reading"])
+    # Two more computers: the person switched the tools on, and one service, or both, cannot be read.
+    one, both = j.computer(), j.computer()
+    for computer in (one, both):
+        computer.run("providers", "enable", "claude")
+        computer.run("providers", "enable", "openai")
+    one.sign_in_claude()
+    one.sign_in_codex(program=False).answer = 503
+    both.sign_in_claude().answer = 503
+    both.sign_in_codex(program=False).answer = 503
+    j.has("agent-one-missing", one.run("--agent").stdout, "Claude 5h(current=40%", "unavailable=[Codex(state=error")
+    j.has("agent-both-missing", both.run("--agent").stdout, "Quota: no active quota data", "unavailable=[", "Claude(state=error", "Codex(state=error")
     c.later(15)
     codex.answer = 503
     broken = c.run("--json").stdout
@@ -235,7 +263,19 @@ def settings(j):
     j.has("other-lines-kept", c.run("config", "show").stdout, "Poll interval: 600", "Warning threshold: 70%")
 
 
-@journey("dry-run-changes-nothing installed own-settings-kept twice own-line-still-shown shows-the-worst asks-nothing "
+def linked_settings_kept(path, target, relative, original):
+    """The person's same link still points to their settings, now with our hook."""
+    expected = json.loads(json.dumps(original))
+    expected["statusLine"]["command"] = "clawmeter statusline --chain=" + base64.urlsafe_b64encode(
+        original["statusLine"]["command"].encode()).decode().rstrip("=")
+    try:
+        return (path.is_symlink() and path.readlink() == relative
+                and json.loads(target.read_text()) == expected)
+    except (OSError, ValueError):
+        return False
+
+
+@journey("dry-run-changes-nothing installed own-settings-kept linked-settings-kept twice own-line-still-shown shows-the-worst asks-nothing "
          "claude-code-feeds-it damaged-settings-left-alone no-numbers-yet")
 def statusline_in_claude_code(j):
     c = j.computer()
@@ -244,7 +284,11 @@ def statusline_in_claude_code(j):
     j.has("no-numbers-yet", c.run("statusline").stdout, "no quota data", lacks=["%"])
     c.run("--plain")
     path = c.home / "work/settings.json"
-    path.write_text('{"model": "opus", "statusLine": {"type": "command", "command": "echo my own line"}}')
+    relative = pathlib.Path("../shared-settings.json")
+    target = path.parent / relative
+    original = {"model": "opus", "statusLine": {"type": "command", "command": "echo my own line"}}
+    target.write_text(json.dumps(original))
+    path.symlink_to(relative)
     before = path.read_text()
     c.run("setup", "--claude-statusline", "--dry-run")
     j.check("dry-run-changes-nothing", path.read_text() == before, before, path.read_text())
@@ -253,6 +297,8 @@ def statusline_in_claude_code(j):
     command = settings.get("statusLine", {}).get("command", "")
     j.check("installed", done.returncode == 0 and "statusline" in command and "installed" in done.stdout, "clawmeter in statusLine", done.stdout + command)
     j.check("own-settings-kept", settings.get("model") == "opus", "the other settings as before", settings)
+    j.check("linked-settings-kept", linked_settings_kept(path, target, relative, original),
+            "the same link and the real settings updated", f"link kept: {path.is_symlink()}; real settings: {target.read_text()}")
     again = c.run("setup", "--claude-statusline")
     j.check("twice", json.loads(path.read_text()) == settings and "ok" in again.stdout, "no second change", again.stdout)
 
@@ -597,7 +643,7 @@ def tray_when_things_change(j):
     j.has("second-account", d.words(), "Work", "40% used", "97% used")
 
 
-@journey("old-numbers-stay says-how-old back-at-one-click", needs=TRAY)
+@journey("old-numbers-stay says-how-old unknown-reading-time back-at-one-click", needs=TRAY)
 def tray_after_an_outage(j):
     """A tool cannot be read for a while; the person keeps clicking, and it comes back."""
     c = j.computer()
@@ -614,6 +660,26 @@ def tray_after_an_outage(j):
     d.keep("tray-outage.txt")
     j.has("old-numbers-stay", words, "20% used", "60% used")
     j.check("says-how-old", len(re.findall(r"\(as of \d\d:\d\d\)", words)) == 2, "both rows with the time of their reading", words)
+    # Reopen the tray during the same outage, with a retained reading whose
+    # timestamp was never recorded. Only the private synthetic usage cache
+    # changes; its numbers and the rest of its record remain as before.
+    d.click("Quit")
+    if not soon(lambda: d.tray.poll() == 0, 20):
+        raise RuntimeError("the tray did not quit")
+    cache = c.home / ".cache/clawmeter/usage.json"
+    kept = json.loads(cache.read_text())
+    zero = "0001-01-01T00:00:00Z"
+    kept["fetched_at"] = zero
+    for reading in kept["provider_data"].values():
+        reading["fetched_at"] = reading["polled_at"] = zero
+        reading["stale"] = True
+        for window in reading.get("windows") or []:
+            window["observed_at"] = zero
+    cache.write_text(json.dumps(kept))
+    d.start_tray()
+    soon(lambda: "Usage reading is old (time unknown)" in d.words(), 15)
+    words = d.words()
+    j.has("unknown-reading-time", words, "20% used", "60% used", "Usage reading is old (time unknown)", lacks=["Usage last read"])
     (c.bin / "away.json").unlink()
     codex.answer, codex.session = 200, 47
     c.codex_program_says(codex)
