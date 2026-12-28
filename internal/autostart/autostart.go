@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 )
 
 // IsSupported reports whether autostart is implemented for the current OS.
@@ -21,11 +22,22 @@ func IsSupported() bool {
 
 // Install enables launch-at-login for the current executable.
 func Install() error {
+	if err := installUserError(runtime.GOOS, os.Getuid()); err != nil {
+		return err
+	}
 	bin, err := execPath()
 	if err != nil {
 		return err
 	}
 	return install(bin)
+}
+
+// A launch agent belongs to the desktop login, not root's home directory.
+func installUserError(goos string, uid int) error {
+	if goos == "darwin" && uid == 0 {
+		return errors.New("run clawmeter tray --install as the logged-in desktop user, without sudo")
+	}
+	return nil
 }
 
 // IsInstalled reports whether the autostart entry currently exists.
