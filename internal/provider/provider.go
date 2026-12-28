@@ -1411,7 +1411,9 @@ func (g *FailureGate) ShouldSurfaceError(name string, hasPriorData bool) bool {
 			b = maxBackoff
 		}
 		g.backoffs[name] = b
-		g.nextPoll[name] = time.Now().Add(b)
+		// Wall clock only: the monotonic clock stops during sleep, so the
+		// wait would go on after waking.
+		g.nextPoll[name] = time.Now().Round(0).Add(b)
 	}
 
 	if hasPriorData && g.streaks[name] == 1 {
@@ -1426,7 +1428,9 @@ func (g *FailureGate) InBackoff(name string) bool {
 	if !ok {
 		return false
 	}
-	return time.Now().Before(t)
+	// A wait longer than the longest one means the clock was set back.
+	left := t.Sub(time.Now())
+	return left > 0 && left <= maxBackoff
 }
 
 // MultiFetchResult contains results from fetching multiple providers.
