@@ -16,6 +16,10 @@ if [[ $# -lt 1 || $# -gt 2 ]]; then
 fi
 
 tag="$1"
+if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "The tag must look like v1.2.3, not: ${tag}" >&2
+  exit 2
+fi
 version="${tag#v}"
 mode="${2:-setup}"
 

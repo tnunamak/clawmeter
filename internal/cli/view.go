@@ -289,8 +289,12 @@ func (v outputView) agentUnavailable() []string {
 			continue
 		}
 		fields := "state=" + string(acct.Reading.State)
-		if acct.Reading.Reason != "" {
-			fields += fmt.Sprintf(",reason=%q", acct.Reading.Reason)
+		reason := acct.Reading.Reason
+		if reason == "" && acct.Reading.State == view.ReadingExpired {
+			reason = "login expired"
+		}
+		if reason != "" {
+			fields += fmt.Sprintf(",reason=%q", reason)
 		}
 		out = append(out, fmt.Sprintf("%s(%s)", acct.Label, fields))
 	}

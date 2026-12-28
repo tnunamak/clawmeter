@@ -99,6 +99,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+[[ "$MIN_AVAILABLE_GIB" =~ ^(0|[1-9][0-9]{0,5})$ ]] || die "min-available-gib must be a whole number of GiB, such as 24"
 [[ "$BOOT_WAIT" =~ ^[1-9][0-9]{0,8}$ ]] || die "boot-wait must be a positive integer"
 [[ "$PROBE_INTERVAL" =~ ^[1-9][0-9]{0,8}$ ]] || die "probe-interval must be a positive integer"
 

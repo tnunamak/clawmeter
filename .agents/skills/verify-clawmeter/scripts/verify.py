@@ -259,7 +259,8 @@ def main():
     if args.inside:
         inside(args.journey[0], evidence)
         return 0
-    if evidence == pathlib.Path.home() or evidence in pathlib.Path.home().parents:
+    home = pathlib.Path.home().resolve()
+    if evidence == home or evidence in home.parents:
         print("BLOCKED the evidence folder is the one place that a journey can write to: choose a folder of its own")
         return 2
     if not (ROOT / "clawmeter").is_file():

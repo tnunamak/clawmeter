@@ -93,6 +93,15 @@ exit "$rc"
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(f"{option[2:]} must be a positive integer", result.stderr)
 
+    def test_a_headroom_that_is_no_whole_number_is_rejected_before_setup(self):
+        options = SOURCE.split('\nREPO="$(repo_root)"', 1)[0]
+        for value in ("24G", "-1", "1.5", "99999999999999999999"):
+            with self.subTest(value=value):
+                result = run(options, "--min-available-gib", value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("min-available-gib must be a whole number", result.stderr)
+        self.assertEqual(run(options, "--min-available-gib", "0").returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
