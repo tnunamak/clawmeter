@@ -66,6 +66,8 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
   // Each organization's name and what Clawmeter did with its reading, for
   // the popup.
   const accounts = [];
+  // The organizations that answered and have no reset grants.
+  const without = [];
   const seen = new Set();
   let failure = null;
   for (const organization of organizations) {
@@ -90,8 +92,9 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
       if (!usage || typeof usage !== "object" || Array.isArray(usage)) changed();
       const resets = usage?.cedar_ember;
       if (resets == null) {
-        read.add(id);
-        accounts.push({ name, resets: 0, fableResets: 0 });
+        // Another member of the organization, signed in elsewhere, may have
+        // some, so it does not count as read.
+        without.push(id);
         continue;
       }
       const offered = resets.eligible === false ? [] : resets.grants;
@@ -129,10 +132,10 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
   }
   // With no organization read, the whole poll failed. The error still says
   // which organizations failed.
-  if (failure && !accounts.some(account => !account.error)) {
+  if (failure && !payloads.length && !without.length) {
     throw Object.assign(failure && typeof failure.message === "string" ? failure : new Error("Unknown error"), { failures: accounts.filter(account => account.error) });
   }
-  return { status: "ok", payloads, accounts };
+  return { status: "ok", payloads, accounts, without };
 }
 
 // The fields of claude.ai's Duet bonus object that Clawmeter reads. Only

@@ -58,10 +58,9 @@ async function registerOpenAICollectors() {
 // page's observer is still there and hands its readings to the new relay.
 async function reconnectOpenAI() {
   if (!await openAIEnabled()) return;
-  for (const tab of await chrome.tabs.query({ url: openAIMatches[0] })) {
-    if (tab.discarded) continue;
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["openai-relay.js"] }).catch(() => {});
-  }
+  const tabs = await chrome.tabs.query({ url: openAIMatches[0] });
+  await Promise.allSettled(tabs.filter(tab => !tab.discarded)
+    .map(tab => chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["openai-relay.js"] })));
 }
 
 async function receiveOpenAI(receipt, sender) {
@@ -365,7 +364,8 @@ async function check() {
   if (resetsRead.length || failures.length) {
     const accounts = resetsRead.flatMap(result => result.accounts || []);
     status.claude = { state: "ok", unchecked: resets.unavailable, accounts: [...accounts.filter(account => !account.error),
-      ...failed([...accounts.filter(account => account.error), ...failures], "organization", resetOrganizations),
+      ...failed([...accounts.filter(account => account.error), ...failures], "organization",
+        [...resetOrganizations, ...resetsRead.flatMap(result => result.without || [])]),
       ...resets.results.filter(result => result.error && !result.error.failures).map(result => ({ name: "A claude.ai tab", ...problem(result.error) }))] };
   } else if (!resets.tabs) {
     status.claude = { state: "no_tab" };

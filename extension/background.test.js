@@ -1194,14 +1194,29 @@ test("a page instead of data leaves nothing of itself in the status", async () =
   assert.deepEqual(w.sessions.at(-1).status.console, { state: "error", error: "Unreadable answer", part: "organizations" });
 });
 
-test('a recovered no-reset account is read exactly once across two tabs', async () => {
-  const {readResets}=require('./resets.js');
-  const w=worker(async()=>({status:'ok',payloads:[]}),undefined,readResets,{
-    tabs:[{id:1},{id:2}],executeScript:async({target,args:[url]})=>[{result:url.endsWith('/api/organizations')?
-      {status:200,body:[{uuid:'team',name:'Team'}]}:target.tabId===1?{status:500,body:null}:{status:200,body:{}}}]
-  });
-  await vm.runInContext('poll()',w.context);
-  assert.deepEqual(w.sessions.at(-1).status.claude.accounts,[{name:'Team',resets:0,fableResets:0}]);
+test("an account without resets that one tab could read is not listed as failed", async () => {
+  const { readResets } = require("./resets.js");
+  const w = worker(async () => ({ status: "ok", payloads: [], failures: [] }), undefined, readResets, {
+    tabs: [{ id: 1 }, { id: 2 }], executeScript: async ({ target, args: [url] }) => [{ result: url.endsWith("/api/organizations")
+      ? { status: 200, body: [{ uuid: "team", name: "Team" }] } : target.tabId === 1 ? { status: 500, body: null } : { status: 200, body: {} } }] });
+  await vm.runInContext("poll()", w.context);
+  assert.deepEqual(w.sessions.at(-1).status.claude, { state: "ok", unchecked: 0, accounts: [] });
+});
+
+test("a second member's resets and Duet bonus are read when the first member has none", async () => {
+  const { readResets } = require("./resets.js");
+  const sent = [];
+  const grant = { resets_left: 2, starts_at: "2026-01-01T00:00:00Z", ends_at: "2099-01-01T00:00:00Z", paused: false };
+  const w = worker(async () => ({ status: "ok", payloads: [], failures: [] }), async (url, options) => {
+    if (options?.body) sent.push([new URL(url).pathname, JSON.parse(options.body)]);
+    return { ok: true, status: 204, headers: new Headers() };
+  }, readResets, { tabs: [{ id: 1 }, { id: 2 }], executeScript: async ({ target, args: [url] }) => [{ result: url.endsWith("/api/organizations")
+    ? { status: 200, body: [{ uuid: "team", name: "Team" }] } : url.includes("link-state") ? { status: 404, body: null }
+      : { status: 200, body: target.tabId === 1 ? {} : { cedar_ember: { grants: [grant] }, maple_sundial: { state: "live" } } } }] });
+  await vm.runInContext("poll()", w.context);
+  assert.deepEqual(w.sessions.at(-1).status.claude.accounts.map(account => [account.name, account.resets]), [["Team", 2]]);
+  assert.equal(sent.filter(([path]) => path === "/v1/resets").length, 1);
+  assert.deepEqual(sent.filter(([path]) => path === "/v1/duet-bonus").map(([, body]) => body.bonus), [null, { state: "live" }]);
 });
 
 test('tab provider transport returns fixed reason for a redirect or non-JSON without raw data',async()=>{
@@ -1270,7 +1285,7 @@ test('four-tab popup matrix: each known account has one value or fixed reason, o
       if(id==='bad'&&endpoint===part&&site===(claude?'claude':'console')&&(!recover||tab!==(claude?2:4))){
         return typeof reason==='number'?{status:reason,body:null}:reason==='Tab did not answer'?{unavailable:true}:{reason};
       }
-      if(endpoint==='usage')return {status:200,body:{}};
+      if(endpoint==='usage')return {status:200,body:{cedar_ember:{grants:[]}}};
       if(endpoint==='prepaid/credits')return {status:200,body:{amount:100,amount_without_scoped_credits:100,currency:'usd'}};
       if(endpoint==='current_spend')return {status:200,body:{amount:0,resets_at:'2099-01-01T00:00:00Z'}};
       if(endpoint==='workspaces')return {status:200,body:[]};if(endpoint==='daily costs')return {status:200,body:{costs:{}}};
