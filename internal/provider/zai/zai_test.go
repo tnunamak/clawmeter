@@ -153,6 +153,39 @@ func TestTransformLimitsRequiresExplicitUsageEvidence(t *testing.T) {
 	}
 }
 
+func TestTransformLimitsDoesNotTreatTotalAsUsedEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		limits              []apiLimit
+		wantWindows         int
+		wantPct             float64
+		wantUsed, wantLimit int
+	}{
+		{"total only", []apiLimit{{Type: "TOKENS_LIMIT", Usage: ptr(100)}}, 0, 0, 0, 0},
+		{"reported percent", []apiLimit{{Type: "TOKENS_LIMIT", Usage: ptr(100), Percentage: intPtr(37)}}, 1, 37, 0, 0},
+		{"reported zero", []apiLimit{{Type: "TOKENS_LIMIT", Usage: ptr(100), CurrentValue: ptr(0)}}, 1, 0, 0, 100},
+		{"reported full", []apiLimit{{Type: "TOKENS_LIMIT", Usage: ptr(100), Remaining: ptr(0)}}, 1, 100, 100, 100},
+		{"good sibling", []apiLimit{{Type: "TOKENS_LIMIT", Unit: 3, Number: 5, Usage: ptr(100)}, {Type: "TOKENS_LIMIT", Unit: 6, Number: 1, Percentage: intPtr(25)}}, 1, 25, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := New(config.ProviderConfig{}).transformLimits(&apiResponse{Data: apiData{Limits: tc.limits}})
+			if len(data.Windows) != tc.wantWindows {
+				t.Fatalf("windows = %#v, want %d", data.Windows, tc.wantWindows)
+			}
+			if tc.wantWindows == 0 {
+				if data.Error == "" {
+					t.Fatal("missing usage should be reported as unknown")
+				}
+				return
+			}
+			w := data.Windows[0]
+			if data.Error != "" || w.Utilization != tc.wantPct || w.Used != tc.wantUsed || w.Limit != tc.wantLimit {
+				t.Fatalf("window = %+v, error = %q", w, data.Error)
+			}
+		})
+	}
+}
+
 func ptr(value int64) *int64 { return &value }
 func intPtr(value int) *int  { return &value }
 

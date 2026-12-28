@@ -327,10 +327,14 @@ func (p *Provider) transformLimits(resp *apiResponse) *provider.UsageData {
 		// Compute utilization
 		used, total := limitUsage(limit)
 		var usedPct float64
-		if total > 0 {
+		hasCount := limit.CurrentValue != nil || limit.Remaining != nil
+		if total > 0 && hasCount {
 			usedPct = float64(used) / float64(total) * 100
 		} else if limit.Percentage != nil {
 			usedPct = float64(*limit.Percentage)
+			if !hasCount {
+				used, total = 0, 0 // A percentage does not report an exact used count.
+			}
 		} else {
 			continue
 		}
