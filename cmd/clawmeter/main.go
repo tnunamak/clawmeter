@@ -203,6 +203,21 @@ func run() int {
 		fmt.Println("clawmeter " + Version)
 		return 0
 	case "help", "--help", "-h":
+		if len(os.Args) == 3 {
+			// Only commands that answer --help without doing anything.
+			switch os.Args[2] {
+			case "status":
+				return statusCmd([]string{"--help"})
+			case "statusline":
+				return statuslineCmd([]string{"--help"})
+			case "setup":
+				return setupCmd([]string{"--help"})
+			case "config":
+				return configCmd([]string{"--help"})
+			case "providers":
+				return providersCmd([]string{"--help"})
+			}
+		}
 		printHelp(os.Stdout)
 		return 0
 	default:
@@ -330,6 +345,10 @@ func parseHistoryDuration(value string) (time.Duration, error) {
 	return time.ParseDuration(value)
 }
 
+// How long the status line waits for its input. Claude Code writes it at once;
+// a caller that holds the pipe open and writes nothing must not hang the line.
+const statuslineInputWait = time.Second
+
 func statuslineCmd(args []string) int {
 	fs := flag.NewFlagSet("statusline", flag.ExitOnError)
 	showAll := fs.Bool("all", false, "include unavailable providers")
@@ -337,14 +356,12 @@ func statuslineCmd(args []string) int {
 	fs.Parse(args)
 	var input io.Reader
 	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice == 0 {
-		// Avoid waiting on a pipe that never publishes a complete payload.
-		_ = os.Stdin.SetReadDeadline(time.Now().Add(150 * time.Millisecond))
 		input = os.Stdin
 	}
+	payload := cli.ReadStatuslineInputWithin(input, statuslineInputWait)
 	if *chain == "" {
-		return cli.StatusLineWithInput(*showAll, input)
+		return cli.StatusLineWithInput(*showAll, bytes.NewReader(payload))
 	}
-	payload := cli.ReadStatuslineInput(input)
 	code := cli.StatusLineWithInput(*showAll, bytes.NewReader(payload))
 	if previous, ok := decodeStatuslineChain(*chain); ok {
 		runPriorStatusline(previous, payload)
@@ -472,6 +489,10 @@ func doctorCmd(args []string) int {
 
 	fmt.Println("Clawmeter doctor")
 	fmt.Println()
+	if next := doctorNextStep(); next != "" {
+		fmt.Println(next)
+		fmt.Println()
+	}
 	exitCode := providersCmd(nil)
 	fmt.Println("Integrations:")
 	for _, result := range []integrationResult{tmuxIntegrationStatus(), claudeStatuslineStatus(), browserExtensionStatus()} {
@@ -695,6 +716,33 @@ func configEnableCmd(args []string, enable bool) int {
 		}
 	}
 	return 0
+}
+
+func doctorNextStep() string {
+	cfg, err := config.Load(all.SourceValidator())
+	if err != nil {
+		return "Clawmeter cannot use its settings; the error is shown with this report. Repair the settings file or move it away, then run this again."
+	}
+	registry := newRegistry(cfg)
+	if anyProviderPolled(registry, cfg) {
+		return ""
+	}
+	for _, p := range registry.GetAll() {
+		if isUserFacingProvider(p) && strings.HasPrefix(describeProviderState(p, cfg), "enabled, setup needed") {
+			return "No service is ready yet. The list below says what an enabled service still needs. Add it, then run this again."
+		}
+	}
+	return "No service is active yet. Sign in to Claude Code or Codex, or enable a service below, then run this again."
+}
+
+// anyProviderPolled reports whether Clawmeter has a service to ask for quota.
+func anyProviderPolled(registry *provider.Registry, cfg *config.Config) bool {
+	for _, p := range registry.GetAll() {
+		if st := describeProviderState(p, cfg); isUserFacingProvider(p) && (st == "enabled" || st == "detected") {
+			return true
+		}
+	}
+	return false
 }
 
 func providersCmd(args []string) int {

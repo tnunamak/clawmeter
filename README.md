@@ -26,6 +26,10 @@ Linux:
 curl -fsSL https://raw.githubusercontent.com/tnunamak/clawmeter/main/install.sh | sh -s -- --start
 ```
 
+If the installer added its directory to your PATH, open a new terminal before running setup. If the directory is already on your PATH, continue in the same terminal.
+
+If the package for the tray icon can't be installed, Clawmeter itself still is: go on with the setup below.
+
 Windows:
 
 Download `ClawmeterSetup.exe` from the [latest release](https://github.com/tnunamak/clawmeter/releases/latest), verify it with `SHA256SUMS.txt`, then run the installer. It creates a Start Menu tray shortcut, adds `clawmeter` to your user `PATH`, and includes an uninstall entry.

@@ -1961,7 +1961,7 @@ func printOutput(output *MultiProviderOutput, jsonMode, plainMode bool, cacheEnt
 		if jsonMode {
 			output.PrintJSON(cacheEntry)
 		} else {
-			fmt.Println("no active providers")
+			fmt.Println("No service is active yet. Sign in to Claude Code or Codex, then run: clawmeter doctor")
 		}
 		return
 	}
