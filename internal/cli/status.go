@@ -228,12 +228,16 @@ func (v outputView) colorLines(i int, layout tableLayout) []string {
 		lines = appendSnapshotLines(lines, pf.Data, layout, now)
 	default:
 		rows := shownRows(acct)
-		for _, row := range rows {
+		windows := acct.ShownWindows()
+		for n, row := range rows {
 			if row.Line != "" {
 				addSpan(row.Line)
 				continue
 			}
 			cells := rowCells(row)
+			if ranged := windows[n].ForecastRangePercent(); row.Forecast != "" && ranged != "" && cellWidth(ranged) <= layout.forecast {
+				cells[4] = ranged
+			}
 			cells[0] = providerCell()
 			cells[2] = colorBar(row.Bar)
 			style := map[int]string{}
@@ -522,7 +526,7 @@ func plainWindow(w view.Window) string {
 
 // plainIndicator is a window's forecast, with its run-out note when it has one.
 func plainIndicator(w view.Window) string {
-	base, note := w.ForecastWords(), w.ExhaustionWords()
+	base, note := w.LongForecastWords(), w.ExhaustionWords()
 	if note == "" {
 		return base
 	}
@@ -651,7 +655,8 @@ func (m *MultiProviderOutput) HideUnavailable() {
 }
 
 func (m *MultiProviderOutput) PrintColor() {
-	for _, line := range m.buildView(time.Now()).colorTable() {
+	width, _, _ := term.GetSize(int(os.Stdout.Fd()))
+	for _, line := range m.buildView(time.Now()).colorTableWidth(width) {
 		fmt.Println(line)
 	}
 }
@@ -659,9 +664,14 @@ func (m *MultiProviderOutput) PrintColor() {
 // colorTable is the status table of one snapshot, one line per output line.
 // Columns are sized to the widest row of every source, so the table lines up.
 func (v outputView) colorTable() []string {
+	return v.colorTableWidth(0)
+}
+
+func (v outputView) colorTableWidth(width int) []string {
 	layout := newTableLayout()
 	hasRows := false
 	hasForecast, anyAssumed := false, false
+	maxMoneyWidth := 0
 	for _, e := range v.entries {
 		layout.provider = max(layout.provider, cellWidth(v.display(e.key)))
 		for _, row := range shownRows(v.account(e.key)) {
@@ -670,6 +680,24 @@ func (v outputView) colorTable() []string {
 			if row.Line == "" {
 				hasRows = true
 				layout.fit(rowCells(row))
+				if row.Money != "" {
+					maxMoneyWidth = max(maxMoneyWidth, cellWidth(tableGutter+row.Money))
+				}
+			}
+		}
+	}
+	// Widen the shared forecast column only for ranges that fit the terminal.
+	// A row that does not fit keeps the same single number and risk styling.
+	baseWidth := layout.provider + layout.window + meter.BarCells + 1 + layout.used + layout.resets + layout.runsOut + 6*cellWidth(tableGutter) + maxMoneyWidth
+	for _, e := range v.entries {
+		acct := v.account(e.key)
+		if len(shownRows(acct)) == 0 {
+			continue
+		}
+		for _, w := range acct.ShownWindows() {
+			needed := cellWidth(w.ForecastRangePercent())
+			if width <= 0 || baseWidth+needed <= width {
+				layout.forecast = max(layout.forecast, needed)
 			}
 		}
 	}

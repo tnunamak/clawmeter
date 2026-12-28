@@ -227,12 +227,39 @@ func (p Projection) RunOutNote() string {
 	return "out now"
 }
 
+// WholePercentRange is the display uncertainty of a whole-percent reading.
+// It does not change the projection, risk, or run-out estimate.
+func WholePercentRange(used float64, length, elapsed time.Duration) (low, high float64, ok bool) {
+	minimum := min(length/10, time.Hour)
+	if length <= 0 || elapsed <= 0 || elapsed < minimum || elapsed >= length || used <= 0 || used >= 100 || math.Trunc(used) != used || math.IsNaN(used) || math.IsInf(used, 0) {
+		return 0, 0, false
+	}
+	step := length.Seconds() / elapsed.Seconds()
+	if step <= 3 {
+		return 0, 0, false
+	}
+	projected := used / elapsed.Seconds() * length.Seconds()
+	return math.Max(used, projected-step/2), projected + step/2, true
+}
+
+// PercentRange writes a range in whole percents, rounded outward so that it
+// never claims to be narrower than it is.
+func PercentRange(low, high float64) string {
+	const slack = 1e-6 // 41.9999999 is 42
+	return fmt.Sprintf("%.0f to %.0f%%", math.Floor(low+slack), math.Ceil(high-slack))
+}
+
 // PaceLabel summarizes the projected usage at reset.
 func PaceLabel(projectedPct float64) string { return PaceLabelFor(projectedPct, false) }
 
 // PaceLabelFor is PaceLabel for a window whose length may be assumed.
 func PaceLabelFor(projectedPct float64, assumed bool) string {
-	return fmt.Sprintf("est. %s at reset (%s)", format.Percent(projectedPct), Basis(assumed))
+	return PaceLabelForPercent(format.Percent(projectedPct), assumed)
+}
+
+// PaceLabelForPercent adds the same basis to a single percentage or a display range.
+func PaceLabelForPercent(percent string, assumed bool) string {
+	return fmt.Sprintf("est. %s at reset (%s)", percent, Basis(assumed))
 }
 
 // Basis says how a forecast was made. It is the one place that adds the

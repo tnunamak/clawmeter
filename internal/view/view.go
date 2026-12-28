@@ -152,6 +152,8 @@ type Forecast struct {
 	Basis string
 	// Assumed means the window's length is an assumption, so Pct rests on it.
 	Assumed bool
+	// These describe the reading time, not the later snapshot time.
+	windowLength, elapsed time.Duration
 }
 
 // ExhaustionState says whether a window is used up, and how.
@@ -531,7 +533,7 @@ func buildWindow(in Inputs, key string, w provider.UsageWindow, usable, fresh bo
 				out.Forecast.State = ForecastStale
 			}
 		default:
-			out.Forecast = Forecast{State: ForecastKnown, Pct: proj.ProjectedPct, Basis: "average_since_reset", Assumed: w.AssumedLength}
+			out.Forecast = Forecast{State: ForecastKnown, Pct: proj.ProjectedPct, Basis: "average_since_reset", Assumed: w.AssumedLength, windowLength: length, elapsed: length - w.ResetsAt.Sub(projectionAt)}
 		}
 	}
 	if !fresh && out.Forecast.State == ForecastNone {
