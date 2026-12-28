@@ -6,5 +6,5 @@ Journeys: `browser-extension`, `free-resets`, `openai-billing-page`, and a part 
 
 - **The extension sleeps.** A browser stops its worker after half a minute, so most clicks have to wake it. `openai-billing-page` stops it before the click.
 - **The app must run** when a page is read. Without the tray the popup says so.
-- **After an update** the browser keeps the older extension until the person reloads it. The app says that.
+- **After an update** the browser runs the older extension until its next check, at most a minute. Then the extension loads the new files itself, once for each version. If that did not help, the popup says so and offers **Reload it**.
 - `later()` does not move the browser's clock, only what Clawmeter stored.

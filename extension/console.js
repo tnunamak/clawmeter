@@ -23,7 +23,9 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
   const signedAmount = value => Number.isSafeInteger(value);
   const timestamp = value => typeof value === "string" && Number.isFinite(Date.parse(value));
   const request = async (path, part) => {
-    const result = await getJSON(consoleOrigin + path);
+    let result;
+    try { result = await getJSON(consoleOrigin + path); }
+    catch (error) { throw Object.assign(error && typeof error.message === "string" ? error : new Error("Unknown error"), { part }); }
     if (result.status < 200 || result.status >= 300) {
       throw Object.assign(new Error("Claude Console request failed"), { status: result.status, part });
     }
@@ -81,6 +83,8 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
       try {
         [credits, spend] = await Promise.all([request(base + "/prepaid/credits", "balance"), request(base + "/current_spend", "spend")]);
     } catch (error) {
+      // A member who may not see the billing can do nothing about it, so
+      // the organization is passed over without a warning.
       if (error.status === 403) continue;
       throw error;
     }
@@ -90,7 +94,7 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     const promotional = (credits.promo_tranches || []).reduce((sum, tranche) => sum + tranche.remaining_amount_minor_units, 0);
     const balance = credits.amount_without_scoped_credits + promotional;
     if (!signedAmount(credits.amount) || !signedAmount(credits.amount_without_scoped_credits) || !signedAmount(balance) ||
-        typeof credits.currency !== "string" || (credits.balance?.credits && credits.balance.credits.exponent !== 2) ||
+        (typeof credits.currency !== "string" || !/^[A-Za-z]{3}$/.test(credits.currency)) || (credits.balance?.credits && credits.balance.credits.exponent !== 2) ||
         tranches.length > 50) changed("balance");
     if (Math.abs(balance - credits.amount) > Math.max(5, Math.abs(credits.amount) * 0.01)) {
       throw Object.assign(new Error("The parts of the balance do not add up"), { amounts: [balance, credits.amount], currency: credits.currency });
@@ -195,7 +199,7 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     } catch (error) {
       failures.push({ pool, name, error: String(error?.message || error), status: error?.status, part: error?.part,
         amounts: error?.amounts, currency: error?.currency });
-      first ??= error instanceof Error ? error : new Error(String(error));
+      first ??= error && typeof error.message === "string" ? error : new Error("Unknown error");
     }
   }
   // With no organization read, the whole poll failed. The error still says

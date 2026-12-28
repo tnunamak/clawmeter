@@ -87,8 +87,13 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
         throw error;
       }
       await sendDuet(usage?.maple_sundial, id, asked, postDuet);
+      if (!usage || typeof usage !== "object" || Array.isArray(usage)) changed();
       const resets = usage?.cedar_ember;
-      if (resets == null) continue;
+      if (resets == null) {
+        read.add(id);
+        accounts.push({ name, resets: 0, fableResets: 0 });
+        continue;
+      }
       const offered = resets.eligible === false ? [] : resets.grants;
       if (!Array.isArray(offered) || offered.length > 100) changed();
       const grants = [];
@@ -124,8 +129,8 @@ async function readResets(getJSON, now, post = async () => {}, read = new Set(),
   }
   // With no organization read, the whole poll failed. The error still says
   // which organizations failed.
-  if (failure && !payloads.length) {
-    throw Object.assign(failure instanceof Error ? failure : new Error(String(failure)), { failures: accounts.filter(account => account.error) });
+  if (failure && !accounts.some(account => !account.error)) {
+    throw Object.assign(failure && typeof failure.message === "string" ? failure : new Error("Unknown error"), { failures: accounts.filter(account => account.error) });
   }
   return { status: "ok", payloads, accounts };
 }

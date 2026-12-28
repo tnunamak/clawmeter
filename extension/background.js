@@ -8,13 +8,18 @@ importScripts("console.js", "resets.js");
 const build = "source";
 
 // reloadIfReplaced loads the files that a newer Clawmeter wrote, once for
-// each version: if that did not help, the popup says so.
+// each version: if that did not help, the popup says so. Once this worker is
+// the one in the folder, a version seen before may be loaded again.
 async function reloadIfReplaced() {
   try {
     const response = await fetch(chrome.runtime.getURL("background.js"), { cache: "no-store" });
     const installed = /^const build = "(\w+)";$/m.exec(await response.text())?.[1];
-    if (!installed || installed === build) return false;
+    if (!installed) return false;
     const { reloadedFor } = await chrome.storage.local.get("reloadedFor");
+    if (installed === build) {
+      if (reloadedFor) await chrome.storage.local.remove("reloadedFor");
+      return false;
+    }
     if (reloadedFor === installed) return false;
     await chrome.storage.local.set({ reloadedFor: installed });
     chrome.runtime.reload();
@@ -46,6 +51,17 @@ async function registerOpenAICollectors() {
     { id: "openai-relay", matches: openAIMatches, js: ["openai-relay.js"], runAt: "document_start", world: "ISOLATED", persistAcrossSessions: false },
     { id: "openai-observer", matches: openAIMatches, js: ["openai.js", "openai-observer.js"], runAt: "document_start", world: "MAIN", persistAcrossSessions: false },
   ]);
+}
+
+// reconnectOpenAI gives billing pages that stayed open while the extension
+// reloaded a new relay: the old one can no longer reach the extension. The
+// page's observer is still there and hands its readings to the new relay.
+async function reconnectOpenAI() {
+  if (!await openAIEnabled()) return;
+  for (const tab of await chrome.tabs.query({ url: openAIMatches[0] })) {
+    if (tab.discarded) continue;
+    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["openai-relay.js"] }).catch(() => {});
+  }
 }
 
 async function receiveOpenAI(receipt, sender) {
@@ -80,7 +96,7 @@ async function request(url, options, read) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 20000);
   try {
-    const response = await fetch(url, { ...options, redirect: "error", signal: controller.signal });
+    const response = await fetch(url, { redirect: "error", ...options, signal: controller.signal });
     return read ? await read(response) : response;
   } finally {
     clearTimeout(timeout);
@@ -125,17 +141,25 @@ async function post(path, body) {
 // claude.ai answers a background worker's request with 403, so read it from
 // inside an open claude.ai tab, where the request carries the page's origin.
 // The script runs in an isolated world, so the page cannot change it.
-function readInPage(url) {
-  return fetch(url, {
-    credentials: "include", cache: "no-store", redirect: "error",
-    headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20000),
-  })
-    .then(async response => ({ status: response.status, body: response.ok ? await response.json() : null }));
+async function readInPage(url) {
+  try {
+    const response = await fetch(url, {
+      credentials: "include", cache: "no-store", redirect: "manual",
+      headers: { Accept: "application/json" }, signal: AbortSignal.timeout(20000),
+    });
+    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) return { reason: "Redirected" };
+    if (!response.ok) return { status: response.status, body: null };
+    try { return { status: response.status, body: await response.json() }; }
+    catch (error) { return { reason: error?.name === "AbortError" || error?.name === "TimeoutError" ? "Timeout" : error?.name === "SyntaxError" ? "Unreadable answer" : "Not reached" }; }
+  } catch (error) {
+    return { reason: error?.name === "AbortError" || error?.name === "TimeoutError" ? "Timeout" : "Not reached" };
+  }
 }
 
 class TabUnavailable extends Error {}
 
 async function readInTab(tab, url) {
+  let result;
   try {
     // A frozen tab never runs the page-side timeout, so the worker bounds
     // the wait itself; otherwise one tab could stall every later poll.
@@ -145,9 +169,10 @@ async function readInTab(tab, url) {
       chrome.scripting.executeScript({ target: { tabId: tab.id }, func: readInPage, args: [url] }),
       deadline,
     ]).finally(() => clearTimeout(timer));
-    const result = injection?.result;
-    if (result && Number.isInteger(result.status)) return result;
+    result = injection?.result;
   } catch {}
+  if (result && Number.isInteger(result.status)) return result;
+  if (["Redirected", "Unreadable answer", "Timeout", "Not reached"].includes(result?.reason)) throw new Error(result.reason);
   throw new TabUnavailable("Tab did not answer");
 }
 
@@ -182,8 +207,10 @@ async function readEverySession(pattern, fallback, read, mainSession = false) {
     try {
       results.push(await read(url => readInTab(tab, url)));
     } catch (error) {
-      if (error instanceof TabUnavailable) unavailable++;
-      else results.push({ error });
+      if (error instanceof TabUnavailable) {
+        unavailable++;
+        if (error.failures?.length) results.push({ error });
+      } else results.push({ error });
     }
   }
   if (!results.length) await readMain();
@@ -192,7 +219,18 @@ async function readEverySession(pattern, fallback, read, mainSession = false) {
 
 // problem is what the popup needs to say why a read failed. The popup turns
 // it into its own words and never shows an error's text.
-const problem = ({ message, error = message, status, part, amounts, currency }) => ({ error: String(error), status, part, amounts, currency });
+const knownErrors = new Set(["Redirected", "Unreadable answer", "Timeout", "Not reached", "Tab did not answer",
+  "Claude request failed", "Claude Console request failed", "Claude reset data changed format",
+  "Claude Console credit data changed format", "The parts of the balance do not add up"]);
+function problem({ message, error = message, status, part, amounts, currency } = {}) {
+  const fixed = knownErrors.has(error) ? error : typeof error === "string" && error.endsWith(": the daily costs do not match the spend yet. It will be tried again by itself.")
+    ? "The daily costs do not match the spend yet" : "Unknown error";
+  return { error: fixed,
+    status: Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined,
+    part: ["organizations", "balance", "spend", "workspaces", "daily costs"].includes(part) ? part : undefined,
+    amounts: Array.isArray(amounts) && amounts.length === 2 && amounts.every(Number.isFinite) ? amounts : undefined,
+    currency: typeof currency === "string" && /^[A-Za-z]{3}$/.test(currency) ? currency : undefined };
+}
 
 // failed lists each organization that no session could read, once, although
 // every tab tries it again. key is the field that tells organizations apart.
@@ -280,13 +318,24 @@ function poll() {
 async function check() {
   let cache;
   let sessions;
-  const getJSON = async url => request(url, {
-    method: "GET", credentials: "include", cache: "no-store",
-    headers: { Accept: "application/json" },
-  }, async response => ({ status: response.status, body: response.ok ? await response.json() : null })).catch(error => {
-    // A page instead of data puts a piece of itself in the error's text.
-    throw new Error({ SyntaxError: "Unreadable answer", AbortError: "Timeout" }[error?.name] || "Not reached");
-  });
+  const getJSON = async url => {
+    let result;
+    try {
+      result = await request(url, {
+        method: "GET", credentials: "include", cache: "no-store", redirect: "manual",
+        headers: { Accept: "application/json" },
+      }, async response => {
+        if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) return { reason: "Redirected" };
+        if (!response.ok) return { status: response.status, body: null };
+        try { return { status: response.status, body: await response.json() }; }
+        catch (error) { return { reason: error?.name === "AbortError" || error?.name === "TimeoutError" ? "Timeout" : error?.name === "SyntaxError" ? "Unreadable answer" : "Not reached" }; }
+      });
+    } catch (error) {
+      throw new Error(error?.name === "AbortError" || error?.name === "TimeoutError" ? "Timeout" : "Not reached");
+    }
+    if (result.reason) throw new Error(result.reason);
+    return result;
+  };
   // The popup shows this. It lives in session storage, so organization names
   // never reach the disk.
   const status = { at: new Date().toISOString(), delivery: [], claude: null, console: null };
@@ -312,9 +361,9 @@ async function check() {
       payload => send("/v1/duet-bonus", payload)));
   const resetsRead = resets.results.filter(result => result.status === "ok");
   // Resets and credits are independent; a failure in one never blocks the other.
-  if (resetsRead.length) {
+  const failures = resets.results.flatMap(result => result.error?.failures || []);
+  if (resetsRead.length || failures.length) {
     const accounts = resetsRead.flatMap(result => result.accounts || []);
-    const failures = resets.results.flatMap(result => result.error?.failures || []);
     status.claude = { state: "ok", unchecked: resets.unavailable, accounts: [...accounts.filter(account => !account.error),
       ...failed([...accounts.filter(account => account.error), ...failures], "organization", resetOrganizations),
       ...resets.results.filter(result => result.error && !result.error.failures).map(result => ({ name: "A claude.ai tab", ...problem(result.error) }))] };
@@ -325,7 +374,7 @@ async function check() {
     // Clawmeter stops Duet work on a stale reading anyway; this says why.
     await send("/v1/duet-bonus", { observed_at: new Date().toISOString(), signed_out: true });
   } else {
-    status.claude = { state: "error", ...problem(resets.results[0].error) };
+    status.claude = { state: "error", ...problem(resets.results[0]?.error) };
   }
   try {
     const stored = await chrome.storage.local.get(["cache", "sessions"]);
@@ -451,6 +500,7 @@ chrome.runtime.onInstalled.addListener(() => {
   // Earlier versions stored whether claude.ai had ever been read.
   void chrome.storage.local.remove("claudeRead").catch(() => {});
   void ensureAlarm().catch(() => {});
+  void reconnectOpenAI().catch(() => {});
   void poll();
 });
 chrome.runtime.onStartup.addListener(() => { void ensureAlarm().catch(() => {}); void poll(); });

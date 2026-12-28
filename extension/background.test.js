@@ -279,7 +279,8 @@ test("authenticated GET and local JSON POST with failures quiet", async () => {
   assert.equal(requests.length, 2);
   assert.equal(requests[0].options.credentials, "include");
   assert.equal(requests[0].options.headers.Accept, "application/json");
-  assert.equal(requests[0].options.redirect, "error");
+  assert.equal(requests[0].options.redirect, "manual");
+  assert.equal(requests[1].options.redirect, "error");
   assert.equal(requests[1].url, "http://127.0.0.1:17344/v1/api-credits");
   assert.equal(requests[1].options.method, "POST");
   assert.equal(requests[1].options.credentials, "omit");
@@ -396,7 +397,7 @@ test("the in-tab read is self-contained and asks for JSON with the page's sessio
   const result = await vm.runInContext(`(${source})("https://claude.ai/api/organizations")`, page);
   assert.deepEqual(JSON.parse(JSON.stringify(result)), { status: 200, body: { grants: [] } });
   assert.deepEqual(JSON.parse(JSON.stringify(calls)), [["https://claude.ai/api/organizations",
-    { credentials: "include", cache: "no-store", redirect: "error", headers: { Accept: "application/json" }, signal: { timeout: 20000 } }]]);
+    { credentials: "include", cache: "no-store", redirect: "manual", headers: { Accept: "application/json" }, signal: { timeout: 20000 } }]]);
 });
 
 test("a claude.ai tab that never answers is abandoned for the next one", async () => {
@@ -1190,5 +1191,137 @@ test("a page instead of data leaves nothing of itself in the status", async () =
   const { readConsole } = require("./console.js");
   const w = worker(readConsole, async () => ({ ok: true, status: 200, headers: new Headers(), json: async () => JSON.parse("<secret-fixture>") }));
   await vm.runInContext("poll()", w.context);
-  assert.deepEqual(w.sessions.at(-1).status.console, { state: "error", error: "Unreadable answer" });
+  assert.deepEqual(w.sessions.at(-1).status.console, { state: "error", error: "Unreadable answer", part: "organizations" });
+});
+
+test('a recovered no-reset account is read exactly once across two tabs', async () => {
+  const {readResets}=require('./resets.js');
+  const w=worker(async()=>({status:'ok',payloads:[]}),undefined,readResets,{
+    tabs:[{id:1},{id:2}],executeScript:async({target,args:[url]})=>[{result:url.endsWith('/api/organizations')?
+      {status:200,body:[{uuid:'team',name:'Team'}]}:target.tabId===1?{status:500,body:null}:{status:200,body:{}}}]
+  });
+  await vm.runInContext('poll()',w.context);
+  assert.deepEqual(w.sessions.at(-1).status.claude.accounts,[{name:'Team',resets:0,fableResets:0}]);
+});
+
+test('tab provider transport returns fixed reason for a redirect or non-JSON without raw data',async()=>{
+  const w=worker(async()=>({status:'ok',payloads:[]}));const source=vm.runInContext('readInPage.toString()',w.context);
+  for(const [response,reason] of [[{type:'opaqueredirect',status:0,ok:false},'Redirected'],[{status:200,ok:true,json:async()=>{throw new SyntaxError('secret-fixture')}},'Unreadable answer']]){
+    const page=vm.createContext({AbortSignal:{timeout:ms=>({ms})},fetch:async(_url,options)=>{assert.equal(options.redirect,'manual');return response;}});
+    assert.deepEqual(JSON.parse(JSON.stringify(await vm.runInContext(`(${source})("https://claude.ai/api/organizations")`,page))),{reason});
+  }
+});
+
+test('worker redirect and unknown error never leak the answer or raw error into popup status',async()=>{
+  const {readConsole}=require('./console.js');
+  const w=worker(readConsole,async()=>({type:'opaqueredirect',status:0,ok:false}));await vm.runInContext('poll()',w.context);
+  assert.equal(w.sessions.at(-1).status.console.error,'Redirected');
+  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext(`problem({message:"private-fixture",part:"private-fixture",currency:"private-fixture"})`,w.context))),{error:'Unknown error'});
+});
+
+test("a version seen before loads by itself again once other files have run in between", async () => {
+  let installed = "aa11", reloads = 0;
+  const local = {};
+  const w = worker(async () => ({ status: "ok", payloads: [], failures: [] }), async () => ({ text: async () => `const build = "${installed}";\n` }));
+  w.context.chrome.runtime.reload = () => { reloads++; };
+  w.context.chrome.storage.local = { get: async () => ({ ...local }), set: async value => { Object.assign(local, value); }, remove: async key => { delete local[key]; } };
+  // A reload that did not help is not tried again and again.
+  for (let i = 0; i < 3; i++) await w.context.reloadIfReplaced();
+  assert.equal(reloads, 1);
+  // An older version that the person reloaded by hand runs now.
+  installed = "source";
+  await w.context.reloadIfReplaced();
+  installed = "aa11";
+  await w.context.reloadIfReplaced();
+  assert.equal(reloads, 2);
+});
+
+test("billing pages that stayed open get a new relay when the extension reloads", async () => {
+  for (const allowed of [true, false]) {
+    const w = worker(async () => ({ status: "ok", payloads: [], failures: [] }), undefined, undefined,
+      { tabs: [{ id: 5, url: "https://platform.openai.com/settings" }, { id: 6, url: "https://platform.openai.com/x", discarded: true }] });
+    w.context.chrome.permissions = { contains: async () => allowed };
+    w.context.chrome.scripting.getRegisteredContentScripts = async () => [];
+    w.context.chrome.scripting.registerContentScripts = async () => {};
+    w.listeners.install();
+    await tick(); await tick();
+    assert.deepEqual(JSON.parse(JSON.stringify(w.injections)), allowed ? [{ target: { tabId: 5 }, files: ["openai-relay.js"] }] : []);
+  }
+});
+
+test('four-tab popup matrix: each known account has one value or fixed reason, or recovers in another session', async () => {
+  const {readConsole}=require('./console.js'),{readResets}=require('./resets.js');
+  const ids=['good','bad']; const consolePaths=['prepaid/credits','current_spend','workspaces','daily costs'];
+  const reasons=['Redirected','Unreadable answer','Timeout','Not reached','Tab did not answer',401,429,500];
+  const node=()=>({children:[],textContent:'',className:'',append(...n){this.children.push(...n)},after(){},setAttribute(){},replaceChildren(...n){this.children=n},addEventListener(){}});
+  function rendered(status){
+    const elements={},ctx=vm.createContext({document:{createElement:node,getElementById:id=>(elements[id]??=node())},chrome:{storage:{session:{get:async()=>({status}),onChanged:{addListener(){}}}},runtime:{sendMessage:async()=>true}},Intl,Date});
+    vm.runInContext(readFileSync(require.resolve('./popup.js'),'utf8'),ctx);
+    const flatten=n=>[n.textContent,...n.children.map(flatten)].filter(Boolean).join(' | ');
+    return [...ctx.claude(status.claude),...ctx.credits(status.console)].map(flatten);
+  }
+  let cases=0;
+  for(const site of ['claude','console'])for(const part of site==='claude'?['usage']:consolePaths)for(const reason of (site==='console'?[...reasons,403,404]:reasons))for(const recover of [false,true]){
+    const answer=(address,tab)=>{
+      const {origin,pathname}=new URL(address),claude=origin==='https://claude.ai';
+      if(pathname==='/api/organizations')return {status:200,body:ids.map(id=>({uuid:id,name:(claude?'Chat ':'API ')+id,...(claude?{}:{capabilities:['api']})}))};
+      const match=pathname.match(/organizations\/([^/]+)/); const id=match?.[1];
+      const endpoint=pathname.endsWith('/usage')?'usage':pathname.endsWith('/prepaid/credits')?'prepaid/credits':pathname.endsWith('/current_spend')?'current_spend':pathname.endsWith('/usage_cost')?'daily costs':pathname.endsWith('/workspaces')?'workspaces':'optional';
+      if(id==='bad'&&endpoint===part&&site===(claude?'claude':'console')&&(!recover||tab!==(claude?2:4))){
+        return typeof reason==='number'?{status:reason,body:null}:reason==='Tab did not answer'?{unavailable:true}:{reason};
+      }
+      if(endpoint==='usage')return {status:200,body:{}};
+      if(endpoint==='prepaid/credits')return {status:200,body:{amount:100,amount_without_scoped_credits:100,currency:'usd'}};
+      if(endpoint==='current_spend')return {status:200,body:{amount:0,resets_at:'2099-01-01T00:00:00Z'}};
+      if(endpoint==='workspaces')return {status:200,body:[]};if(endpoint==='daily costs')return {status:200,body:{costs:{}}};
+      return {status:404,body:null};
+    };
+    const fetch=async address=>{
+      if(address.startsWith('http://127.0.0.1'))return {ok:true,status:204,headers:new Headers()};
+      if(address.includes('pairing.json'))return {json:async()=>({})};
+      const r=answer(address,0);
+      if(r.reason==='Redirected')return {type:'opaqueredirect',status:0,ok:false};
+      if(r.reason==='Unreadable answer')return {ok:true,status:200,json:async()=>{throw new SyntaxError('private-fixture')}};
+      if(r.reason==='Timeout')throw Object.assign(new Error('private-fixture'),{name:'AbortError'});
+      if(r.reason==='Not reached'||r.unavailable)throw new Error('private-fixture');
+      return {ok:r.status===200,status:r.status,json:async()=>r.body};
+    };
+    const w=worker(readConsole,fetch,readResets,{tabs:[{id:1},{id:2},{id:3,url:'https://platform.claude.com/a'},{id:4,url:'https://platform.claude.com/b'}],
+      executeScript:async({target,args:[address]})=>{const r=answer(address,target.tabId);return r.unavailable?[]:[{result:r}];}});
+    await vm.runInContext('poll()',w.context);const {status}=w.sessions.at(-1);
+    const label=JSON.stringify({site,part,reason,recover});
+    const accountRows=[...status.claude.accounts,...status.console.pools,...status.console.failures];
+    // Billing that this person may not see leaves no row and no warning.
+    const hidden=!recover&&reason===403&&['prepaid/credits','current_spend'].includes(part)?['API bad']:[];
+    for(const name of ['Chat good','Chat bad','API good','API bad']) assert.equal(accountRows.filter(a=>a.name===name).length,hidden.includes(name)?0:1,label+' '+name);
+    if(hidden.length){cases++;continue;}
+    const failed=accountRows.find(a=>a.name===(site==='claude'?'Chat bad':'API bad'));
+    assert.equal(Boolean(failed.error),!recover,label);
+    if(!recover&&typeof reason==='number') assert.equal(failed.status,reason,label);
+    if(!recover&&typeof reason==='string'&&reason!=='Tab did not answer') assert.equal(failed.error,reason,label);
+    const rows=rendered(status);for(const name of ['Chat good','Chat bad','API good','API bad'])assert.equal(rows.filter(row=>row.includes(name)).length,1,label+' rendered '+name);
+    assert.equal(JSON.stringify(status).includes('private-fixture'),false,label);cases++;
+  }
+  assert.equal(cases,96);
+});
+
+test('failed optional renewal/link requests do not invent missing accounts; failed lists cannot invent identities',async()=>{
+  const {readConsole}=require('./console.js'),{readResets}=require('./resets.js');
+  for(const listFails of [false,true]){
+    const answer=(address)=>{
+      const {origin,pathname}=new URL(address),claude=origin==='https://claude.ai';
+      if(pathname==='/api/organizations')return listFails?{reason:'Redirected'}:{status:200,body:[{uuid:'known',name:claude?'Chat known':'API known',capabilities:['api']}]};
+      if(pathname.includes('link-state'))return {reason:'Unreadable answer'};
+      if(pathname.endsWith('/usage'))return {status:200,body:{cedar_ember:{grants:[]}}};
+      if(pathname.endsWith('/prepaid/credits'))return {status:200,body:{amount:100,amount_without_scoped_credits:100,currency:'usd'}};
+      if(pathname.endsWith('/current_spend'))return {status:200,body:{amount:0,resets_at:'2099-01-01T00:00:00Z'}};
+      if(pathname.endsWith('/workspaces'))return {status:200,body:[]};if(pathname.endsWith('/usage_cost'))return {status:200,body:{costs:{}}};return {status:404,body:null};
+    };
+    const fetch=async address=>{if(address.startsWith('http://127.0.0.1'))return{ok:true,status:204,headers:new Headers()};if(address.includes('pairing.json'))return{json:async()=>({})}; const r=answer(address);if(r.reason==='Redirected')return{type:'opaqueredirect',status:0,ok:false};if(r.reason==='Unreadable answer')return{status:200,ok:true,json:async()=>{throw new SyntaxError('private-fixture')}};return{status:r.status,ok:r.status===200,json:async()=>r.body};};
+    const w=worker(readConsole,fetch,readResets,{tabs:[{id:1},{id:2},{id:3,url:'https://platform.claude.com/a'},{id:4,url:'https://platform.claude.com/b'}],executeScript:async({args:[address]})=>[{result:answer(address)}]});await vm.runInContext('poll()',w.context);
+    const {status}=w.sessions.at(-1);
+    if(listFails){assert.equal(status.claude.state,'error');assert.equal(status.console.state,'error');assert.equal(status.claude.error,'Redirected');assert.equal(status.console.error,'Redirected');}
+    else{assert.equal(status.claude.accounts.length,1);assert.equal(status.claude.accounts[0].name,'Chat known');assert.equal(status.claude.accounts[0].error,undefined);assert.equal(status.console.pools.length,1);assert.equal(status.console.failures.length,0);}
+    assert.ok(!JSON.stringify(status).includes('private-fixture'));
+  }
 });

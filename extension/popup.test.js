@@ -214,6 +214,7 @@ test("a row that couldn't be read says why and what to do, never an answer's tex
     [{ error: "Team: the daily costs do not match the spend yet. It will be tried again by itself." }, /don't add up.*tries again by itself/],
     [{ error: "Team: the daily costs do not match the spend yet. It will be tried again by itself.", amounts: [310, 500], currency: "usd" }, /spend yet \(\D*3\.10\D* of \D*5\.00\D*\)/],
     [{ error: "The parts of the balance do not add up", amounts: [310, 500], currency: "usd" }, /add up to \D*3\.10\D*, but the Claude Console says \D*5\.00\D*\. Update/],
+    [{ error: "Redirected" }, /another page.*sign in again.*Open the Claude Console/],
     [{ error: "Unreadable answer" }, /a page instead of data.*Open the Claude Console/],
     [{ error: "Tab did not answer" }, /Reload that tab/],
     [{ error: "Not reached" }, /couldn't be reached.*tries again by itself/],

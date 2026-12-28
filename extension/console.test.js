@@ -82,6 +82,7 @@ test("billing-forbidden org is skipped and another org is returned", async () =>
     const result = await readConsole(f.getJSON, now, {});
     assert.equal(result.payloads.length, 1);
     assert.equal(result.payloads[0].pool, poolHash("org-api"));
+    assert.deepEqual(result.failures, []);
   }
 });
 
