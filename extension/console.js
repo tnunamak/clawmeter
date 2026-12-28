@@ -59,18 +59,21 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
   // which pools.
   const listed = new Set();
   for (const organization of organizations) {
-    if (!object(organization) || !Array.isArray(organization.capabilities)) changed("organizations");
-    if (!organization.capabilities.includes("api")) continue;
-    const id = String(organization.uuid || organization.id || "");
-    if (!id) changed("organizations");
-    const pool = await hash("clawmeter-api-pool\u0000" + id);
-    listed.add(pool);
-    if (attempted.has(pool) || read.has(pool)) continue;
-    attempted.add(pool);
-    seen.add(pool);
-    const name = String(organization.name || "Claude API").trim().slice(0, 120);
-    // One organization's failure must not hide the others.
+    const id = String(organization?.uuid || organization?.id || "");
+    const known = Array.isArray(organization?.capabilities);
+    if (known && !organization.capabilities.includes("api")) continue;
+    const pool = id ? await hash("clawmeter-api-pool\u0000" + id) : undefined;
+    if (pool) listed.add(pool);
+    if (pool && (attempted.has(pool) || read.has(pool))) continue;
+    if (pool) {
+      attempted.add(pool);
+      seen.add(pool);
+    }
+    const name = String(organization?.name || "Claude API").trim().slice(0, 120);
+    // One organization's failure must not hide the others, and neither must
+    // an entry of the list that is not in the known form.
     try {
+      if (!id || !known) changed("organizations");
       const base = "/api/organizations/" + encodeURIComponent(id);
       let credits, spend;
       const observedAt = new Date(clock()).toISOString();
@@ -87,9 +90,11 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     const promotional = (credits.promo_tranches || []).reduce((sum, tranche) => sum + tranche.remaining_amount_minor_units, 0);
     const balance = credits.amount_without_scoped_credits + promotional;
     if (!signedAmount(credits.amount) || !signedAmount(credits.amount_without_scoped_credits) || !signedAmount(balance) ||
-        Math.abs(balance - credits.amount) > Math.max(5, Math.abs(credits.amount) * 0.01) ||
         typeof credits.currency !== "string" || (credits.balance?.credits && credits.balance.credits.exponent !== 2) ||
         tranches.length > 50) changed("balance");
+    if (Math.abs(balance - credits.amount) > Math.max(5, Math.abs(credits.amount) * 0.01)) {
+      throw Object.assign(new Error("The parts of the balance do not add up"), { amounts: [balance, credits.amount], currency: credits.currency });
+    }
     if (!amount(spend?.amount) || !timestamp(spend.resets_at)) changed("spend");
     const grants = tranches.map(tranche => {
       if (!amount(tranche.granted_amount_minor_units) || !amount(tranche.remaining_amount_minor_units) ||
@@ -133,9 +138,12 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     const validDaily = daily => object(daily) && Object.entries(daily).every(([date, value]) =>
       /^\d{4}-\d{2}-\d{2}$/.test(date) && typeof value === "number" && Number.isFinite(value) && value >= 0);
     // Costs reconcile when this month's daily total matches current spend.
+    const monthCosts = daily => Object.entries(daily).filter(([date]) => date.startsWith(month))
+      .reduce((sum, [, value]) => sum + value, 0);
     const reconciles = daily => validDaily(daily) &&
-      Math.abs(Object.entries(daily).filter(([date]) => date.startsWith(month))
-        .reduce((sum, [, value]) => sum + value, 0) - spend.amount) <= Math.max(5, spend.amount * 0.1);
+      Math.abs(monthCosts(daily) - spend.amount) <= Math.max(5, spend.amount * 0.1);
+    const lags = costs => Object.assign(new Error(name + ": the daily costs do not match the spend yet. It will be tried again by itself."),
+      { amounts: [costs, spend.amount], currency: credits.currency });
     let entry = cache[pool];
     // Validate restored costs before letting their age throttle a refresh.
     if (entry !== undefined && (!object(entry) || !validDaily(entry.daily))) {
@@ -145,6 +153,7 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     const age = entry && Number.isFinite(entry.at) && entry.at <= observedTime ? observedTime - entry.at : Infinity;
     if (age >= usageInterval || ((!Number.isFinite(entry.reconciledAt) || !reconciles(entry.daily)) && age >= usageRetry)) {
       let daily = null;
+      let problem;
       try {
         daily = await readCosts();
       } catch (error) {
@@ -152,17 +161,19 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
         // retained reconciled entry still carries the fresh balance. A
         // format change is not transient, so it still fails the pool.
         if (!entry || /changed format/.test(error?.message)) throw error;
+        problem = { message: String(error?.message || error), status: error?.status, part: error?.part };
       }
       if (reconciles(daily)) {
         entry = { at: observedTime, reconciledAt: observedTime, daily };
       } else if (entry) {
         // Cost reports can lag spend by minutes. Keep the last costs that
         // matched, so only the pace lags; the balance and spend stay current.
-        entry = { ...entry, at: observedTime };
+        // What went wrong is kept, to say so once those costs are too old.
+        entry = { ...entry, at: observedTime, problem: problem || { costs: monthCosts(daily) } };
       } else {
         // No costs have matched yet. Say so for this organization instead
         // of passing over it, so it is not reported as missing.
-        throw new Error(name + ": the daily costs do not match the spend yet. It will be tried again by itself.");
+        throw lags(monthCosts(daily));
       }
       // Only hashed pool IDs and aggregate costs survive worker restarts.
       cache[pool] = entry;
@@ -172,7 +183,8 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
       // The last costs that matched are too old to show. Say so for this
       // organization instead of passing over it, so it is not reported as
       // missing.
-      throw new Error(name + ": the daily costs do not match the spend yet. It will be tried again by itself.");
+      const { message, status, part, costs } = entry.problem || {};
+      throw message ? Object.assign(new Error(message), { status, part }) : lags(costs);
     }
     const payload = { pool, observed_at: observedAt, name,
       currency: credits.currency.toUpperCase(), balance, grants, month_spend: spend.amount,
@@ -181,7 +193,8 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     payloads.push(payload);
     read.add(pool);
     } catch (error) {
-      failures.push({ pool, name, error: String(error?.message || error), status: error?.status, part: error?.part });
+      failures.push({ pool, name, error: String(error?.message || error), status: error?.status, part: error?.part,
+        amounts: error?.amounts, currency: error?.currency });
       first ??= error instanceof Error ? error : new Error(String(error));
     }
   }

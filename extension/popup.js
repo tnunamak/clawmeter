@@ -95,12 +95,16 @@ const consoleSite = { name: "the Claude Console", home: "https://platform.claude
 
 // why says in plain words why a read failed and what the person can do. It
 // never repeats an error's text, which can hold a piece of an answer.
-function why(site, { error = "", status, part }) {
+function why(site, { error = "", status, part, amounts, currency }) {
   const what = ["organizations", "balance", "spend", "workspaces", "daily costs"].includes(part) ? "the " + part : "its data";
   const retry = "Clawmeter tries again by itself.";
   const open = () => link("Open " + site.name, site.home);
   if (/daily costs do not match the spend yet/.test(error)) {
-    return [`The daily costs don't add up to the month's spend yet, often because they arrive late. ${retry} If this lasts for hours,`, report()];
+    const sums = Number.isFinite(amounts?.[0]) ? ` (${money(amounts[0], currency)} of ${money(amounts[1], currency)})` : "";
+    return [`The daily costs don't add up to the month's spend yet${sums}, often because they arrive late. ${retry} If this lasts for hours,`, report()];
+  }
+  if (/balance do not add up/.test(error)) {
+    return [`The parts of the balance add up to ${money(amounts[0], currency)}, but the Claude Console says ${money(amounts[1], currency)}. Update Clawmeter. If it is up to date,`, report()];
   }
   if (/changed format/.test(error)) {
     return [`The answer for ${what} has a form this version doesn't know. Update Clawmeter. If it is up to date,`, report()];

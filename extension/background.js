@@ -192,16 +192,16 @@ async function readEverySession(pattern, fallback, read, mainSession = false) {
 
 // problem is what the popup needs to say why a read failed. The popup turns
 // it into its own words and never shows an error's text.
-const problem = ({ message, error = message, status, part }) => ({ error: String(error), status, part });
+const problem = ({ message, error = message, status, part, amounts, currency }) => ({ error: String(error), status, part, amounts, currency });
 
 // failed lists each organization that no session could read, once, although
 // every tab tries it again. key is the field that tells organizations apart.
 function failed(failures, key, read) {
   const seen = new Set(read);
   return failures.filter(failure => {
-    if (failure[key] === undefined) return true;
-    if (seen.has(failure[key])) return false;
-    return seen.add(failure[key]);
+    const id = failure[key] ?? "name " + failure.name;
+    if (seen.has(id)) return false;
+    return seen.add(id);
   }).map(failure => ({ name: failure.name, ...problem(failure) }));
 }
 

@@ -241,7 +241,8 @@ test("a failing organization is reported and does not hide the others", async ()
   const posted = [];
   const result = await readConsole(f.getJSON, now, {}, async payload => posted.push(payload));
   assert.deepEqual(posted.map(payload => payload.name), ["Example"]);
-  assert.deepEqual(result.failures, [{ pool: poolHash("org-broken"), name: "Broken", error: "Claude Console request failed", status: 500, part: "balance" }]);
+  assert.deepEqual(result.failures, [{ pool: poolHash("org-broken"), name: "Broken", error: "Claude Console request failed", status: 500, part: "balance",
+    amounts: undefined, currency: undefined }]);
 });
 
 test("a cost report that fails to load keeps the fresh balance on retained costs", async () => {
@@ -255,7 +256,14 @@ test("a cost report that fails to load keeps the fresh balance on retained costs
   assert.deepEqual(payloads[0].daily, { [today]: 11.29645 });
   // Past the retained age, there are no costs to show.
   await assert.rejects(readConsole(f.getJSON, now + 61 * 60000, {}), /request failed/);
-  await assert.rejects(readConsole(f.getJSON, now + 61 * 60000, cache), /daily costs do not match the spend yet/);
+  // It says what went wrong, also in the minutes until the next try.
+  for (const minutes of [61, 62]) {
+    await assert.rejects(readConsole(f.getJSON, now + minutes * 60000, cache), error => {
+      assert.match(error.message, /request failed/);
+      assert.deepEqual([error.status, error.part], [500, "daily costs"]);
+      return true;
+    });
+  }
 });
 
 test("a caller reading several sessions shares the pools seen and keeps other sessions' cache", async () => {
@@ -308,5 +316,43 @@ test("an organization whose costs do not match is named, not reported as missing
   const result = await readConsole(f.getJSON, now, {}, async payload => posted.push(payload));
   assert.deepEqual(posted.map(payload => payload.name), ["Example"]);
   assert.deepEqual(result.failures, [{ pool: poolHash("org-lagging"), name: "Lagging", status: undefined, part: undefined,
+    amounts: [11.29645, 1000], currency: "usd",
     error: "Lagging: the daily costs do not match the spend yet. It will be tried again by itself." }]);
+});
+
+test("an odd entry in the list of organizations does not hide the others", async () => {
+  for (const [odd, name] of [[{ uuid: "org-odd", name: "Odd" }, "Odd"], [{ name: "Odd", capabilities: ["api"] }, "Odd"], [null, "Claude API"], ["text", "Claude API"]]) {
+    const f = fixture(), posted = [];
+    f.data["/api/organizations"].unshift(odd);
+    const result = await readConsole(f.getJSON, now, {}, async payload => posted.push(payload.name));
+    assert.deepEqual(posted, ["Example"]);
+    assert.deepEqual(result.failures.map(({ name, error, part }) => [name, error, part]),
+      [[name, "Claude Console credit data changed format", "organizations"]]);
+  }
+  // One that has no API access is passed over, whatever else it lacks.
+  const f = fixture();
+  f.data["/api/organizations"].unshift({ name: "Chat", capabilities: ["chat"] });
+  assert.deepEqual((await readConsole(f.getJSON, now, {})).failures, []);
+});
+
+test("each reading of an organization is named when it fails", async () => {
+  for (const [path, part] of [["organizations/org-api/prepaid/credits", "balance"], ["organizations/org-api/current_spend", "spend"],
+    ["console/organizations/org-api/workspaces", "workspaces"], ["organizations/org-api/workspaces/other/usage_cost", "daily costs"]]) {
+    const f = fixture();
+    f.statuses["/api/" + path] = 404;
+    await assert.rejects(readConsole(f.getJSON, now, {}), error => {
+      assert.deepEqual([error.failures[0].status, error.failures[0].part], [404, part]);
+      return true;
+    });
+  }
+});
+
+test("a balance whose parts do not add up gives both amounts", async () => {
+  const f = fixture();
+  f.data["/api/organizations/org-api/prepaid/credits"].amount = 30000;
+  await assert.rejects(readConsole(f.getJSON, now, {}), error => {
+    assert.match(error.message, /do not add up/);
+    assert.deepEqual(error.failures[0].amounts, [19988, 30000]);
+    return true;
+  });
 });
