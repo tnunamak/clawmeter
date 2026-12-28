@@ -284,7 +284,7 @@ clawmeter providers source add codex work codex-home ~/.codex-work --label Work
 
 ```bash
 clawmeter status --agent # token-efficient all-quota summary for AI agents
-clawmeter setup --all    # install mainstream local integrations
+clawmeter setup --all    # install the Claude statusline only
 clawmeter doctor         # provider and integration readiness
 clawmeter --check        # monitoring exit code (optionally --provider NAME [--source ID])
 clawmeter update         # self-update

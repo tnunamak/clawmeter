@@ -450,6 +450,11 @@ func TestSharedCacheShowsTheLastReadingWhenTheSourceIsNotDue(t *testing.T) {
 // both layouts. A window older than the rest is named with its own age.
 func TestStatusAlwaysSaysHowOldAReadingIs(t *testing.T) {
 	now := time.Now()
+	// Just after midnight the reading is from yesterday, and its date is shown too.
+	layoutOfTime := "15:04"
+	if now.Add(-3*time.Minute).YearDay() != now.YearDay() {
+		layoutOfTime = "Jan 2 15:04"
+	}
 	for _, stale := range []bool{false, true} {
 		data := &provider.UsageData{Provider: "claude", Stale: stale, FetchedAt: now.Add(-3 * time.Minute), Windows: []provider.UsageWindow{
 			{Name: "5h", Utilization: 12, ResetsAt: now.Add(time.Hour), ObservedAt: now.Add(-3 * time.Minute)},
@@ -458,7 +463,7 @@ func TestStatusAlwaysSaysHowOldAReadingIs(t *testing.T) {
 		pf := ProviderFormatter{Name: "claude", Display: "Claude", Data: data}
 		color := strings.Join((&MultiProviderOutput{Providers: []ProviderFormatter{pf}}).buildView(now).colorTable(), "\n")
 		for layout, text := range map[string]string{"plain": pf.FormatPlain(), "color": color} {
-			if !strings.Contains(text, "updated "+data.FetchedAt.Local().Format("15:04")+", 3m ago; 7d Fable 11m ago") {
+			if !strings.Contains(text, "updated "+data.FetchedAt.Local().Format(layoutOfTime)+", 3m ago; 7d Fable 11m ago") {
 				t.Errorf("stale=%v %s output has no age: %q", stale, layout, text)
 			}
 		}
