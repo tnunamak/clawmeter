@@ -19,10 +19,10 @@ import (
 //   critical   85    97   same          fresh    same         no        critical
 //   critical   97    99   same          fresh    same         no        none
 //   critical  100     0   same          fresh    same         candidate none
-//   warning     0    92   same          fresh    same         confirmed normal
-//   critical   92    97   same          fresh    same         confirmed critical
-//   critical  100     0   same          fresh    same         candidate none
-//   critical    0   100   same          fresh    same         unproved  none
+//   warning     0    85   same          fresh    same         confirmed normal
+//   critical   85    97   same          fresh    same         confirmed critical
+//   critical   97     0   same          fresh    same         candidate none
+//   critical    0    96   same          fresh    same         unproved  none
 //   critical   97    97   new known     fresh    same         no        critical
 //   critical   97    97   unspecified   fresh    same         no        none
 //   critical   70   100   same          stale    same         no        none
@@ -34,7 +34,10 @@ func ruleReading(at, reset time.Time, used float64, account string, stale bool) 
 		Windows: []provider.UsageWindow{{Name: "7d", Utilization: used, ResetsAt: reset}}}
 }
 
-func TestFullQuotaReturnThenFastClimb(t *testing.T) {
+// A provider that answers 0 by mistake is followed at once by the true value,
+// which may be a little lower than before in a rolling window. That is no
+// returned quota, however often it happens: nobody uses 90 percent in one check.
+func TestStrayZeroNeverWarnsAgain(t *testing.T) {
 	r := newThresholdRun(t)
 	reset := time.Now().Add(72 * time.Hour)
 	at := time.Now().Add(-time.Minute)
@@ -42,7 +45,9 @@ func TestFullQuotaReturnThenFastClimb(t *testing.T) {
 		used float64
 		want []string
 	}{
-		{100, []string{"critical"}}, {0, nil}, {92, []string{"normal"}}, {97, []string{"critical"}}, {100, nil},
+		{97, []string{"critical"}}, {0, nil}, {96, nil}, {0, nil}, {97, nil}, {0, nil}, {94, nil}, {0, nil}, {98, nil},
+		// Really given back: a reading well under the high confirms it.
+		{0, nil}, {40, nil}, {85, []string{"normal"}}, {97, []string{"critical"}},
 	} {
 		at = at.Add(time.Second)
 		checkThresholds(map[string]*provider.UsageData{"openai": ruleReading(at, reset, row.used, "fixture-a", false)}, nil)
@@ -113,7 +118,7 @@ func TestSeededWarningWeeks(t *testing.T) {
 			read(week, reset, float64(95+rng.Intn(6)), acct, false)
 		}
 		read(week, reset, 0, acct, false)
-		read(week, reset, float64(91+rng.Intn(4)), acct, false, "normal")
+		read(week, reset, float64(80+rng.Intn(6)), acct, false, "normal")
 		read(week, reset, 97, acct, false, "critical")
 		read(week, reset, 100, acct, false)
 		read(week, reset, 100, "", false)

@@ -133,10 +133,8 @@ const resetJump = 30 * time.Minute
 
 // A quota can be given back in the middle of a period with its reset unchanged.
 // It takes a reading fallFar points under the highest one, and below the warning
-// level, then a later reading still fallConfirm points under it. A reported
-// full return (zero) can also be confirmed by a later reading strictly below
-// the prior high, even if use rose quickly. A stray zero followed by the same
-// high, or a small dip alone, re-arms nothing.
+// level, then a later reading still fallConfirm points under it. One stray low
+// reading, or a small dip, re-arms nothing.
 const (
 	fallFar     = 20.0
 	fallConfirm = 10.0
@@ -2992,7 +2990,7 @@ func checkThresholds(results map[string]*provider.UsageData, displayNames map[st
 				case !window.ObservedAt.After(previous.FallSeenAt):
 					// The same reading, drawn again.
 					sample.FallPct, sample.FallSeenAt = previous.FallPct, previous.FallSeenAt
-				case pct <= oldPct-fallConfirm || (previous.FallPct == 0 && pct < oldPct):
+				case pct <= oldPct-fallConfirm:
 					// Given back. Use may have climbed again since the low
 					// reading, so that is what the levels are crossed from.
 					sample.Utilization, oldPct = pct, previous.FallPct

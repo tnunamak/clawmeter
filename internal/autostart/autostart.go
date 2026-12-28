@@ -22,7 +22,7 @@ func IsSupported() bool {
 
 // Install enables launch-at-login for the current executable.
 func Install() error {
-	if err := installUserError(runtime.GOOS, os.Getuid()); err != nil {
+	if err := userError("--install", runtime.GOOS, os.Getuid()); err != nil {
 		return err
 	}
 	bin, err := execPath()
@@ -33,9 +33,9 @@ func Install() error {
 }
 
 // A launch agent belongs to the desktop login, not root's home directory.
-func installUserError(goos string, uid int) error {
+func userError(option, goos string, uid int) error {
 	if goos == "darwin" && uid == 0 {
-		return errors.New("run clawmeter tray --install as the logged-in desktop user, without sudo")
+		return errors.New("run clawmeter tray " + option + " as the logged-in desktop user, without sudo")
 	}
 	return nil
 }
@@ -45,8 +45,14 @@ func IsInstalled() bool {
 	return isInstalled()
 }
 
-// Uninstall removes the autostart entry.
+// Uninstall removes the autostart entry. An older version could write one for
+// root, so root is only sent away when there is nothing of its own to remove.
 func Uninstall() error {
+	if !isInstalled() {
+		if err := userError("--uninstall", runtime.GOOS, os.Getuid()); err != nil {
+			return err
+		}
+	}
 	return uninstall()
 }
 
