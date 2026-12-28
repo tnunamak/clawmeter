@@ -2,7 +2,7 @@
 
 Journeys: `readings`, `forecast`, `programs-read-it`, `exit-code-for-monitoring`, `comes-back-later`, `second-account`, `history`, `settings`, `look-around`, `statusline-in-claude-code`, `statusline-in-tmux`, `hub-for-t3-code`, `update`, `after-an-update`, and the older `opencode-forecast`, `opencode-json-for-programs`, `opencode-comes-back-later`.
 
-A person types a command and reads numbers, a forecast and an age. A program reads `--json`, `--agent` or the exit code. All must tell the same story, so a change to one output needs all of them.
+A person types a command and reads numbers, a forecast and an age. A program reads `--json`, `--agent` or the exit code. All must tell the same story, so a change to one output needs all of them. When a tool cannot report a reading, the agent line names it alongside any available quota, and names every missing tool if none have a quota.
 
 - **Forecast:** the invented account has used a known share after a known part of its window. The expected percentage is worked out from those two, not from the program.
 - **Age:** a reading that is no longer new must say so. `later()` moves the stored times; the command is then typed again as a person would. A reading dated in the future must also be marked stale in the JSON usage and view.
