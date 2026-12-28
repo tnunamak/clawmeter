@@ -351,7 +351,7 @@ func load(migrate bool, validators ...SourceValidator) (*Config, error) {
 		}
 	}
 	if err := cfg.ValidateSources(validators...); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("check config %s: %w", path, err)
 	}
 
 	return cfg, nil

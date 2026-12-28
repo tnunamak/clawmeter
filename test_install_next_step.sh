@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-ending=$(sed -n '/^setup_hint=""$/,/^trap cleanup EXIT$/p' install.sh)
+ending=$(sed -n '/^setup_hint=""$/,/^trap .* TERM$/p' install.sh)
 hint=$(sed -n '/^# --- Setup next step ---$/,/^add_to_path$/p' install.sh | sed '$d')
 closing=$(sed -n '/^# --- Closing guidance ---$/,$p' install.sh)
 tray=$(sed -n '/^TRAY_PACKAGE_MISSING=""$/,/^# --- Enable launch-at-login/p' install.sh)
@@ -45,13 +45,17 @@ check 'Add /invented/bin to PATH, then run: clawmeter setup --all' /bin 1 0 1
 # A step that fails after Clawmeter is installed must not swallow the next step.
 then='false'
 check 'Next, run: clawmeter setup --all' /invented/bin:/bin '' 0 0
+then='kill -TERM $$; sleep 1'
+check 'Next, run: clawmeter setup --all' /invented/bin:/bin '' 0 0
 # What to install for the tray icon, for each kind of system: manager found, sudo without password.
 tray_check() {
   ran=$((ran + 1))
-  if actual=$(HAVE=$2 SUDO=$3 /bin/sh -eu -c '
+  if actual=$(HAVE=$2 SUDO=$3 USER_ID=${5:-1000} /bin/sh -eu -c '
       say() { printf "%s\n" "$*"; }
       warn() { say "$@"; }
       ldconfig() { :; }
+      id() { echo "$USER_ID"; }
+      apk() { say "ran without sudo: apk $*"; }
       command() { [ "$2" = "$HAVE" ]; }
       sudo() { [ "$SUDO" = yes ] && { [ "$1" = -n ] || say "ran: $*"; }; }
       OS=linux DO_START=1 DO_AUTOSTART=0
@@ -66,6 +70,7 @@ tray_check() {
 }
 tray_check 'ran: dnf install -y -q libayatana-appindicator3-gtk3-devel' dnf yes ''
 tray_check 'Install it with: sudo dnf install -y -q libayatana-appindicator3-gtk3-devel' dnf no 1
+tray_check 'ran without sudo: apk add libayatana-appindicator-dev' apk no '' 0
 tray_check 'Install it with the package manager of your system.' none yes 1
 printf '%s/%s passed\n' "$((ran - failed))" "$ran"
 [ "$failed" = 0 ]

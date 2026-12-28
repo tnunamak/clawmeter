@@ -90,6 +90,12 @@ test("a poll forgets the OpenAI billing status once the permission is removed", 
   allowed = false;
   await vm.runInContext("poll()", w.context);
   assert.equal(w.sessions.at(-1).status.openai, undefined);
+  w.sessions.push({ status: { openai } });
+  w.context.chrome.permissions = { contains: async () => { throw new Error("no answer"); } };
+  const shown = w.badges.length;
+  await vm.runInContext("poll()", w.context);
+  assert.equal(w.sessions.at(-1).status.openai, undefined);
+  assert.ok(w.badges.length > shown, "a failed permission query must not stop the badge");
 });
 
 test("alarm lifecycle and one poll at a time", async () => {
