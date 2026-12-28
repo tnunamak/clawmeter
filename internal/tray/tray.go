@@ -138,6 +138,14 @@ var (
 
 func Run(ver string) int {
 	redirectLogToFile()
+	if path, err := cache.Path(trayLockName); err == nil {
+		release, ok := takeTrayLock(path, trayLockWait)
+		if !ok {
+			fmt.Fprintln(os.Stderr, "clawmeter: a tray is already running, so this one ends.")
+			return 1
+		}
+		defer release()
+	}
 	configureNotificationIdentity()
 	version = ver
 	// Login-shell PATH capture can execute user startup files and take several
