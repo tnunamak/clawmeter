@@ -189,6 +189,23 @@ chrome.storage.session.onChanged.addListener(changes => {
 
 void load();
 
+// showIfReplaced says when the browser still runs the worker of an older
+// Clawmeter. This popup already comes from the new files. A worker from
+// before this check does not know the question and answers nothing.
+async function showIfReplaced() {
+  const response = await fetch(chrome.runtime.getURL("background.js"), { cache: "no-store" });
+  const installed = /^const build = "(\w+)";$/m.exec(await response.text())?.[1];
+  if (!installed || installed === await chrome.runtime.sendMessage("build")) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Reload it";
+  button.addEventListener("click", () => chrome.runtime.reload());
+  const notice = element("replaced");
+  notice.replaceChildren(fix("Your browser still runs an older version of this extension.", button));
+  notice.hidden = false;
+}
+void showIfReplaced().catch(() => {});
+
 element("open-openai")?.addEventListener("click", async () => {
   const button = element("open-openai");
   button.disabled = true;

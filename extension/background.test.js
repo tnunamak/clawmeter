@@ -1108,3 +1108,37 @@ test("a successful local delivery clears both a prior outage and a refusal strea
   assert.equal(status.refused, undefined);
   assert.equal(status.refusals, 0);
 });
+
+test("the worker loads newer files once, and goes on checking when that did not help", async () => {
+  let installed = "source", reloads = 0, polls = 0, local = {};
+  const w = worker(async () => { polls++; return { status: "ok", payloads: [], failures: [] }; }, async url => {
+    if (url.endsWith("/background.js")) {
+      if (installed === null) throw new Error("the folder is being replaced");
+      return { text: async () => `"use strict";\nconst build = "${installed}";\n` };
+    }
+    return { ok: true, status: 204, headers: new Headers(), json: async () => ({}) };
+  });
+  w.context.chrome.runtime.reload = () => { reloads++; };
+  w.context.chrome.storage.local.get = async () => ({ ...local });
+  w.context.chrome.storage.local.set = async value => { local = { ...local, ...value }; };
+  const minute = async () => {
+    w.listeners.alarm({ name: "poll" });
+    for (let i = 0; i < 40; i++) await tick();
+    return [reloads, polls];
+  };
+  assert.deepEqual(await minute(), [0, 1], "the same files");
+  installed = null;
+  assert.deepEqual(await minute(), [0, 2], "files that cannot be read");
+  installed = "aa11";
+  assert.deepEqual(await minute(), [1, 2], "newer files: reload instead of a check");
+  assert.deepEqual(await minute(), [1, 3], "the reload did not help: no second one");
+  installed = "bb22";
+  assert.deepEqual(await minute(), [2, 3], "the next version gets its own reload");
+});
+
+test("the worker says which build it runs", () => {
+  const w = worker(async () => ({ status: "ok", payloads: [] }));
+  let said;
+  w.listeners.message("build", { id: "self" }, value => { said = value; });
+  assert.equal(said, "source");
+});

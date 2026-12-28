@@ -179,3 +179,22 @@ test("a refresh the worker answers false shows the failed notice; undefined does
   await button.handlers.click();
   assert.equal(button.sibling.textContent, "");
 });
+
+for (const [worker, answer, shown] of [["the same worker", "aa11", false], ["an older worker", "0099", true], ["a worker that does not know the question", undefined, true]]) {
+  test(`the popup ${shown ? "offers a reload to" : "says nothing about"} ${worker}`, async () => {
+    const { context, text } = popup();
+    let reloads = 0;
+    context.fetch = async () => ({ text: async () => '"use strict";\nconst build = "aa11";\n' });
+    context.chrome.runtime.getURL = path => path;
+    context.chrome.runtime.reload = () => { reloads++; };
+    context.chrome.runtime.sendMessage = async () => answer;
+    const notice = context.document.getElementById("replaced");
+    notice.hidden = true;
+    await context.showIfReplaced();
+    assert.equal(notice.hidden, !shown);
+    if (!shown) return;
+    assert.match(text(notice), /still runs an older version/);
+    notice.children[0].children[0].handlers.click();
+    assert.equal(reloads, 1);
+  });
+}

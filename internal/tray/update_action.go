@@ -2,6 +2,7 @@ package tray
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
@@ -68,7 +69,9 @@ func (a *updateAction) run(ctx context.Context, rel *update.Release, ops updateO
 		if executable == "" {
 			return fail(fmt.Errorf("executable path unavailable"))
 		}
-		if err = ops.ApplyTo(ctx, rel.URL, executable); err != nil {
+		// ErrNotNewer: "clawmeter update" already replaced the file, and only
+		// this running copy is old. Restarting it is all that is left.
+		if err = ops.ApplyTo(ctx, rel.URL, executable); err != nil && !errors.Is(err, update.ErrNotNewer) {
 			return fail(err)
 		}
 		out.Updated = true

@@ -5,6 +5,7 @@ package browserext
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -120,6 +121,36 @@ func Install() (string, error) {
 	return dir, installTo(dir, pairing)
 }
 
+const sourceBuild = `const build = "source";`
+
+// build names this version of the extension's files. The worker compares the
+// value it was loaded with to the one in the folder; see background.js.
+var build = sync.OnceValues(func() (string, error) {
+	sum := sha256.New()
+	err := fs.WalkDir(extension.Files, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := extension.Files.ReadFile(name)
+		fmt.Fprintf(sum, "%s %d\n%s", name, len(data), data)
+		return err
+	})
+	return hex.EncodeToString(sum.Sum(nil))[:16], err
+})
+
+// file is an extension file as it is installed.
+func file(name string) ([]byte, error) {
+	data, err := extension.Files.ReadFile(name)
+	if err != nil || name != "background.js" {
+		return data, err
+	}
+	id, err := build()
+	if err != nil {
+		return nil, err
+	}
+	return bytes.Replace(data, []byte(sourceBuild), []byte(`const build = "`+id+`";`), 1), nil
+}
+
 // installMu serializes installs in this process: the tray refreshes the
 // folder at start, and the menu item can be clicked again meanwhile.
 var installMu sync.Mutex
@@ -147,7 +178,7 @@ func installTo(dir string, pairing []byte) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
-		data, err := extension.Files.ReadFile(name)
+		data, err := file(name)
 		if err != nil {
 			return err
 		}
@@ -214,7 +245,7 @@ func installed(dir string, pairing []byte) bool {
 		if err != nil || !info.Mode().IsRegular() {
 			return fs.ErrNotExist
 		}
-		data, err := extension.Files.ReadFile(name)
+		data, err := file(name)
 		if err != nil {
 			return err
 		}

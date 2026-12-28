@@ -2,6 +2,28 @@
 
 importScripts("console.js", "resets.js");
 
+// Clawmeter writes its own value here when it installs the extension. The
+// browser keeps running the worker it loaded, also after a browser restart,
+// while the popup already comes from the new files.
+const build = "source";
+
+// reloadIfReplaced loads the files that a newer Clawmeter wrote, once for
+// each version: if that did not help, the popup says so.
+async function reloadIfReplaced() {
+  try {
+    const response = await fetch(chrome.runtime.getURL("background.js"), { cache: "no-store" });
+    const installed = /^const build = "(\w+)";$/m.exec(await response.text())?.[1];
+    if (!installed || installed === build) return false;
+    const { reloadedFor } = await chrome.storage.local.get("reloadedFor");
+    if (reloadedFor === installed) return false;
+    await chrome.storage.local.set({ reloadedFor: installed });
+    chrome.runtime.reload();
+    return true;
+  } catch {
+    return false; // the folder is being replaced; look again in a minute
+  }
+}
+
 let running = null;
 
 const openAIMatches = ["https://platform.openai.com/*"];
@@ -376,6 +398,10 @@ async function check() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.id === chrome.runtime.id && message === "build") {
+    reply(build);
+    return;
+  }
   if (sender.id === chrome.runtime.id && message?.type === "openai-receipt") {
     receiveOpenAI(message.receipt, sender).then(reply, () => reply(false));
     return true;
@@ -394,7 +420,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 });
 
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === "poll") void poll();
+  if (alarm.name !== "poll") return;
+  // A check that is still running is not cut off.
+  if (running) return;
+  void reloadIfReplaced().then(reloading => { if (!reloading) void poll(); });
 });
 // Poll at once on install and browser start, not a minute later.
 chrome.runtime.onInstalled.addListener(() => {
