@@ -271,6 +271,10 @@ func statusCmd(args []string) int {
 		return 2
 	}
 
+	if *sourceFlag != "" && *providerFlag == "" {
+		fmt.Fprintln(os.Stderr, "clawmeter: --source requires --provider NAME")
+		return 2
+	}
 	if *checkMode {
 		if *providerFlag != "" {
 			return cli.CheckSource(*providerFlag, *sourceFlag, *noHistory)
