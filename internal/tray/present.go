@@ -167,6 +167,9 @@ func Tooltip(snap view.Snapshot, data map[string]*provider.UsageData) string {
 	if acct.Reading.State == view.ReadingStale {
 		lines = append(lines, staleLine(acct))
 		usage = "Last known " + usage
+	} else if w.Stale {
+		lines = append(lines, "Window reading is stale")
+		usage = "Last known " + usage
 	}
 	if bar := meter.BarText(tooltipCells(acct, w, snap.At)); bar != "" {
 		usage += "  " + bar
@@ -285,8 +288,14 @@ func MenuRows(snap view.Snapshot, limit int) map[string][]string {
 	widths := trayColumnWidths(shown)
 	out := make(map[string][]string, len(byAccount))
 	for key, rows := range byAccount {
-		for _, row := range rows {
-			out[key] = append(out[key], trayRowText(row, widths, snap.At)+retained[key])
+		// Rows come from the shown windows, in order.
+		windows := accountNamed(snap, key).ShownWindows()
+		for i, row := range rows {
+			note := retained[key]
+			if note == "" && windows[i].Stale {
+				note = " (stale window)"
+			}
+			out[key] = append(out[key], trayRowText(row, widths, snap.At)+note)
 		}
 	}
 	return out
