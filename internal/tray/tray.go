@@ -118,11 +118,24 @@ type thresholdSample struct {
 	Utilization float64   `json:"used_pct"`
 	ResetsAt    time.Time `json:"resets_at"`
 	HeldUntil   time.Time `json:"held_until"`
+	// A reading far under Utilization waits here for a later one to say the
+	// same. FallSeenAt is when it was read.
+	FallPct    float64   `json:"fall_pct,omitzero"`
+	FallSeenAt time.Time `json:"fall_seen_at,omitzero"`
 }
 
 // resetJump is how far a window's reset time must move to mean another period,
 // not the jitter of a provider that derives it from the time remaining.
 const resetJump = 30 * time.Minute
+
+// A quota can be given back in the middle of a period with its reset unchanged.
+// It takes a reading fallFar points under the highest one, and below the warning
+// level, then a later reading still fallConfirm points under it. One stray low
+// reading, or a small dip, re-arms nothing.
+const (
+	fallFar     = 20.0
+	fallConfirm = 10.0
+)
 
 var (
 	s       state
@@ -2944,7 +2957,8 @@ func checkThresholds(results map[string]*provider.UsageData, displayNames map[st
 			// A new reset period rearms thresholds even if low samples were missed.
 			// So does a reset that moved much earlier: the source now reads
 			// another login or plan. Within a period the highest value stands,
-			// so a fall and a rise do not warn twice.
+			// so a fall and a rise do not warn twice, unless the quota was
+			// given back.
 			sample := thresholdSample{Utilization: pct, ResetsAt: window.Reset.At, HeldUntil: window.Reset.At}
 			if newResetPeriod(previous.ResetsAt, window.Reset.At, now) || previous.ResetsAt.Sub(window.Reset.At) > resetJump {
 				oldPct = 0
@@ -2952,6 +2966,19 @@ func checkThresholds(results map[string]*provider.UsageData, displayNames map[st
 				// HeldUntil is the first reset seen for the period. A rolling
 				// window's reset keeps moving and never passes.
 				sample.Utilization, sample.HeldUntil = max(pct, oldPct), previous.HeldUntil
+				switch {
+				case previous.FallSeenAt.IsZero():
+					if pct < warningThreshold && pct <= oldPct-fallFar {
+						sample.FallPct, sample.FallSeenAt = pct, window.ObservedAt
+					}
+				case !window.ObservedAt.After(previous.FallSeenAt):
+					// The same reading, drawn again.
+					sample.FallPct, sample.FallSeenAt = previous.FallPct, previous.FallSeenAt
+				case pct <= oldPct-fallConfirm:
+					// Given back. Use may have climbed again since the low
+					// reading, so that is what the levels are crossed from.
+					sample.Utilization, oldPct = pct, previous.FallPct
+				}
 			}
 			if sample != previous {
 				s.thresholdUtilization[key] = sample

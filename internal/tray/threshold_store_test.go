@@ -154,3 +154,47 @@ func TestRollingWindowWarnsAgainAPeriodLater(t *testing.T) {
 	r.read(85, time.Now().Add(time.Hour))
 	r.want(t, "usage rises again", "normal")
 }
+
+// A service can give a quota back in the middle of a period and leave the reset
+// time as it was. Two readings in a row say so; one low reading does not.
+func TestQuotaGivenBackInAPeriodWarnsAgain(t *testing.T) {
+	r := newThresholdRun(t)
+	reset := time.Now().Add(72 * time.Hour)
+	at := time.Now().Add(-time.Minute)
+	read := func(used float64) {
+		at = at.Add(time.Second)
+		r.readAt(at, used, reset)
+	}
+	read(100)
+	r.want(t, "first use", "critical")
+	read(0)
+	read(2)
+	read(85)
+	r.want(t, "after the quota came back", "normal")
+	read(97)
+	read(100)
+	r.want(t, "used up again", "critical")
+
+	// One low reading, drawn twice, is still one reading.
+	read(0)
+	r.readAt(at, 0, reset)
+	read(100)
+	r.want(t, "one stray 0%")
+
+	// The tray is restarted between the two readings. It first draws the saved
+	// cache, which holds the reading it has already counted.
+	read(0)
+	r.start()
+	r.readAt(at, 0, reset)
+	read(3)
+	read(85)
+	r.want(t, "given back across a restart", "normal")
+
+	// The second reading comes late, when use has already climbed.
+	read(100)
+	r.notices = nil
+	read(0)
+	r.start()
+	read(85)
+	r.want(t, "a second reading that had climbed", "normal")
+}
