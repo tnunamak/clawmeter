@@ -247,7 +247,9 @@ hour, and the output names the time of that reading (`last good HH:MM`).
 Most services report whole percents, so early in a window the forecast can be off by
 several points. While it can be off by more than three points in total, the
 status table and the plain output show a range (`96 to 105%`) instead of one
-number. The table keeps the single number when the terminal is too narrow.
+number, also while usage still reads 0%. The range allows for rounding only; it
+does not predict a change in your rate of use. The table keeps the single number
+when the terminal is too narrow.
 The forecast uses the rate at the time of that reading; the run-out countdown
 subtracts its age. If that estimated run-out has passed, run-out is unknown
 until another reading confirms usage. The last-good-data message still shows
