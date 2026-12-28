@@ -664,7 +664,7 @@ def tray_after_an_outage(j):
     # timestamp was never recorded. Only the private synthetic usage cache
     # changes; its numbers and the rest of its record remain as before.
     d.click("Quit")
-    if not soon(lambda: d.tray.poll() == 0):
+    if not soon(lambda: d.tray.poll() == 0, 20):
         raise RuntimeError("the tray did not quit")
     cache = c.home / ".cache/clawmeter/usage.json"
     kept = json.loads(cache.read_text())
@@ -677,7 +677,7 @@ def tray_after_an_outage(j):
             window["observed_at"] = zero
     cache.write_text(json.dumps(kept))
     d.start_tray()
-    soon(lambda: "20% used" in d.words() and "Usage " in d.words())
+    soon(lambda: "Usage reading is old (time unknown)" in d.words(), 15)
     words = d.words()
     j.has("unknown-reading-time", words, "20% used", "60% used", "Usage reading is old (time unknown)", lacks=["Usage last read"])
     (c.bin / "away.json").unlink()
