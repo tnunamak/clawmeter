@@ -173,6 +173,9 @@ func Run(ver string) int {
 	setupTooltipColors()
 	defer stopTooltipColors()
 	systray.Run(onReady, func() {
+		// A warning just sent should not be sent again at the next start, but
+		// a stuck cache folder must not keep Quit from quitting.
+		thresholdSaves.wait(2 * time.Second)
 		stopTooltipColors()
 		cleanupIconTheme()
 	})
@@ -3020,9 +3023,8 @@ func checkThresholds(results map[string]*provider.UsageData, displayNames map[st
 	}
 	s.mu.Unlock()
 	if samples != nil {
-		if err := saveThresholds(path, samples, now); err != nil {
-			log.Printf("save usage warning record: %v", err)
-		}
+		write := writeThresholds
+		thresholdSaves.save(func() error { return write(path, samples, now) })
 	}
 	for _, n := range pending {
 		sendThresholdNotification(n.title, n.body, n.urgency)

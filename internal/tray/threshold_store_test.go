@@ -36,13 +36,18 @@ func newThresholdRun(t *testing.T) *thresholdRun {
 		s.mu.Unlock()
 	})
 	r := &thresholdRun{path: filepath.Join(t.TempDir(), thresholdFile)}
+	// Registered after TempDir, so it runs before the folder is removed.
+	t.Cleanup(func() { thresholdSaves.wait(time.Minute) })
 	cfg = config.DefaultConfig()
 	sendThresholdNotification = func(_, _, urgency string) { r.notices = append(r.notices, urgency) }
 	r.start()
 	return r
 }
 
-func (r *thresholdRun) start() { restoreThresholds(r.path) }
+func (r *thresholdRun) start() {
+	thresholdSaves.wait(time.Minute)
+	restoreThresholds(r.path)
+}
 
 func (r *thresholdRun) read(used float64, resetsAt time.Time) { r.readAt(time.Now(), used, resetsAt) }
 
@@ -234,6 +239,7 @@ func TestAnotherAccountWarnsForItself(t *testing.T) {
 	read("a", 85, reset)
 	r.want(t, "back to the first account", "normal")
 
+	thresholdSaves.wait(time.Minute)
 	saved, err := os.ReadFile(r.path)
 	if err != nil {
 		t.Fatal(err)
@@ -279,4 +285,40 @@ func TestRefreshWarnsForTheAccountNowSignedIn(t *testing.T) {
 	notices.want(t, "a reading taken while the account changed")
 	r.refresh(true)
 	notices.want(t, "the first whole reading of the third account", "critical")
+}
+
+// Warnings are checked while the menu is being drawn, so writing the record
+// must not hold that up, and the newest record must still be the one kept.
+func TestSlowCacheFolderDoesNotStallTheMenu(t *testing.T) {
+	r := newThresholdRun(t)
+	release := make(chan struct{})
+	write := writeThresholds
+	writeThresholds = func(path string, samples map[iconTarget]thresholdSample, now time.Time) error {
+		<-release
+		return write(path, samples, now)
+	}
+	t.Cleanup(func() {
+		thresholdSaves.wait(time.Minute)
+		writeThresholds = write
+	})
+
+	reset := time.Now().Add(72 * time.Hour)
+	drawn := make(chan struct{})
+	go func() {
+		defer close(drawn)
+		r.read(85, reset)
+		r.read(96, reset)
+	}()
+	select {
+	case <-drawn:
+	case <-time.After(10 * time.Second):
+		t.Error("the warning check waited for the cache folder")
+	}
+	close(release)
+	<-drawn
+	r.want(t, "while the folder was slow", "normal", "critical")
+
+	r.start()
+	r.read(96, reset)
+	r.want(t, "after a restart, from the newest record")
 }

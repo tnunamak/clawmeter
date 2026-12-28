@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tnunamak/clawmeter/internal/cache"
@@ -46,6 +47,61 @@ func restoreThresholds(path string) {
 		s.thresholdUtilization[w.iconTarget] = w.thresholdSample
 	}
 }
+
+var thresholdSaves recordSaver
+
+// recordSaver writes a record off the caller's goroutine, one write at a time,
+// skipping any that a newer one replaced while it waited.
+type recordSaver struct {
+	mu      sync.Mutex
+	pending func() error
+	idle    chan struct{} // closed when the writer ends; nil when none runs
+}
+
+func (r *recordSaver) save(write func() error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pending = write
+	if r.idle == nil {
+		r.idle = make(chan struct{})
+		go r.run()
+	}
+}
+
+func (r *recordSaver) run() {
+	for {
+		r.mu.Lock()
+		write := r.pending
+		r.pending = nil
+		if write == nil {
+			close(r.idle)
+			r.idle = nil
+			r.mu.Unlock()
+			return
+		}
+		r.mu.Unlock()
+		if err := write(); err != nil {
+			log.Printf("save usage warning record: %v", err)
+		}
+	}
+}
+
+// wait returns when everything handed to save has been written, or after limit.
+func (r *recordSaver) wait(limit time.Duration) {
+	r.mu.Lock()
+	idle := r.idle
+	r.mu.Unlock()
+	if idle == nil {
+		return
+	}
+	select {
+	case <-idle:
+	case <-time.After(limit):
+	}
+}
+
+// writeThresholds is replaced by tests that need a slow cache folder.
+var writeThresholds = saveThresholds
 
 // saveThresholds writes the samples, leaving out periods that ended more than
 // exhaustionRetention ago.
