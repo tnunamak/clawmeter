@@ -791,3 +791,36 @@ func TestMenuMarkUsesTheTrayMarkForEachPalette(t *testing.T) {
 		}
 	}
 }
+
+// Whichever source the tray icon is showing, it says how much is used, which
+// window that is, and that an update is waiting.
+func TestEveryProviderIconShowsUsage(t *testing.T) {
+	for name := range ProviderLogos {
+		t.Run(name, func(t *testing.T) {
+			for _, size := range []int{22, 32} {
+				for _, palette := range []TrayPalette{TrayPaletteDark, TrayPaletteLight} {
+					draw := func(meter MeterState) image.Image {
+						return decodePNG(t, GenerateProviderIconWithMeterPalette(name, meter, size, palette))
+					}
+					low := MeterState{UsagePct: 5, ExpectedPct: 50, ShowExpected: true}
+					high, labelled, update := low, low, low
+					high.UsagePct, labelled.Label, update.UpdateAvailable = 95, "7d", true
+					base := draw(low)
+					for what, meter := range map[string]MeterState{"usage": high, "the window label": labelled, "a waiting update": update} {
+						if countVisiblyDifferentPixels(base, draw(meter)) == 0 {
+							t.Errorf("%dpx %s: the icon does not show %s", size, palette, what)
+						}
+					}
+					// The provider's mark is still there.
+					meterOnly, err := v10MeterRaster(size, frameThemeForPalette(palette), low)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if countVisiblyDifferentPixels(base, meterOnly) == 0 {
+						t.Errorf("%dpx %s: the icon has no provider mark", size, palette)
+					}
+				}
+			}
+		})
+	}
+}

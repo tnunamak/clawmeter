@@ -73,8 +73,10 @@ var frameGeometries = map[int]frameGeometry{
 var frameProviderAsset = map[string]string{
 	"antigravity":   "antigravity",
 	"claude":        "claude",
+	"claude_api":    "claude",
 	"codex":         "codex",
 	"openai":        "openai",
+	"openai_api":    "openai",
 	"gemini":        "gemini",
 	"xai":           "grok",
 	"copilot":       "copilot",
@@ -127,9 +129,6 @@ type framePoint struct{ x, y float64 }
 // geometry. Other requested sizes use the nearest intended native rendition,
 // because the operating-system tray selects from the supplied pixmaps.
 func renderProviderFrameIcon(providerName string, meter MeterState, size int, theme frameTheme) image.Image {
-	if _, ok := frameProviderAsset[providerName]; !ok {
-		return resize(decodeProviderLogo(ProviderLogos[providerName]), size)
-	}
 	sourceSize := 32
 	if size <= 22 {
 		sourceSize = 22
@@ -230,16 +229,7 @@ func loadV10Atlas(size int, theme frameTheme) (*v10Atlas, error) {
 }
 
 func v10ProviderMark(dst draw.Image, providerName string, size int, theme frameTheme) {
-	asset := frameProviderAsset[providerName]
-	if asset == "" {
-		return
-	}
-	path := fmt.Sprintf("provider-frame-v10/%s/%d/provider-%s.png", theme, size, asset)
-	data, err := v10Assets.ReadFile(path)
-	if err != nil {
-		return
-	}
-	mark, err := png.Decode(bytes.NewReader(data))
+	mark, err := providerFrameMark(providerName, size, theme)
 	if err != nil {
 		return
 	}
@@ -254,6 +244,23 @@ func v10ProviderMark(dst draw.Image, providerName string, size int, theme frameT
 	}
 	draw.Draw(dst, image.Rect(x, y, x+mark.Bounds().Dx(), y+mark.Bounds().Dy()), mark, mark.Bounds().Min, draw.Over)
 }
+
+// providerFrameMark is the mark drawn inside the meter: the hand-tuned one, or
+// the provider's logo at the same size where there is none.
+func providerFrameMark(providerName string, size int, theme frameTheme) (image.Image, error) {
+	asset := frameProviderAsset[providerName]
+	if asset == "" {
+		return resize(decodeProviderLogo(ProviderLogos[providerName]), logoMarkSize[size]), nil
+	}
+	data, err := v10Assets.ReadFile(fmt.Sprintf("provider-frame-v10/%s/%d/provider-%s.png", theme, size, asset))
+	if err != nil {
+		return nil, err
+	}
+	return png.Decode(bytes.NewReader(data))
+}
+
+// logoMarkSize matches the height of the hand-tuned marks at each icon size.
+var logoMarkSize = map[int]int{22: 9, 32: 13}
 
 func v10WindowLabel(dst draw.Image, label string, size int, theme frameTheme) {
 	if label == "" {
@@ -497,9 +504,6 @@ const MenuIconSize = 16
 // MenuMark returns a provider's hand-tuned 32px tray mark, centered on a
 // menu-row canvas, in the palette that matches the desktop.
 func MenuMark(providerName string, palette TrayPalette) []byte {
-	if providerName == "claude_api" {
-		providerName = "claude"
-	}
 	asset := frameProviderAsset[providerName]
 	data, err := v10Assets.ReadFile(fmt.Sprintf("provider-frame-v10/%s/32/provider-%s.png", frameThemeForPalette(palette), asset))
 	if asset == "" || err != nil {
