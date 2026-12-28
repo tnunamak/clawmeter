@@ -594,6 +594,13 @@ func onReadyWithConfig(loaded *config.Config) {
 	// A Duet bonus reading counts for three minutes, so its row is redrawn
 	// every minute: when reads stop, the row stops showing a balance.
 	duetTicker := time.NewTicker(time.Minute)
+	// A goroutine of its own, so nothing slow delays a tick and reads as sleep.
+	wakeTicker := time.NewTicker(wakeCheckInterval)
+	go watchWake(time.Now(), wakeTicker.C, func() {
+		go refresher.afterSleep(func() {
+			redrawRetained(providerMenus, mReauth, iconPick, mEmpty, mProviderSetup)
+		})
+	})
 	go func() {
 		var watch loginWatch
 		for range loginTicker.C {
@@ -717,6 +724,7 @@ func onReadyWithConfig(loaded *config.Config) {
 				statusTicker.Stop()
 				updateTicker.Stop()
 				loginTicker.Stop()
+				wakeTicker.Stop()
 				systray.Quit()
 				return
 			}
