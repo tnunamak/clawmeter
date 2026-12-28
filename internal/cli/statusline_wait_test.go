@@ -22,6 +22,18 @@ func TestStatuslineInputWithin(t *testing.T) {
 	if got := ReadStatuslineInputWithin(silent, time.Millisecond); got != nil {
 		t.Fatalf("silent pipe gave %q", got)
 	}
+	held, holder := io.Pipe()
+	defer holder.Close()
+	go func() { _, _ = holder.Write([]byte(`{"rate_limits":{}}`)) }()
+	if got := string(ReadStatuslineInputWithin(held, time.Second)); got != `{"rate_limits":{}}` {
+		t.Fatalf("payload on a pipe that stays open: %q", got)
+	}
+	large, writer := io.Pipe()
+	defer writer.Close()
+	go func() { _, _ = writer.Write(make([]byte, MaxStatuslineInput+1)) }()
+	if got := ReadStatuslineInputWithin(large, time.Minute); got != nil {
+		t.Fatalf("too large a payload gave %d bytes", len(got))
+	}
 	if ReadStatuslineInputWithin(nil, time.Minute) != nil {
 		t.Fatal("no input must give nothing")
 	}

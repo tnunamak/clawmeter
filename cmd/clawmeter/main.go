@@ -489,8 +489,8 @@ func doctorCmd(args []string) int {
 
 	fmt.Println("Clawmeter doctor")
 	fmt.Println()
-	if cfg, err := config.Load(all.SourceValidator()); err == nil && !anyProviderPolled(newRegistry(cfg), cfg) {
-		fmt.Println("No service is active yet. Sign in to Claude Code or Codex, or enable a service below, then run this again.")
+	if next := doctorNextStep(); next != "" {
+		fmt.Println(next)
 		fmt.Println()
 	}
 	exitCode := providersCmd(nil)
@@ -716,6 +716,23 @@ func configEnableCmd(args []string, enable bool) int {
 		}
 	}
 	return 0
+}
+
+func doctorNextStep() string {
+	cfg, err := config.Load(all.SourceValidator())
+	if err != nil {
+		return "Clawmeter cannot use its settings; the error is shown with this report. Repair the settings file or move it away, then run this again."
+	}
+	registry := newRegistry(cfg)
+	if anyProviderPolled(registry, cfg) {
+		return ""
+	}
+	for _, p := range registry.GetAll() {
+		if isUserFacingProvider(p) && strings.HasPrefix(describeProviderState(p, cfg), "enabled, setup needed") {
+			return "No service is ready yet. The list below says what an enabled service still needs. Add it, then run this again."
+		}
+	}
+	return "No service is active yet. Sign in to Claude Code or Codex, or enable a service below, then run this again."
 }
 
 // anyProviderPolled reports whether Clawmeter has a service to ask for quota.

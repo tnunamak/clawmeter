@@ -28,22 +28,47 @@ func ReadStatuslineInput(input io.Reader) []byte {
 	return data
 }
 
-// ReadStatuslineInputWithin is ReadStatuslineInput with an end. A pipe given to
-// this process often refuses a read deadline, so the wait is ended here. The
+// ReadStatuslineInputWithin is ReadStatuslineInput with an end. A caller that
+// holds its pipe open gets an answer after wait, made from what it wrote until
+// then. A pipe given to this process often refuses a read deadline, so the
 // read itself stays behind until the process ends.
 func ReadStatuslineInputWithin(input io.Reader, wait time.Duration) []byte {
 	if input == nil {
 		return nil
 	}
-	read := make(chan []byte, 1)
-	go func() { read <- ReadStatuslineInput(input) }()
+	pieces := make(chan []byte)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		defer close(pieces)
+		for {
+			piece := make([]byte, 32<<10)
+			n, err := input.Read(piece)
+			select {
+			case pieces <- piece[:n]:
+			case <-stop:
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
-	select {
-	case data := <-read:
-		return data
-	case <-timer.C:
-		return nil
+	var data []byte
+	for {
+		select {
+		case piece, open := <-pieces:
+			if !open {
+				return data
+			}
+			if data = append(data, piece...); len(data) > MaxStatuslineInput {
+				return nil
+			}
+		case <-timer.C:
+			return data
+		}
 	}
 }
 

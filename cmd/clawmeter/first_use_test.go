@@ -60,6 +60,9 @@ func TestFirstUseNamesTheNextStep(t *testing.T) {
 	if _, stderr, code := runWithHome(t, bin, home, "config", "enable", "openrouter"); code != 0 {
 		t.Fatal(stderr)
 	}
+	if out, _, _ := runWithHome(t, bin, home, "doctor"); !strings.Contains(out, "No service is ready yet.") || strings.Contains(out, want) {
+		t.Errorf("doctor does not say that the enabled service lacks something: %.300q", out)
+	}
 	if out, _, _ := runWithHomeEnv(t, bin, home, []string{"OPENROUTER_API_KEY=invented"}, "doctor"); !strings.Contains(out, "Available providers:") || strings.Contains(out, want) {
 		t.Error("doctor still says that no service is active after one was enabled")
 	}

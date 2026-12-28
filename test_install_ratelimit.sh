@@ -195,7 +195,9 @@ fi
 
 # A failing tray package must not end the installer (Linux only).
 if [ "$(uname -s)" = Linux ]; then
-  for tool in ldconfig setsid sleep; do printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/$tool"; done
+  for tool in ldconfig setsid; do printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/$tool"; done
+  # Short, but real: the shell needs a moment to notice that the tray has ended.
+  printf '#!/bin/sh\nexec "%s" 0.5\n' "$(command -v sleep)" > "$SANDBOX/bin/sleep"
   printf '#!/bin/sh\nexit 97\n' > "$SANDBOX/bin/apt-get"
   cat > "$SANDBOX/bin/sudo" <<'EOF'
 #!/bin/sh

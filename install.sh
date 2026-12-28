@@ -4,6 +4,7 @@ set -eu
 REPO="tnunamak/clawmeter"
 BINARY="clawmeter"
 INSTALL_DIR="${INSTALL_DIR:-${HOME}/.local/bin}"
+[ "$INSTALL_DIR" = / ] || INSTALL_DIR="${INSTALL_DIR%/}"
 NO_MODIFY_PATH="${NO_MODIFY_PATH:-}"
 
 # --- Helpers (rustup/uv pattern) ---
@@ -411,7 +412,11 @@ fi
 # --- Find latest release with binaries ---
 
 TMPDIR="$(mktemp -d)" || { err "failed to create temp directory"; exit 1; }
-cleanup() { rm -rf "$TMPDIR"; }
+setup_hint=""
+cleanup() {
+  rm -rf "$TMPDIR"
+  [ -z "$setup_hint" ] || say "$setup_hint"
+}
 trap cleanup EXIT
 
 # Fetch recent releases (not just latest — latest may still be building).
@@ -625,6 +630,7 @@ add_to_path() {
 }
 
 # --- Setup next step ---
+# From here on, cleanup prints this as the last line, however the installer ends.
 # The caller's shell will not inherit PATH changes from this installer.
 case ":${PATH}:" in
   *":${INSTALL_DIR}:"*) setup_hint="Next, run: ${BINARY} setup --all" ;;
@@ -653,30 +659,35 @@ TRAY_PACKAGE_MISSING=""
 if [ "$OS" = "linux" ] \
    && { [ "$DO_START" = "1" ] || [ "$DO_AUTOSTART" = "1" ]; } \
    && ! ldconfig -p 2>/dev/null | grep -q libayatana-appindicator3; then
-  if sudo -n true 2>/dev/null; then
+  _tray_install=""
+  if command -v apt-get >/dev/null 2>&1; then
+    _tray_install="apt-get install -y -qq libayatana-appindicator3-dev"
+  elif command -v dnf >/dev/null 2>&1; then
+    _tray_install="dnf install -y -q libayatana-appindicator3-gtk3-devel"
+  elif command -v pacman >/dev/null 2>&1; then
+    _tray_install="pacman -S --noconfirm libayatana-appindicator"
+  elif command -v zypper >/dev/null 2>&1; then
+    _tray_install="zypper install -y libayatana-appindicator3-devel"
+  elif command -v apk >/dev/null 2>&1; then
+    _tray_install="apk add libayatana-appindicator-dev"
+  fi
+  # Clawmeter itself is installed by now: nothing here may end the installer.
+  if [ -z "$_tray_install" ]; then
+    TRAY_PACKAGE_MISSING=1
+    warn "Clawmeter is installed. The tray icon also needs the library libayatana-appindicator3."
+    warn "Install it with the package manager of your system."
+  elif ! sudo -n true 2>/dev/null; then
+    TRAY_PACKAGE_MISSING=1
+    warn "Clawmeter is installed. The tray icon also needs the library libayatana-appindicator3."
+    warn "Install it with: sudo $_tray_install"
+  else
     say "Installing tray dependency (libayatana-appindicator3)..."
-    _tray_install=""
-    if command -v apt-get >/dev/null 2>&1; then
-      _tray_install="apt-get install -y -qq libayatana-appindicator3-dev"
-    elif command -v dnf >/dev/null 2>&1; then
-      _tray_install="dnf install -y -q libayatana-appindicator3-gtk3-devel"
-    elif command -v pacman >/dev/null 2>&1; then
-      _tray_install="pacman -S --noconfirm libayatana-appindicator"
-    elif command -v zypper >/dev/null 2>&1; then
-      _tray_install="zypper install -y libayatana-appindicator3-devel"
-    elif command -v apk >/dev/null 2>&1; then
-      _tray_install="apk add libayatana-appindicator-dev"
-    fi
-    # Clawmeter itself is installed by now: a failure here must not end the installer.
     # shellcheck disable=SC2086 # fixed words, split on purpose
-    if [ -n "$_tray_install" ] && ! sudo $_tray_install; then
+    if ! sudo $_tray_install; then
       TRAY_PACKAGE_MISSING=1
       warn "Clawmeter is installed. Only the package for the tray icon could not be installed."
       warn "To try again, update your package lists, then run: sudo $_tray_install"
     fi
-  else
-    warn "libayatana-appindicator3 not found (needed for tray icon)"
-    warn "install it with: sudo apt-get install -y libayatana-appindicator3-dev"
   fi
 fi
 
@@ -708,7 +719,6 @@ if [ "$DO_START" = "1" ]; then
     err "tray exited after launch"
     err "try running '${INSTALL_DIR}/${BINARY} tray' from a terminal to see the error"
     err "startup log: ${_tray_log}"
-    say "$setup_hint"
     [ -n "$TRAY_PACKAGE_MISSING" ] || exit 1
     exit 0
   fi
@@ -723,5 +733,3 @@ if [ "$DO_START" != "1" ] && [ "$DO_AUTOSTART" != "1" ]; then
 elif [ "$DO_START" = "1" ] && [ "$DO_AUTOSTART" != "1" ]; then
   say "Launch-at-login is NOT enabled. Run '${BINARY} tray --install' or re-run with --autostart to enable it."
 fi
-
-say "$setup_hint"
