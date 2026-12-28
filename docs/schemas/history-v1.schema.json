@@ -24,11 +24,12 @@
     "provider": { "type": "string", "minLength": 1 },
     "account": { "type": "string", "minLength": 1 },
     "source": { "type": "string", "minLength": 1 },
+    "observation_source": { "type": "string", "minLength": 1 },
     "window": { "type": "string", "minLength": 1 },
     "window_minutes": { "type": "integer", "minimum": 0 },
     "used_percent": { "type": "number", "minimum": 0 },
     "resets_at": { "type": "string", "format": "date-time" },
     "age_seconds": { "type": "integer", "minimum": 0 }
   },
-  "additionalProperties": false
+  "additionalProperties": true
 }

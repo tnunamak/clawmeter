@@ -36,7 +36,7 @@ func TestHistoryV1LineMatchesPublishedContract(t *testing.T) {
 	data := &provider.UsageData{
 		Provider: "claude", SourceID: "work", SourceLabel: "Work", FetchedAt: at,
 		Windows: []provider.UsageWindow{{Name: "7d Claude 4 Sonnet", Length: 7 * 24 * time.Hour,
-			Utilization: 44.5, ResetsAt: at.Add(3 * 24 * time.Hour)}},
+			Utilization: 44.5, ObservationSource: "statusline", ResetsAt: at.Add(3 * 24 * time.Hour)}},
 	}
 	if err := history.Append(dir, map[string]*provider.UsageData{"work": data}, at.Add(time.Second)); err != nil {
 		t.Fatal(err)
@@ -49,8 +49,23 @@ func TestHistoryV1LineMatchesPublishedContract(t *testing.T) {
 	if err := json.Unmarshal(line, &raw); err != nil {
 		t.Fatal(err)
 	}
+	if raw.(map[string]any)["observation_source"] != "statusline" {
+		t.Fatalf("history omitted observation source: %s", line)
+	}
 	if err := schema.Validate(raw); err != nil {
 		t.Fatalf("history JSONL line does not match published schema: %v\n%s", err, line)
+	}
+	object := raw.(map[string]any)
+	for _, invalid := range []any{nil, 5, ""} {
+		object["observation_source"] = invalid
+		if err := schema.Validate(object); err == nil {
+			t.Fatalf("invalid observation source accepted: %v", invalid)
+		}
+	}
+	delete(object, "observation_source")
+	object["future_optional_field"] = true
+	if err := schema.Validate(object); err != nil {
+		t.Fatalf("additive history field or absent observation method rejected: %v", err)
 	}
 }
 
