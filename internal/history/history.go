@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -70,7 +71,7 @@ func appendWithLock(dir string, results map[string]*provider.UsageData, now time
 	if err := os.Chmod(dir, 0700); err != nil {
 		return fmt.Errorf("protect history directory: %w", err)
 	}
-	last, tails, err := latestByKey(dir, now)
+	last, tails, saved, err := latestByKey(dir, now)
 	if err != nil {
 		return err
 	}
@@ -94,6 +95,7 @@ func appendWithLock(dir string, results map[string]*provider.UsageData, now time
 		return fmt.Errorf("protect history file: %w", err)
 	}
 	writer := bufio.NewWriter(file)
+	wrote := false
 	for _, data := range results {
 		if data == nil || data.Error != "" || data.IsExpired || data.Stale || data.FetchedAt.IsZero() {
 			continue
@@ -160,6 +162,7 @@ func appendWithLock(dir string, results map[string]*provider.UsageData, now time
 				return fmt.Errorf("write history reading: %w", err)
 			}
 			last[key] = reading
+			wrote = true
 		}
 	}
 	if err := writer.Flush(); err != nil {
@@ -173,7 +176,16 @@ func appendWithLock(dir string, results map[string]*provider.UsageData, now time
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("close history: %w", err)
 	}
-	return enforceCap(dir, path)
+	trimmed, err := enforceCap(dir, path)
+	if err != nil {
+		return err
+	}
+	// A dropped month can hold a remembered reading, so the next append reads
+	// everything again and remembers what is left.
+	if !trimmed && (saved == latestStale || saved == latestCurrent && wrote) {
+		saveLatest(dir, last)
+	}
+	return nil
 }
 
 // Read returns records in reading-time order. An empty provider means all
@@ -186,7 +198,7 @@ func Read(dir string, since time.Time, providerName string) ([]Reading, error) {
 	}
 	defer lock.Close()
 	var readings []Reading
-	_, err = scanHistory(dir, func(reading Reading) {
+	_, err = scanHistory(dir, nil, func(reading Reading) {
 		if !reading.ReadingTime.Before(since) && (providerName == "" || reading.Provider == providerName) {
 			readings = append(readings, reading)
 		}
@@ -200,12 +212,15 @@ func Read(dir string, since time.Time, providerName string) ([]Reading, error) {
 	return readings, nil
 }
 
-func latestByKey(dir string, now time.Time) (map[string]Reading, []historyTail, error) {
-	latest := make(map[string]Reading)
-	tails, err := scanHistory(dir, func(reading Reading) {
+// latestByKey returns the last reading of each series. It reads only the bytes
+// that latest.json does not cover yet, or everything when that file is no help.
+func latestByKey(dir string, now time.Time) (map[string]Reading, []historyTail, latestState, error) {
+	latest, covered, state := loadLatest(dir, now)
+	tails, err := scanHistory(dir, covered, func(reading Reading) {
 		// Ignore future anchors after a clock rollback. The next observation
 		// establishes a new anchor, so later polls still dedupe normally.
 		if reading.RecordedAt.After(now) {
+			state = latestUnusable
 			return
 		}
 		key := historyKey(reading)
@@ -213,12 +228,13 @@ func latestByKey(dir string, now time.Time) (map[string]Reading, []historyTail, 
 			latest[key] = reading
 		}
 	})
-	return latest, tails, err
+	return latest, tails, state, err
 }
 
-// scanHistory shares the version and tail policy between Read and Append.
+// scanHistory shares the version and tail policy between Read and Append. It
+// starts each month file after its covered bytes (none for Read).
 // It never mutates files; repairs are applied only after all files validate.
-func scanHistory(dir string, visit func(Reading)) ([]historyTail, error) {
+func scanHistory(dir string, covered map[string]int64, visit func(Reading)) ([]historyTail, error) {
 	files, err := monthFiles(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -228,7 +244,7 @@ func scanHistory(dir string, visit func(Reading)) ([]historyTail, error) {
 	}
 	var tails []historyTail
 	for _, path := range files {
-		tail, err := scanHistoryFile(path, visit)
+		tail, err := scanHistoryFile(path, covered[filepath.Base(path)], visit)
 		if err != nil {
 			return nil, err
 		}
@@ -245,7 +261,7 @@ type historyTail struct {
 	newline bool
 }
 
-func scanHistoryFile(path string, visit func(Reading)) (tail *historyTail, err error) {
+func scanHistoryFile(path string, offset int64, visit func(Reading)) (tail *historyTail, err error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open history file: %w", err)
@@ -255,6 +271,9 @@ func scanHistoryFile(path string, visit func(Reading)) (tail *historyTail, err e
 			err = closeErr
 		}
 	}()
+	if _, err := file.Seek(offset, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("read history file: %w", err)
+	}
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	// Keep delimiters so only an unterminated final record can be recovered.
@@ -267,7 +286,6 @@ func scanHistoryFile(path string, visit func(Reading)) (tail *historyTail, err e
 		}
 		return 0, nil, nil
 	})
-	var offset int64
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		terminated := line[len(line)-1] == '\n'
@@ -360,10 +378,12 @@ func monthFiles(dir string) ([]string, error) {
 	return files, nil
 }
 
-func enforceCap(dir, current string) error {
+// enforceCap keeps the history below its size limit and reports whether it
+// removed anything.
+func enforceCap(dir, current string) (trimmed bool, err error) {
 	files, err := monthFiles(dir)
 	if err != nil {
-		return err
+		return trimmed, err
 	}
 	type sizedFile struct {
 		path string
@@ -374,7 +394,7 @@ func enforceCap(dir, current string) error {
 	for _, path := range files {
 		info, err := os.Stat(path)
 		if err != nil {
-			return err
+			return trimmed, err
 		}
 		total += info.Size()
 		sizes = append(sizes, sizedFile{path: path, size: info.Size()})
@@ -387,14 +407,15 @@ func enforceCap(dir, current string) error {
 			continue
 		}
 		if err := os.Remove(file.path); err != nil {
-			return fmt.Errorf("rotate old history month: %w", err)
+			return trimmed, fmt.Errorf("rotate old history month: %w", err)
 		}
+		trimmed = true
 		total -= file.size
 	}
 	if total > maxHistoryBytes {
-		return trimOldestLines(current, maxHistoryBytes)
+		return true, trimOldestLines(current, maxHistoryBytes)
 	}
-	return nil
+	return trimmed, nil
 }
 
 func trimOldestLines(path string, limit int64) error {
