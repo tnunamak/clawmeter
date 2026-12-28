@@ -4,7 +4,7 @@ set -eu
 REPO="tnunamak/clawmeter"
 BINARY="clawmeter"
 INSTALL_DIR="${INSTALL_DIR:-${HOME}/.local/bin}"
-[ "$INSTALL_DIR" = / ] || INSTALL_DIR="${INSTALL_DIR%/}"
+while :; do case "$INSTALL_DIR" in ?*/) INSTALL_DIR="${INSTALL_DIR%/}" ;; *) break ;; esac; done
 NO_MODIFY_PATH="${NO_MODIFY_PATH:-}"
 
 # --- Helpers (rustup/uv pattern) ---
@@ -414,10 +414,14 @@ fi
 TMPDIR="$(mktemp -d)" || { err "failed to create temp directory"; exit 1; }
 setup_hint=""
 cleanup() {
-  rm -rf "$TMPDIR"
-  [ -z "$setup_hint" ] || say "$setup_hint"
+  rm -rf "$TMPDIR" || :
+  [ -z "$setup_hint" ] || say "$setup_hint" || :
 }
 trap cleanup EXIT
+# Some shells skip the exit handler when a signal ends them.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # Fetch recent releases (not just latest — latest may still be building).
 # Ignore curlrc and do not follow API redirects: the token must stay on api.github.com.
@@ -671,22 +675,24 @@ if [ "$OS" = "linux" ] \
   elif command -v apk >/dev/null 2>&1; then
     _tray_install="apk add libayatana-appindicator-dev"
   fi
+  _sudo="sudo "
+  [ "$(id -u)" != 0 ] || _sudo=""
   # Clawmeter itself is installed by now: nothing here may end the installer.
   if [ -z "$_tray_install" ]; then
     TRAY_PACKAGE_MISSING=1
     warn "Clawmeter is installed. The tray icon also needs the library libayatana-appindicator3."
     warn "Install it with the package manager of your system."
-  elif ! sudo -n true 2>/dev/null; then
+  elif [ -n "$_sudo" ] && ! sudo -n true 2>/dev/null; then
     TRAY_PACKAGE_MISSING=1
     warn "Clawmeter is installed. The tray icon also needs the library libayatana-appindicator3."
-    warn "Install it with: sudo $_tray_install"
+    warn "Install it with: ${_sudo}$_tray_install"
   else
     say "Installing tray dependency (libayatana-appindicator3)..."
     # shellcheck disable=SC2086 # fixed words, split on purpose
-    if ! sudo $_tray_install; then
+    if ! $_sudo $_tray_install; then
       TRAY_PACKAGE_MISSING=1
       warn "Clawmeter is installed. Only the package for the tray icon could not be installed."
-      warn "To try again, update your package lists, then run: sudo $_tray_install"
+      warn "To try again, update your package lists, then run: ${_sudo}$_tray_install"
     fi
   fi
 fi

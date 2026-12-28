@@ -77,6 +77,16 @@ func TestHubCmdRefusesWeakManagementKey(t *testing.T) {
 	})
 }
 
+func TestHubCmdNamesAMistypedListenAddress(t *testing.T) {
+	t.Setenv(hubKeyEnv, validHubKey)
+	for _, listen := range []string{"127.0.0.1", "8318", "127.0.0.1:83180", "127.0.0.1:no-such-port", "::1:8318", ""} {
+		code, stderr := runHubCmd(t, []string{"--listen", listen})
+		if code != 1 || !strings.Contains(stderr, "--listen needs an address and a port") || strings.Contains(stderr, "TLS") {
+			t.Errorf("--listen %q: exit=%d %q", listen, code, stderr)
+		}
+	}
+}
+
 func TestHubCmdRefusesPlainHTTPOnNonLoopbackListen(t *testing.T) {
 	t.Setenv(hubKeyEnv, validHubKey)
 

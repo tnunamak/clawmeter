@@ -78,6 +78,26 @@ test("OpenAI receipt delivery requires granted host access and a Platform sender
   assert.equal(posted[0].options.headers["Clawmeter-Token"],"synthetic-pair");
 });
 
+test("a poll forgets the OpenAI billing status once the permission is removed", async () => {
+  const w = worker(async () => ({ status: "ok", payloads: [] }));
+  await tick();
+  let allowed = true;
+  w.context.chrome.permissions = { contains: async () => allowed };
+  const openai = { delivery: "saved", at: "2026-01-01T00:00:00.000Z" };
+  w.sessions.push({ status: { openai } });
+  await vm.runInContext("poll()", w.context);
+  assert.deepEqual(w.sessions.at(-1).status.openai, openai);
+  allowed = false;
+  await vm.runInContext("poll()", w.context);
+  assert.equal(w.sessions.at(-1).status.openai, undefined);
+  w.sessions.push({ status: { openai } });
+  w.context.chrome.permissions = { contains: async () => { throw new Error("no answer"); } };
+  const shown = w.badges.length;
+  await vm.runInContext("poll()", w.context);
+  assert.equal(w.sessions.at(-1).status.openai, undefined);
+  assert.ok(w.badges.length > shown, "a failed permission query must not stop the badge");
+});
+
 test("alarm lifecycle and one poll at a time", async () => {
   let count = 0, release;
   const w = worker(async () => {
