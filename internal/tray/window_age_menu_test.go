@@ -25,3 +25,12 @@ func TestMixedWindowAgeIsVisibleInTray(t *testing.T) {
 		t.Fatalf("stale selected window tooltip = %q", got)
 	}
 }
+
+func TestFutureReadingIsNotQuietOrAnAgoTime(t *testing.T) {
+	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	future := now.Add(time.Hour)
+	a := &view.Account{Reading: view.Reading{State: view.ReadingStale, ObservedAt: future}}
+	if staleLevelFor(future, now, nil) != staleRisky || staleStatusText(future, now) != "Usage reading time is in the future" || retainedNote(a, now) != " (stale)" {
+		t.Fatalf("future reading presented as recent: %v / %q / %q", staleLevelFor(future, now, nil), staleStatusText(future, now), retainedNote(a, now))
+	}
+}

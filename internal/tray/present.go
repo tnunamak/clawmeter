@@ -323,7 +323,7 @@ const (
 // so it counts as risky. Near-limit windows make the reading risky once it is
 // past the quiet period.
 func staleLevelFor(observedAt, now time.Time, windows []view.Window) staleLevel {
-	if observedAt.IsZero() {
+	if observedAt.IsZero() || observedAt.After(now) {
 		return staleRisky
 	}
 	age := now.Sub(observedAt)
@@ -346,6 +346,9 @@ func staleStatusText(observedAt, now time.Time) string {
 	if observedAt.IsZero() {
 		return "Usage reading is old (time unknown)"
 	}
+	if observedAt.After(now) {
+		return "Usage reading time is in the future"
+	}
 	return fmt.Sprintf("Usage last read %s (%s ago)", observedAt.Local().Format("15:04"), format.FormatDuration(now.Sub(observedAt)))
 }
 
@@ -355,7 +358,7 @@ func retainedNote(acct *view.Account, now time.Time) string {
 	if acct.Reading.State != view.ReadingStale {
 		return ""
 	}
-	if acct.Reading.ObservedAt.IsZero() {
+	if acct.Reading.ObservedAt.IsZero() || acct.Reading.ObservedAt.After(now) {
 		return " (stale)"
 	}
 	at := acct.Reading.ObservedAt.Local().Format("15:04")
