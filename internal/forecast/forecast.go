@@ -231,7 +231,7 @@ func (p Projection) RunOutNote() string {
 // It does not change the projection, risk, or run-out estimate.
 func WholePercentRange(used float64, length, elapsed time.Duration) (low, high float64, ok bool) {
 	minimum := min(length/10, time.Hour)
-	if length <= 0 || elapsed <= 0 || elapsed < minimum || elapsed >= length || used < 0 || used >= 100 || math.Trunc(used) != used || math.IsNaN(used) || math.IsInf(used, 0) {
+	if length <= 0 || elapsed <= 0 || elapsed < minimum || elapsed >= length || used <= 0 || used >= 100 || math.Trunc(used) != used || math.IsNaN(used) || math.IsInf(used, 0) {
 		return 0, 0, false
 	}
 	step := length.Seconds() / elapsed.Seconds()
