@@ -170,7 +170,7 @@ refreshButton.addEventListener("click", async () => {
   button.disabled = true;
   button.textContent = "Reading…";
   try {
-    await chrome.runtime.sendMessage("poll");
+    if (await chrome.runtime.sendMessage("poll") === false) throw new Error("the refresh failed");
     await load();
   } catch {
     refreshNotice.textContent = "Couldn't refresh. Try again.";

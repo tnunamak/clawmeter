@@ -96,10 +96,13 @@ test("organization authorization failures signal signed out", async () => {
 test("costs that never matched spend skip the pool; shape changes are rejected", async () => {
   const f = fixture();
   f.data["/api/organizations/org-api/current_spend"].amount = 100;
-  const skipped = await readConsole(f.getJSON, now, {});
-  assert.deepEqual({ ...skipped, listed: undefined }, { status: "ok", payloads: [], failures: [], listed: undefined });
-  // The pool is still listed: this session holds it even though it was skipped.
-  assert.equal(skipped.listed.length, 1);
+  // The pool is still listed: this session holds it even though its costs
+  // do not match yet.
+  await assert.rejects(readConsole(f.getJSON, now, {}), error => {
+    assert.match(error.message, /daily costs do not match the spend yet/);
+    assert.equal(error.listed.length, 1);
+    return true;
+  });
   for (const mutate of [
     f => { f.data["/api/organizations"] = {}; },
     f => { f.data["/api/organizations/org-api/workspaces/default/usage_cost"] = {}; },
@@ -156,8 +159,8 @@ test("recent restored entries with malformed costs never throttle or populate th
   const f = fixture(), cache = { [pool]: { at: now, reconciledAt: now } };
   f.data["/api/organizations/org-api/current_spend"].amount = 1000;
   const posted = [];
-  const result = await readConsole(f.getJSON, now + 1000, cache, value => posted.push(value));
-  assert.deepEqual(result.payloads, []);
+  await assert.rejects(readConsole(f.getJSON, now + 1000, cache, value => posted.push(value)),
+    /daily costs do not match the spend yet/);
   assert.deepEqual(posted, []);
   assert.equal(cache[pool], undefined);
 });
@@ -200,11 +203,11 @@ test("retained costs expire without moving reconciliation time", async () => {
   assert.equal(cache[pool].at, now + 59 * 60000);
   assert.equal(cache[pool].reconciledAt, now);
   // Also enforce the bound on a throttled poll, without another report.
-  assert.equal((await readConsole(f.getJSON, now + 61 * 60000, cache)).payloads.length, 0);
-  assert.equal((await readConsole(f.getJSON, now + 65 * 60000, cache)).payloads.length, 0);
+  await assert.rejects(readConsole(f.getJSON, now + 61 * 60000, cache), /daily costs do not match the spend yet/);
+  await assert.rejects(readConsole(f.getJSON, now + 65 * 60000, cache), /daily costs do not match the spend yet/);
   assert.equal(cache[pool].reconciledAt, now);
   delete cache[pool].reconciledAt;
-  assert.equal((await readConsole(f.getJSON, now + 66 * 60000, cache)).payloads.length, 0);
+  await assert.rejects(readConsole(f.getJSON, now + 66 * 60000, cache), /daily costs do not match the spend yet/);
 });
 
 test("each org is timestamped at its requests and posted before the next org", async () => {
@@ -252,7 +255,7 @@ test("a cost report that fails to load keeps the fresh balance on retained costs
   assert.deepEqual(payloads[0].daily, { [today]: 11.29645 });
   // Past the retained age, there are no costs to show.
   await assert.rejects(readConsole(f.getJSON, now + 61 * 60000, {}), /request failed/);
-  assert.deepEqual((await readConsole(f.getJSON, now + 61 * 60000, cache)).payloads, []);
+  await assert.rejects(readConsole(f.getJSON, now + 61 * 60000, cache), /daily costs do not match the spend yet/);
 });
 
 test("a caller reading several sessions shares the pools seen and keeps other sessions' cache", async () => {
@@ -284,4 +287,26 @@ test("a session whose every organization fails still says which pools it lists",
     assert.equal(error.listed.length, 1);
     return true;
   });
+});
+
+test("an organization whose costs do not match is named, not reported as missing", async () => {
+  // Alone, it fails the read with a plain sentence instead of returning an
+  // empty ok that the popup shows as "No API organizations."; nothing is
+  // posted for it.
+  const alone = fixture(), posted = [];
+  alone.data["/api/organizations/org-api/current_spend"].amount = 1000;
+  await assert.rejects(readConsole(alone.getJSON, now, {}, async payload => posted.push(payload)),
+    /Example: the daily costs do not match the spend yet\. It will be tried again by itself\./);
+  assert.deepEqual(posted, []);
+  // Beside one that reads, it is a named failure and the other still posts.
+  const f = fixture();
+  f.data["/api/organizations"].unshift({ uuid: "org-lagging", name: "Lagging", capabilities: ["api"] });
+  for (const [path, body] of Object.entries(f.data)) {
+    if (path.includes("org-api")) f.data[path.replace("org-api", "org-lagging")] = structuredClone(body);
+  }
+  f.data["/api/organizations/org-lagging/current_spend"].amount = 1000;
+  const result = await readConsole(f.getJSON, now, {}, async payload => posted.push(payload));
+  assert.deepEqual(posted.map(payload => payload.name), ["Example"]);
+  assert.deepEqual(result.failures, [{ name: "Lagging",
+    error: "Lagging: the daily costs do not match the spend yet. It will be tried again by itself." }]);
 });

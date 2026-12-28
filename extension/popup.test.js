@@ -161,3 +161,21 @@ test("the connection line names each way a reading can fail", () => {
   assert.match(context.connection({ delivery: [], refused: "rejected" }).text, /update Clawmeter/);
   assert.match(context.connection({ delivery: [] }).text, /Nothing to send/);
 });
+
+test("a refresh the worker answers false shows the failed notice; undefined does not", async () => {
+  const { context } = popup({ delivery: ["saved"], claude: { state: "ok", accounts: [] } });
+  const button = context.document.getElementById("refresh");
+  const answers = [false, undefined, true];
+  context.chrome.runtime.sendMessage = async message => {
+    assert.equal(message, "poll");
+    return answers.shift();
+  };
+  await button.handlers.click();
+  assert.equal(button.disabled, false);
+  assert.equal(button.textContent, "Refresh");
+  assert.match(button.sibling.textContent, /Couldn't refresh\. Try again\./);
+  await button.handlers.click();
+  assert.equal(button.sibling.textContent, "");
+  await button.handlers.click();
+  assert.equal(button.sibling.textContent, "");
+});

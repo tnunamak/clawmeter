@@ -30,6 +30,7 @@ function worker(readConsole, fetch = async () => ({ ok: true, status: 204, heade
       action: { setBadgeBackgroundColor: async () => {}, setBadgeText: async ({ text }) => badges.push(text),
         setTitle: async ({ title }) => badges.push(title), setIcon: async ({ path }) => icons.push(path[16]) },
       tabs: { create: async tab => { opened.push(tab); return { id: 7 }; },
+        get: async id => ({ id, status: "loading" }),
         onUpdated: { addListener: fn => { listeners.updated = fn; }, removeListener: () => { listeners.updated = null; } },
         query: async filter => {
         queries.push(filter);
@@ -76,6 +77,59 @@ test("OpenAI receipt delivery requires granted host access and a Platform sender
   assert.equal(posted[0].url,"http://127.0.0.1:17344/v1/openai-api-credits");
   assert.equal(posted[0].options.credentials,"omit");
   assert.equal(posted[0].options.headers["Clawmeter-Token"],"synthetic-pair");
+});
+
+test("a saved OpenAI billing reading leaves the common updated time as it was", async () => {
+  const w = worker(async () => ({ status: "ok", payloads: [] }), async url =>
+    url.endsWith("pairing.json") ? { json: async () => ({ token: "synthetic-pair" }) }
+      : { ok: true, status: 204, headers: new Headers() });
+  w.context.chrome.permissions = { contains: async () => true };
+  const at = "2026-01-01T00:00:00.000Z";
+  w.sessions.push({ status: { at, delivery: ["saved"] } });
+  const sender = { url: "https://platform.openai.com/settings/organization/billing/overview" };
+  assert.equal(await w.context.receiveOpenAI({ name: "Synthetic" }, sender), true);
+  const status = w.sessions.at(-1).status;
+  assert.equal(status.at, at, "the billing reading made the whole status look new");
+  assert.notEqual(status.openai.at, at, "the OpenAI row keeps its own time");
+  // With no earlier status there is no common time to keep, so the popup
+  // shows no "Updated" line; the OpenAI row still shows its own result.
+  const fresh = worker(async () => ({ status: "ok", payloads: [] }), async url =>
+    url.endsWith("pairing.json") ? { json: async () => ({ token: "synthetic-pair" }) }
+      : { ok: true, status: 204, headers: new Headers() });
+  fresh.context.chrome.permissions = { contains: async () => true };
+  assert.equal(await fresh.context.receiveOpenAI({ name: "Synthetic" }, sender), true);
+  assert.equal(fresh.sessions.at(-1).status.at, undefined);
+  assert.equal(fresh.sessions.at(-1).status.openai.delivery, "saved");
+});
+
+test("a saved OpenAI billing reading does not set back the poll refusal count", async () => {
+  const w = worker(async () => ({ status: "ok", payloads: [] }), async url =>
+    url.endsWith("pairing.json") ? { json: async () => ({ token: "synthetic-pair" }) }
+      : { ok: true, status: 204, headers: new Headers() });
+  w.context.chrome.permissions = { contains: async () => true };
+  w.sessions.push({ status: { at: "2026-01-01T00:00:00.000Z", delivery: ["rejected"], refused: "rejected", refusals: 2 } });
+  const sender = { url: "https://platform.openai.com/settings/organization/billing/overview" };
+  assert.equal(await w.context.receiveOpenAI({ name: "Synthetic" }, sender), true);
+  const status = w.sessions.at(-1).status;
+  assert.deepEqual(status.delivery, ["rejected"], "the billing reading replaced the poll result");
+  assert.equal(status.refused, "rejected");
+  assert.equal(status.refusals, 2, "the billing reading set back the refusal count");
+  assert.equal(status.openai.delivery, "saved", "the OpenAI row keeps its own result");
+});
+
+test("an OpenAI billing reading that reached the app ends the message that it isn't running", async () => {
+  const sender = { url: "https://platform.openai.com/settings/organization/billing/overview" };
+  for (const [http, off] of [[204, ""], [500, ""], [401, "unreachable"]]) {
+    const w = worker(async () => ({ status: "ok", payloads: [] }), async url =>
+      url.endsWith("pairing.json") ? { json: async () => ({ token: "synthetic-pair" }) }
+        : { ok: http === 204, status: http, headers: new Headers() });
+    await tick();
+    w.context.chrome.permissions = { contains: async () => true };
+    w.sessions.push({ status: { at: "2026-01-01T00:00:00.000Z", delivery: ["unreachable"], off: "unreachable", refusals: 0 } });
+    await w.context.receiveOpenAI({ name: "Synthetic" }, sender);
+    assert.equal(w.sessions.at(-1).status.off, off, `answer ${http}`);
+    assert.equal(w.badges.at(-1), off ? "The Clawmeter app isn't running" : "Clawmeter", `title after ${http}`);
+  }
 });
 
 test("a poll forgets the OpenAI billing status once the permission is removed", async () => {
@@ -840,6 +894,32 @@ test("open-claude opens a pinned background tab and reads it once it has loaded"
   assert.equal(reads, before + 1);
   assert.deepEqual(replies, [true]);
   assert.equal(w.listeners.updated, null);
+});
+
+test("open-claude does not wait when the new tab finished loading before the listener", async () => {
+  const w = worker(async () => ({ status: "ok", payloads: [] }));
+  await tick();
+  // The tab is already complete when its state is looked at, and no
+  // completion event ever arrives for it.
+  w.context.chrome.tabs.get = async id => ({ id, status: "complete", url: "https://claude.ai/new" });
+  const replies = [];
+  assert.equal(w.listeners.message("open-claude", { id: "self" }, value => replies.push(value)), true);
+  for (let i = 0; i < 20 && !replies.length; i++) await tick();
+  assert.deepEqual(replies, [true], "open-claude waited for a completion event that already happened");
+  assert.equal(w.listeners.updated, null, "the completion listener was left in place");
+});
+
+test("open-claude does not take a tab that is still blank for a loaded one", async () => {
+  const w = worker(async () => ({ status: "ok", payloads: [] }));
+  await tick();
+  w.context.chrome.tabs.get = async id => ({ id, status: "complete", url: "" });
+  const replies = [];
+  w.listeners.message("open-claude", { id: "self" }, value => replies.push(value));
+  for (let i = 0; i < 20; i++) await tick();
+  assert.deepEqual(replies, [], "a blank tab was read before claude.ai had loaded");
+  w.listeners.updated(7, { status: "complete" });
+  for (let i = 0; i < 20 && !replies.length; i++) await tick();
+  assert.deepEqual(replies, [true]);
 });
 
 test("open-claude reads the new tab even when a check was already running", async () => {

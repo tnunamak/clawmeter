@@ -31,8 +31,16 @@ async function receiveOpenAI(receipt, sender) {
     const delivery = await post("/v1/openai-api-credits", receipt);
     const { status = {} } = await chrome.storage.session.get("status");
     const at = new Date().toISOString();
-    const next = { ...status, at, delivery: [delivery], openai: { delivery, at } };
-    const shown = signal(next, status);
+    // Only the OpenAI row is this message's to change. The common time and
+    // the poll's delivery result stay as the last poll left them, so the
+    // popup's "Updated" line and the refusal count keep describing the
+    // poll; signal therefore sees an empty delivery and keeps what the
+    // poll found. This message's own result is kept in openai. One thing it
+    // does prove: when the app answered, it is running.
+    const answered = delivery !== "unreachable" && delivery !== "foreign";
+    const poll = answered ? { ...status, off: "" } : status;
+    const next = { ...poll, delivery: status.delivery || [], openai: { delivery, at } };
+    const shown = signal({ ...next, delivery: [] }, poll);
     await chrome.storage.session.set({ status: next });
     await showSignal(shown);
     return delivery === "saved";
@@ -212,6 +220,12 @@ async function openClaude() {
     };
     chrome.tabs.onUpdated.addListener(done);
     setTimeout(() => { chrome.tabs.onUpdated.removeListener(done); resolve(); }, 20000);
+    // The tab may have finished loading before the listener was added, in
+    // which case no completion event is coming; look at its state now. A new
+    // tab can also be complete while still blank, so its address counts too.
+    chrome.tabs.get(tab.id).then(now => {
+      if (now?.status === "complete" && now.url?.startsWith("https://claude.ai/")) done(tab.id, { status: "complete" });
+    }, () => {});
   });
   // A check already running may have looked for tabs before this one
   // existed, so wait it out and start one that sees the tab.

@@ -296,3 +296,46 @@ test("a Duet bonus is dated from before its request, so a slow read never looks 
   await readResets(slow, () => clock, async () => {}, new Set(), new Map(), async payload => duets.push(payload));
   assert.equal(duets[0].observed_at, new Date(now).toISOString());
 });
+
+test("a failed renewal request retries in five minutes and keeps the known date", async () => {
+  const data = {
+    "/api/organizations": [{ uuid: "org-max" }],
+    [usagePath]: { cedar_ember: { eligible: true, grants: [grant] } },
+    [linkPath]: linkedState,
+  };
+  const { calls, getJSON } = fixture(data);
+  const links = new Map(), posts = [], post = async payload => posts.push(payload);
+  const linkCalls = () => calls.filter(path => path === linkPath).length;
+  await readResets(getJSON, now, post, new Set(), links);
+  assert.equal(posts.at(-1).next_credit_at, "2026-10-24T05:50:06.000Z");
+  // An hour later the request fails: the known date stays, and the next try
+  // is five minutes later, not an hour.
+  data[linkPath] = 500;
+  await readResets(getJSON, now + 61 * 60000, post, new Set(), links);
+  assert.equal(linkCalls(), 2);
+  assert.equal(posts.at(-1).next_credit_at, "2026-10-24T05:50:06.000Z");
+  // The saved entry keeps the { at, next } shape an older version reads: it
+  // shows the same date and retries at the same time.
+  assert.deepEqual(Object.keys(links.get("org-max")).sort(), ["at", "next"]);
+  await readResets(getJSON, now + 65 * 60000, post, new Set(), links);
+  assert.equal(linkCalls(), 2);
+  assert.equal(posts.at(-1).next_credit_at, "2026-10-24T05:50:06.000Z");
+  data[linkPath] = { ...linkedState, next_grant_at: "2026-11-24T05:50:06Z" };
+  await readResets(getJSON, now + 67 * 60000, post, new Set(), links);
+  assert.equal(linkCalls(), 3);
+  assert.equal(posts.at(-1).next_credit_at, "2026-11-24T05:50:06.000Z");
+  // A good answer that says not linked still counts for an hour.
+  data[linkPath] = { ...linkedState, status: "unlinked" };
+  await readResets(getJSON, now + 128 * 60000, post, new Set(), links);
+  assert.equal(linkCalls(), 4);
+  assert.equal("next_credit_at" in posts.at(-1), false);
+  await readResets(getJSON, now + 183 * 60000, post, new Set(), links);
+  assert.equal(linkCalls(), 4);
+  // A failure with no date known yet also retries in five minutes.
+  const fresh = fixture({ "/api/organizations": [{ uuid: "org-max" }],
+    [usagePath]: { cedar_ember: { eligible: true, grants: [grant] } }, [linkPath]: 500 });
+  const freshLinks = new Map();
+  await readResets(fresh.getJSON, now, post, new Set(), freshLinks);
+  await readResets(fresh.getJSON, now + 6 * 60000, post, new Set(), freshLinks);
+  assert.equal(fresh.calls.filter(path => path === linkPath).length, 2);
+});

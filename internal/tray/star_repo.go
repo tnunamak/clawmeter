@@ -113,7 +113,10 @@ func (r *starRepo) Star() error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), starWriteTimeout)
 	defer cancel()
-	_, stderr, err := r.run(ctx, "api", "-X", "PUT", "user/starred/"+starRepoSlug)
+	// Name github.com: with GH_HOST set to a company server, gh would
+	// otherwise ask that server, and could star another repository of
+	// the same name there.
+	_, stderr, err := r.run(ctx, "api", "--hostname", "github.com", "-X", "PUT", "user/starred/"+starRepoSlug)
 
 	if err != nil {
 		return errors.New(ghReason(err, stderr))
@@ -133,11 +136,11 @@ func (r *starRepo) offer() bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), r.timeout)
 	defer cancel()
-	if _, _, err := r.run(ctx, "auth", "status"); err != nil {
+	if _, _, err := r.run(ctx, "auth", "status", "--hostname", "github.com"); err != nil {
 		return false
 	}
 	// gh api exits 0 on 204 (starred) and 1 with "HTTP 404" on 404 (not starred).
-	_, stderr, err := r.run(ctx, "api", "user/starred/"+starRepoSlug)
+	_, stderr, err := r.run(ctx, "api", "--hostname", "github.com", "user/starred/"+starRepoSlug)
 	if err == nil {
 		return false
 	}
