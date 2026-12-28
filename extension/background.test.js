@@ -643,6 +643,33 @@ test("a team pool shared with a container survives the container closing and the
   assert.ok(!posts.some(url => url.endsWith("/v1/status")), "no global sign-out");
 });
 
+test("a failed read with a Console tab open does not hide a later sign-out", async () => {
+  const posts = [];
+  let state = "failing";
+  const fetch = async (url, options) => {
+    if (url.startsWith("http://127.0.0.1")) { posts.push([url, options.body]); return { ok: true, status: 204, headers: new Headers() }; }
+    return { ok: true, status: 200, json: async () => ({}) };
+  };
+  const reader = async (_request, _now, cache) => {
+    if (state === "failing") throw Object.assign(new Error("Synthetic: the daily costs do not match the spend yet."), { listed: ["only"] });
+    if (state === "signed_out") return { status: "signed_out" };
+    cache.only = { at: Date.now(), reconciledAt: Date.now(), daily: {} };
+    return { status: "ok", payloads: [], failures: [], listed: ["only"] };
+  };
+  let cache = {}, sessions = {};
+  for (state of ["failing", "ok", "signed_out"]) {
+    const w = worker(reader, fetch, undefined, {
+      tabs: [{ id: 1, url: "https://platform.claude.com/" }],
+      executeScript: async () => [{ result: { status: 200, body: {} } }],
+    });
+    w.context.chrome.storage.local.get = async () => ({ cache, sessions });
+    await vm.runInContext("poll()", w.context);
+    ({ cache, sessions } = w.stored.at(-1));
+  }
+  assert.deepEqual(Object.keys(cache), []);
+  assert.ok(posts.some(([url, body]) => url.endsWith("/v1/status") && /signed_out/.test(body)), "Clawmeter was not told of the sign-out");
+});
+
 test("a cost refresh and a failed container read still record the container's pools", async () => {
   const posts = [];
   let mainSignedIn = true;

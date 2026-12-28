@@ -305,10 +305,10 @@ async function check() {
       const listed = new Set(result.listed || []);
       if (read === getJSON && !main) {
         main = { result, listed };
-      } else if (!main || main.result.status !== "ok" || listed.size !== main.listed.size ||
-        [...listed].some(pool => !main.listed.has(pool))) {
+      } else if (!main || listed.size !== main.listed.size || [...listed].some(pool => !main.listed.has(pool))) {
         // A tab that lists other organizations than the main session is
         // another session, such as a container signed in to another account.
+        // The lists count also when the read behind them failed.
         for (const pool of listed) elsewhere.add(pool);
       }
       if (result.error) throw result.error;
