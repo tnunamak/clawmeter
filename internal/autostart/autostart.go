@@ -8,6 +8,7 @@
 package autostart
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 )
@@ -51,4 +52,25 @@ func execPath() (string, error) {
 		return exe, nil
 	}
 	return resolved, nil
+}
+
+// writeAndLoad writes an autostart file, then runs load, which hands it to the
+// system. If load fails the file is put back as it was: IsInstalled goes by the
+// file, so one the system would not take must not be left behind.
+func writeAndLoad(path string, content []byte, load func() error) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	earlier, readErr := os.ReadFile(path)
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		return err
+	}
+	err := load()
+	if err == nil {
+		return nil
+	}
+	if readErr == nil {
+		return errors.Join(err, os.WriteFile(path, earlier, 0o644))
+	}
+	return errors.Join(err, os.Remove(path))
 }

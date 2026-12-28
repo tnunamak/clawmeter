@@ -49,19 +49,14 @@ func install(bin string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(path, []byte(renderLaunchAgentPlist(bin)), 0o644); err != nil {
-		return err
-	}
-	// `launchctl load` was deprecated in macOS 10.11 (2015); the modern
-	// API is bootstrap, with the gui/<uid> domain (only active during a
-	// logged-in GUI session, which is exactly when a tray makes sense).
-	// `bootout` first in case a stale entry exists from a previous install.
-	target := guiDomain() + "/" + launchAgentLabel
-	exec.Command("launchctl", "bootout", target).Run()
-	return exec.Command("launchctl", "bootstrap", guiDomain(), path).Run()
+	return writeAndLoad(path, []byte(renderLaunchAgentPlist(bin)), func() error {
+		// `launchctl load` was deprecated in macOS 10.11 (2015); the modern
+		// API is bootstrap, with the gui/<uid> domain (only active during a
+		// logged-in GUI session, which is exactly when a tray makes sense).
+		// `bootout` first in case a stale entry exists from a previous install.
+		exec.Command("launchctl", "bootout", guiDomain()+"/"+launchAgentLabel).Run()
+		return exec.Command("launchctl", "bootstrap", guiDomain(), path).Run()
+	})
 }
 
 func uninstall() error {
