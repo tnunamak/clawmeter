@@ -3,13 +3,17 @@
 package tray
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/tnunamak/clawmeter/internal/config"
 	"github.com/tnunamak/clawmeter/internal/provider"
+	"github.com/tnunamak/clawmeter/internal/status"
 )
 
 // thresholdRun is a tray's life as far as usage warnings go. start is a tray
@@ -197,4 +201,82 @@ func TestQuotaGivenBackInAPeriodWarnsAgain(t *testing.T) {
 	r.start()
 	read(85)
 	r.want(t, "a second reading that had climbed", "normal")
+}
+
+// Two accounts can reset at nearly the same moment: everybody's does on the
+// first of the month with some services.
+func TestAnotherAccountWarnsForItself(t *testing.T) {
+	r := newThresholdRun(t)
+	reset := time.Now().Add(72 * time.Hour)
+	read := func(account string, used float64, resetsAt time.Time) {
+		checkThresholds(map[string]*provider.UsageData{"openai": {
+			Provider: "openai", FetchedAt: time.Now(), AccountKey: account,
+			Windows: []provider.UsageWindow{{Name: "7d", Utilization: used, ResetsAt: resetsAt}},
+		}}, nil)
+	}
+
+	// The record of a tray that did not keep the account says nothing about it.
+	read("", 96, reset)
+	r.notices = nil
+	r.start()
+	read("a", 96, reset)
+	r.want(t, "the first account named after an update")
+
+	read("b", 96, reset.Add(10*time.Minute))
+	r.want(t, "another account", "critical")
+	read("b", 96, reset.Add(10*time.Minute))
+	read("", 96, reset.Add(10*time.Minute))
+	r.want(t, "the same account, and a saved reading that names none")
+
+	r.start()
+	read("b", 96, reset.Add(10*time.Minute))
+	r.want(t, "the same account after a restart")
+	read("a", 85, reset)
+	r.want(t, "back to the first account", "normal")
+
+	saved, err := os.ReadFile(r.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), `"a"`) {
+		t.Fatalf("the account key itself was saved: %s", saved)
+	}
+}
+
+// A refresh names the account each reading came from, so the warnings can tell
+// one account from the next.
+func TestRefreshWarnsForTheAccountNowSignedIn(t *testing.T) {
+	notices := newThresholdRun(t)
+	var account atomic.Value
+	var during atomic.Value // the account the source turns into while it is read
+	account.Store("a")
+	during.Store("")
+	var fetches atomic.Int32
+	reset := time.Now().Add(72 * time.Hour)
+	r := newResetPollFixture(t, newFakeClock(time.Now()), nil, resetPollStub{
+		name: "copilot", fetches: &fetches,
+		account: func() string { return account.Load().(string) },
+		usage: func() (*provider.UsageData, error) {
+			if next := during.Load().(string); next != "" {
+				account.Store(next)
+			}
+			return &provider.UsageData{Provider: "copilot", FetchedAt: time.Now(),
+				Windows: []provider.UsageWindow{{Name: "monthly", Utilization: 96, ResetsAt: reset}}}, nil
+		},
+	})
+	r.render = func(results map[string]*provider.UsageData, _ map[string]*status.ProviderStatus) {
+		checkThresholds(results, nil)
+	}
+
+	r.refresh(true)
+	notices.want(t, "the first account", "critical")
+	account.Store("b")
+	r.refresh(true)
+	notices.want(t, "the second account", "critical")
+
+	during.Store("c")
+	r.refresh(true)
+	notices.want(t, "a reading taken while the account changed")
+	r.refresh(true)
+	notices.want(t, "the first whole reading of the third account", "critical")
 }

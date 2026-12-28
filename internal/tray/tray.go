@@ -122,6 +122,9 @@ type thresholdSample struct {
 	// same. FallSeenAt is when it was read.
 	FallPct    float64   `json:"fall_pct,omitzero"`
 	FallSeenAt time.Time `json:"fall_seen_at,omitzero"`
+	// Account is a digest of the account that was read, where the source
+	// names one.
+	Account string `json:"account_digest,omitempty"`
 }
 
 // resetJump is how far a window's reset time must move to mean another period,
@@ -2273,6 +2276,8 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 	}
 	s.mu.Unlock()
 
+	accounts := accountKeys(toFetch)
+
 	// Credential discovery may recover allowlisted variables through a login
 	// shell. Start the network deadline afterward so discovery latency cannot
 	// leave every provider with an already-expired context.
@@ -2285,6 +2290,7 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 	fetchStart := refreshClock()
 	result := provider.FetchProvidersParallel(ctx, toFetch)
 	r.recordFetches(toFetch, result.NotDue, fetchStart)
+	nameAccounts(result.Results, toFetch, accounts)
 	keepNotDue(result, skipped, priorResults, priorRevisions, configured)
 	if cfg != nil && cfg.Settings.ShouldRecordUsageHistory() {
 		if dir, err := cache.Path("history"); err == nil {
@@ -2959,8 +2965,15 @@ func checkThresholds(results map[string]*provider.UsageData, displayNames map[st
 			// another login or plan. Within a period the highest value stands,
 			// so a fall and a rise do not warn twice, unless the quota was
 			// given back.
-			sample := thresholdSample{Utilization: pct, ResetsAt: window.Reset.At, HeldUntil: window.Reset.At}
-			if newResetPeriod(previous.ResetsAt, window.Reset.At, now) || previous.ResetsAt.Sub(window.Reset.At) > resetJump {
+			sample := thresholdSample{Utilization: pct, ResetsAt: window.Reset.At, HeldUntil: window.Reset.At, Account: previous.Account}
+			// Another account has warnings of its own, whenever it resets. A
+			// reading or a saved record that names no account says nothing.
+			switched := false
+			if data.AccountKey != "" {
+				sample.Account = exhaustionDigest(data.AccountKey)
+				switched = previous.Account != "" && previous.Account != sample.Account
+			}
+			if switched || newResetPeriod(previous.ResetsAt, window.Reset.At, now) || previous.ResetsAt.Sub(window.Reset.At) > resetJump {
 				oldPct = 0
 			} else if now.Before(previous.HeldUntil) {
 				// HeldUntil is the first reset seen for the period. A rolling

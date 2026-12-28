@@ -451,3 +451,12 @@ func Register(registry *provider.Registry, cfg *config.Config) error {
 	providerCfg, _ := cfg.GetProvider("copilot")
 	return provider.RegisterConfigured(registry, providerCfg, New(providerCfg))
 }
+
+// AccountKey follows the GitHub token, which a login keeps until the next one.
+func (p *Provider) AccountKey() string {
+	token, err := p.getToken()
+	if err != nil {
+		return ""
+	}
+	return provider.KeyAccount(token)
+}

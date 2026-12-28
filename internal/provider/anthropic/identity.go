@@ -63,3 +63,7 @@ func (p *Provider) AccountIdentity(ctx context.Context) (provider.AccountIdentit
 	}
 	return provider.AccountIdentity{Email: email}, nil
 }
+
+// AccountKey is the organization Claude Code recorded for this login. A
+// renewed token keeps it.
+func (p *Provider) AccountKey() string { return provider.KeyAccount(p.ClaudeOrganizationUUID()) }

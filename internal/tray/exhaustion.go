@@ -301,6 +301,27 @@ func sourceIdentity(p provider.Provider, fetched string) string {
 	return identity
 }
 
+// accountKeys names the account each source is signed in to now.
+func accountKeys(providers []provider.Provider) map[string]string {
+	keys := make(map[string]string, len(providers))
+	for _, p := range providers {
+		keys[provider.SourceKey(p)] = provider.AccountKey(p)
+	}
+	return keys
+}
+
+// nameAccounts records on each reading the account it came from. before holds
+// the accounts from ahead of the fetch: a reading during which the account
+// changed is left unnamed.
+func nameAccounts(results map[string]*provider.UsageData, providers []provider.Provider, before map[string]string) {
+	for _, p := range providers {
+		key := provider.SourceKey(p)
+		if data := results[key]; data != nil && before[key] != "" && provider.AccountKey(p) == before[key] {
+			data.AccountKey = before[key]
+		}
+	}
+}
+
 func exhaustionDigest(s string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])[:exhaustionDigits]

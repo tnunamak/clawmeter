@@ -450,3 +450,12 @@ func Register(registry *provider.Registry, cfg *config.Config) error {
 	providerCfg, _ := cfg.GetProvider("zai")
 	return registry.Register(New(providerCfg))
 }
+
+// AccountKey follows the API key.
+func (p *Provider) AccountKey() string {
+	key, err := p.getAPIKey()
+	if err != nil {
+		return ""
+	}
+	return provider.KeyAccount(key)
+}

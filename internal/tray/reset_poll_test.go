@@ -259,6 +259,15 @@ type resetPollStub struct {
 	usage func() (*provider.UsageData, error)
 	// login names the login the source has now, when set.
 	login func() string
+	// account names the account the source reads now, when set.
+	account func() string
+}
+
+func (p resetPollStub) AccountKey() string {
+	if p.account == nil {
+		return ""
+	}
+	return p.account()
 }
 
 func (p resetPollStub) Name() string         { return p.name }
