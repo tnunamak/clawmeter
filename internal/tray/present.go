@@ -19,6 +19,11 @@ import (
 	"github.com/tnunamak/clawmeter/internal/view"
 )
 
+// refreshMenuTitle formats the refresh-finished timestamp for the tray menu.
+func refreshMenuTitle(at time.Time) string {
+	return fmt.Sprintf("Refresh Now  (checked %s)", at.Format("15:04"))
+}
+
 // selectedWindow returns the account and window the snapshot selects for the
 // icon and tooltip, or false when no account has a quota window.
 func selectedWindow(snap view.Snapshot) (*view.Account, view.Window, bool) {

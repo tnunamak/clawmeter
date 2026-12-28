@@ -396,7 +396,7 @@ func onReadyWithConfig(loaded *config.Config) {
 		},
 		finished: func(at time.Time) {
 			trayRenderMu.Lock()
-			mRefresh.SetTitle(fmt.Sprintf("Refresh Now  (updated %s)", at.Format("15:04")))
+			mRefresh.SetTitle(refreshMenuTitle(at))
 			trayRenderMu.Unlock()
 		},
 	}
