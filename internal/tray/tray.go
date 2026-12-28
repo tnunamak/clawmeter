@@ -291,7 +291,7 @@ func onReadyWithConfig(loaded *config.Config) {
 
 	// Offer the browser extension until it is set up. A copy installed
 	// earlier is refreshed to this version.
-	mExtension = systray.AddMenuItem(extensionMenuTitle, "Install the extension that reads Claude resets and API credits")
+	mExtension = systray.AddMenuItem(extensionMenuTitle, extensionMenuTooltip)
 	mExtension.Hide()
 	if extensionFolderExists() {
 		go func() {
@@ -554,7 +554,16 @@ func onReadyWithConfig(loaded *config.Config) {
 		publishLocalResetSource(&refresher.mu, registry, "claude_api", providerMenus, mReauth, iconPick, mEmpty, mProviderSetup)
 	}
 	go func() {
-		err := claudeweb.ServeExtension(extensionCtx, func() []claudeweb.Account {
+		retry := time.NewTicker(extensionRetryInterval)
+		defer retry.Stop()
+		listener, ok := listenWhenFree(extensionCtx, claudeweb.ListenExtension, retry.C, showExtensionListenerDown, func() {
+			showExtensionListenerUp()
+			redrawRetained(providerMenus, mReauth, iconPick, mEmpty, mProviderSetup)
+		})
+		if !ok {
+			return
+		}
+		err := claudeweb.ServeExtension(extensionCtx, listener, func() []claudeweb.Account {
 			return claudewebprovider.Accounts(registry.GetFamily("claude"))
 		}, func(result claudeweb.Result) {
 			if result.Duet {
@@ -3014,14 +3023,16 @@ func toggleAutostart(m *systray.MenuItem) {
 // credits; updateUI shows it while offerExtension says so.
 var mExtension *systray.MenuItem
 
-const extensionMenuTitle = "Connect your browser for Claude resets and API credits…"
+const (
+	extensionMenuTitle   = "Connect your browser for Claude resets and API credits…"
+	extensionMenuTooltip = "Install the extension that reads Claude resets and API credits"
+)
 
 // extensionDownTitle replaces the offer when the extension listener cannot
 // start, so the menu says why instead of only inviting setup.
 const extensionDownTitle = "The browser extension cannot connect now: another program, or a second Clawmeter, uses its port."
 
-// extensionListenerDown is set when the extension listener fails to start.
-// It never clears: the listener is not retried in this run.
+// extensionListenerDown is set while the extension listener cannot start.
 var extensionListenerDown atomic.Bool
 
 // extensionItemVisible reports whether the extension menu item shows: the
@@ -3041,6 +3052,18 @@ func showExtensionListenerDown() {
 	}
 	mExtension.SetTitle(extensionDownTitle)
 	mExtension.Disable()
+}
+
+// showExtensionListenerUp restores the setup offer once the port is free.
+func showExtensionListenerUp() {
+	extensionListenerDown.Store(false)
+	trayRenderMu.Lock()
+	defer trayRenderMu.Unlock()
+	if mExtension == nil {
+		return
+	}
+	mExtension.SetTitle(extensionMenuTitle)
+	mExtension.Enable()
 }
 
 // offerExtension reports whether the menu should offer the extension: it has

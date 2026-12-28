@@ -111,17 +111,23 @@ func LastExtensionContact() time.Time {
 	return contact.At
 }
 
+// ListenExtension opens the port the browser extension sends to.
+func ListenExtension() (net.Listener, error) {
+	listener, err := net.Listen("tcp4", extensionAddress)
+	if err != nil {
+		return nil, fmt.Errorf("start Claude extension: %w", err)
+	}
+	return listener, nil
+}
+
 // ServeExtension receives browser polls until ctx is cancelled. saved reports
 // each stored reading; a Result without resets is an API credit reading.
 // token reads the pairing token from this user's extension folder, or ""
 // when there is none.
-func ServeExtension(ctx context.Context, accounts func() []Account, saved func(Result), token func() (string, error), openAISaved ...func()) error {
+func ServeExtension(ctx context.Context, listener net.Listener, accounts func() []Account, saved func(Result), token func() (string, error), openAISaved ...func()) error {
 	if err := ctx.Err(); err != nil {
+		_ = listener.Close()
 		return err
-	}
-	listener, err := net.Listen("tcp4", extensionAddress)
-	if err != nil {
-		return fmt.Errorf("start Claude extension: %w", err)
 	}
 	server := &http.Server{
 		Handler: ExtensionHandler(accounts, saved, token, openAISaved...), ReadHeaderTimeout: 2 * time.Second,
@@ -140,7 +146,7 @@ func ServeExtension(ctx context.Context, accounts func() []Account, saved func(R
 		case <-done:
 		}
 	}()
-	err = server.Serve(listener)
+	err := server.Serve(listener)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
