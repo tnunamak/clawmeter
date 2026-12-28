@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -77,9 +78,12 @@ func shouldCreateProviderMenu(p provider.Provider) bool {
 }
 
 type state struct {
-	mu                        sync.Mutex
-	lastResults               map[string]*provider.UsageData
-	thresholdUtilization      map[iconTarget]thresholdSample
+	mu                   sync.Mutex
+	lastResults          map[string]*provider.UsageData
+	thresholdUtilization map[iconTarget]thresholdSample
+	// thresholdPath is where the samples are kept across restarts. Empty keeps
+	// them in memory only.
+	thresholdPath             string
 	lastSourceRevisions       map[string]string
 	statuses                  map[string]*status.ProviderStatus
 	failureGate               *provider.FailureGate
@@ -111,9 +115,30 @@ type iconTarget struct {
 }
 
 type thresholdSample struct {
-	Utilization float64
-	ResetsAt    time.Time
+	Utilization float64   `json:"used_pct"`
+	ResetsAt    time.Time `json:"resets_at"`
+	HeldUntil   time.Time `json:"held_until"`
+	// A reading far under Utilization waits here for a later one to say the
+	// same. FallSeenAt is when it was read.
+	FallPct    float64   `json:"fall_pct,omitzero"`
+	FallSeenAt time.Time `json:"fall_seen_at,omitzero"`
+	// Account is a digest of the account that was read, where the source
+	// names one.
+	Account string `json:"account_digest,omitempty"`
 }
+
+// resetJump is how far a window's reset time must move to mean another period,
+// not the jitter of a provider that derives it from the time remaining.
+const resetJump = 30 * time.Minute
+
+// A quota can be given back in the middle of a period with its reset unchanged.
+// It takes a reading fallFar points under the highest one, and below the warning
+// level, then a later reading still fallConfirm points under it. One stray low
+// reading, or a small dip, re-arms nothing.
+const (
+	fallFar     = 20.0
+	fallConfirm = 10.0
+)
 
 var (
 	s       state
@@ -129,6 +154,14 @@ var (
 
 func Run(ver string) int {
 	redirectLogToFile()
+	if path, err := cache.Path(trayLockName); err == nil {
+		release, ok := takeTrayLock(path, trayLockWait)
+		if !ok {
+			fmt.Fprintln(os.Stderr, "clawmeter: a tray is already running, so this one ends.")
+			return 1
+		}
+		defer release()
+	}
 	configureNotificationIdentity()
 	version = ver
 	// Login-shell PATH capture can execute user startup files and take several
@@ -140,6 +173,9 @@ func Run(ver string) int {
 	setupTooltipColors()
 	defer stopTooltipColors()
 	systray.Run(onReady, func() {
+		// A warning just sent should not be sent again at the next start, but
+		// a stuck cache folder must not keep Quit from quitting.
+		thresholdSaves.wait(2 * time.Second)
 		stopTooltipColors()
 		cleanupIconTheme()
 	})
@@ -282,7 +318,7 @@ func onReadyWithConfig(loaded *config.Config) {
 
 	// Offer the browser extension until it is set up. A copy installed
 	// earlier is refreshed to this version.
-	mExtension = systray.AddMenuItem(extensionMenuTitle, "Install the extension that reads Claude resets and API credits")
+	mExtension = systray.AddMenuItem(extensionMenuTitle, extensionMenuTooltip)
 	mExtension.Hide()
 	if extensionFolderExists() {
 		go func() {
@@ -339,6 +375,7 @@ func onReadyWithConfig(loaded *config.Config) {
 	ticker := time.NewTicker(config.PollInterval(loaded.Settings.PollInterval))
 	pollIntervalSeconds := loaded.Settings.PollInterval
 	windowExhaustion.load(exhaustionPath(), 2*config.PollInterval(pollIntervalSeconds))
+	restoreThresholds(thresholdPath())
 
 	// reloadConfig re-reads config.yaml from disk and propagates changes
 	// to the registry filter and per-provider menu state. This is what
@@ -378,7 +415,7 @@ func onReadyWithConfig(loaded *config.Config) {
 		},
 		finished: func(at time.Time) {
 			trayRenderMu.Lock()
-			mRefresh.SetTitle(fmt.Sprintf("Refresh Now  (updated %s)", at.Format("15:04")))
+			mRefresh.SetTitle(refreshMenuTitle(at))
 			trayRenderMu.Unlock()
 		},
 	}
@@ -544,7 +581,16 @@ func onReadyWithConfig(loaded *config.Config) {
 		publishLocalResetSource(&refresher.mu, registry, "claude_api", providerMenus, mReauth, iconPick, mEmpty, mProviderSetup)
 	}
 	go func() {
-		err := claudeweb.ServeExtension(extensionCtx, func() []claudeweb.Account {
+		retry := time.NewTicker(extensionRetryInterval)
+		defer retry.Stop()
+		listener, ok := listenWhenFree(extensionCtx, claudeweb.ListenExtension, retry.C, showExtensionListenerDown, func() {
+			showExtensionListenerUp()
+			redrawRetained(providerMenus, mReauth, iconPick, mEmpty, mProviderSetup)
+		})
+		if !ok {
+			return
+		}
+		err := claudeweb.ServeExtension(extensionCtx, listener, func() []claudeweb.Account {
 			return claudewebprovider.Accounts(registry.GetFamily("claude"))
 		}, func(result claudeweb.Result) {
 			if result.Duet {
@@ -584,6 +630,13 @@ func onReadyWithConfig(loaded *config.Config) {
 	// A Duet bonus reading counts for three minutes, so its row is redrawn
 	// every minute: when reads stop, the row stops showing a balance.
 	duetTicker := time.NewTicker(time.Minute)
+	// A goroutine of its own, so nothing slow delays a tick and reads as sleep.
+	wakeTicker := time.NewTicker(wakeCheckInterval)
+	go watchWake(time.Now(), wakeTicker.C, func() {
+		go refresher.afterSleep(func() {
+			redrawRetained(providerMenus, mReauth, iconPick, mEmpty, mProviderSetup)
+		})
+	})
 	go func() {
 		var watch loginWatch
 		for range loginTicker.C {
@@ -707,6 +760,7 @@ func onReadyWithConfig(loaded *config.Config) {
 				statusTicker.Stop()
 				updateTicker.Stop()
 				loginTicker.Stop()
+				wakeTicker.Stop()
 				systray.Quit()
 				return
 			}
@@ -1640,7 +1694,7 @@ func updateUI(results map[string]*provider.UsageData, statuses map[string]*statu
 	// lock first must be the one this render draws.
 	contact := lastExtensionContact()
 	extensionReady := extensionFolderExists()
-	duets := trayDuetBonuses(menus, time.Now())
+	duets := trayDuetBonuses(menus, wallNow())
 
 	results, statuses = lockLatestTrayState(&trayRenderMu)
 	defer trayRenderMu.Unlock()
@@ -1650,7 +1704,7 @@ func updateUI(results map[string]*provider.UsageData, statuses map[string]*statu
 	defer systray.EndMenuUpdate()
 
 	// One snapshot serves the whole render: every row, the icon and the tooltip.
-	now := time.Now()
+	now := wallNow()
 	shown := trayShown(results, fetched, menus, setups)
 	snap := view.Build(trayViewInputs(shown, menus, now, contact, currentIconPin()), now)
 
@@ -2008,7 +2062,7 @@ func presentedResults(results map[string]*provider.UsageData) map[string]*provid
 		pollSeconds = cfg.Settings.PollInterval
 	}
 	s.mu.Unlock()
-	return resetfeed.AnnounceAll(provider.PresentResetCreditSources(results), latestFeedReading(), time.Now(), config.ReadingMaxAge(pollSeconds))
+	return resetfeed.AnnounceAll(provider.PresentResetCreditSources(results), latestFeedReading(), wallNow(), config.ReadingMaxAge(pollSeconds))
 }
 
 // refreshResetAnnouncements reads the codex-resets.com feed when the user
@@ -2039,7 +2093,7 @@ var resetFeedClient = resetfeed.Default
 
 // refreshClock is the time a refresh starts and ends, and the time the reset poll
 // checks. Tests replace it to move time forward by hand.
-var refreshClock = time.Now
+var refreshClock = wallNow
 
 // usageRefresher polls the configured providers and redraws the menu.
 type usageRefresher struct {
@@ -2225,6 +2279,8 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 	}
 	s.mu.Unlock()
 
+	accounts := accountKeys(toFetch)
+
 	// Credential discovery may recover allowlisted variables through a login
 	// shell. Start the network deadline afterward so discovery latency cannot
 	// leave every provider with an already-expired context.
@@ -2237,6 +2293,7 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 	fetchStart := refreshClock()
 	result := provider.FetchProvidersParallel(ctx, toFetch)
 	r.recordFetches(toFetch, result.NotDue, fetchStart)
+	nameAccounts(result.Results, toFetch, accounts)
 	keepNotDue(result, skipped, priorResults, priorRevisions, configured)
 	if cfg != nil && cfg.Settings.ShouldRecordUsageHistory() {
 		if dir, err := cache.Path("history"); err == nil {
@@ -2297,7 +2354,7 @@ func (r *usageRefresher) run(force bool, only map[string]bool) {
 	currentCfg := cfg
 	s.mu.Unlock()
 	if currentCfg.Settings.NotifyQuotaAvailable && len(available) > 0 {
-		if title, body := quotaAvailableNotice(available, result.Results, r.menus, time.Now()); title != "" {
+		if title, body := quotaAvailableNotice(available, result.Results, r.menus, wallNow()); title != "" {
 			go notify(title, body, "low")
 		}
 	}
@@ -2635,7 +2692,7 @@ func renderIconAndTooltip(menus map[string]*providerMenuItems, contact time.Time
 	raw := lastResults()
 	results := presentedResults(raw)
 	shown := trayShown(results, raw, menus, nil)
-	now := time.Now()
+	now := wallNow()
 	snap := view.Build(trayViewInputs(shown, menus, now, contact, currentIconPin()), now)
 	updateTrayIcon(snap)
 	updateTrayTitle(results)
@@ -2875,7 +2932,7 @@ var sendThresholdNotification = func(title, body, urgency string) {
 func checkThresholds(results map[string]*provider.UsageData, displayNames map[string]string) {
 	type notification struct{ title, body, urgency string }
 	var pending []notification
-	now := time.Now()
+	now := wallNow()
 	s.mu.Lock()
 	if s.thresholdUtilization == nil {
 		s.thresholdUtilization = make(map[iconTarget]thresholdSample)
@@ -2892,22 +2949,57 @@ func checkThresholds(results map[string]*provider.UsageData, displayNames map[st
 		MaxReadingAge: config.ReadingMaxAge(pollSeconds),
 		OutSince:      exhaustionTimes(results, now),
 	}, now)
+	changed := false
 	for name, data := range results {
 		if data == nil || data.Error != "" || data.Stale || data.IsExpired {
 			continue
 		}
 		for _, window := range accountNamed(snap, name).Windows {
-			if !window.Reset.Known || !window.Reset.At.After(now) {
-				continue // A passed reset is stale data, not a new threshold crossing.
+			// An old reading, such as last night's saved one, and a passed
+			// reset say nothing about a crossing now.
+			if window.Stale || !window.Reset.Known || !window.Reset.At.After(now) {
+				continue
 			}
 			key := iconTarget{Provider: name, Window: window.Name}
 			previous := s.thresholdUtilization[key]
 			pct, oldPct := window.Used, previous.Utilization
 			// A new reset period rearms thresholds even if low samples were missed.
-			if newResetPeriod(previous.ResetsAt, window.Reset.At, now) {
-				oldPct = 0
+			// So does a reset that moved much earlier: the source now reads
+			// another login or plan. Within a period the highest value stands,
+			// so a fall and a rise do not warn twice, unless the quota was
+			// given back.
+			sample := thresholdSample{Utilization: pct, ResetsAt: window.Reset.At, HeldUntil: window.Reset.At, Account: previous.Account}
+			// Another account has warnings of its own, whenever it resets. A
+			// reading or a saved record that names no account says nothing.
+			switched := false
+			if data.AccountKey != "" {
+				sample.Account = exhaustionDigest(data.AccountKey)
+				switched = previous.Account != "" && previous.Account != sample.Account
 			}
-			s.thresholdUtilization[key] = thresholdSample{Utilization: pct, ResetsAt: window.Reset.At}
+			if switched || newResetPeriod(previous.ResetsAt, window.Reset.At, now) || previous.ResetsAt.Sub(window.Reset.At) > resetJump {
+				oldPct = 0
+			} else if now.Before(previous.HeldUntil) {
+				// HeldUntil is the first reset seen for the period. A rolling
+				// window's reset keeps moving and never passes.
+				sample.Utilization, sample.HeldUntil = max(pct, oldPct), previous.HeldUntil
+				switch {
+				case previous.FallSeenAt.IsZero():
+					if pct < warningThreshold && pct <= oldPct-fallFar {
+						sample.FallPct, sample.FallSeenAt = pct, window.ObservedAt
+					}
+				case !window.ObservedAt.After(previous.FallSeenAt):
+					// The same reading, drawn again.
+					sample.FallPct, sample.FallSeenAt = previous.FallPct, previous.FallSeenAt
+				case pct <= oldPct-fallConfirm:
+					// Given back. Use may have climbed again since the low
+					// reading, so that is what the levels are crossed from.
+					sample.Utilization, oldPct = pct, previous.FallPct
+				}
+			}
+			if sample != previous {
+				s.thresholdUtilization[key] = sample
+				changed = true
+			}
 			display := displayNames[name]
 			if display == "" {
 				display = name
@@ -2924,7 +3016,16 @@ func checkThresholds(results map[string]*provider.UsageData, displayNames map[st
 			}
 		}
 	}
+	path := s.thresholdPath
+	var samples map[iconTarget]thresholdSample
+	if changed && path != "" {
+		samples = maps.Clone(s.thresholdUtilization)
+	}
 	s.mu.Unlock()
+	if samples != nil {
+		write := writeThresholds
+		thresholdSaves.save(func() error { return write(path, samples, now) })
+	}
 	for _, n := range pending {
 		sendThresholdNotification(n.title, n.body, n.urgency)
 	}
@@ -2972,14 +3073,16 @@ func toggleAutostart(m *systray.MenuItem) {
 // credits; updateUI shows it while offerExtension says so.
 var mExtension *systray.MenuItem
 
-const extensionMenuTitle = "Connect your browser for Claude resets and API credits…"
+const (
+	extensionMenuTitle   = "Connect your browser for Claude resets and API credits…"
+	extensionMenuTooltip = "Install the extension that reads Claude resets and API credits"
+)
 
 // extensionDownTitle replaces the offer when the extension listener cannot
 // start, so the menu says why instead of only inviting setup.
 const extensionDownTitle = "The browser extension cannot connect now: another program, or a second Clawmeter, uses its port."
 
-// extensionListenerDown is set when the extension listener fails to start.
-// It never clears: the listener is not retried in this run.
+// extensionListenerDown is set while the extension listener cannot start.
 var extensionListenerDown atomic.Bool
 
 // extensionItemVisible reports whether the extension menu item shows: the
@@ -2999,6 +3102,18 @@ func showExtensionListenerDown() {
 	}
 	mExtension.SetTitle(extensionDownTitle)
 	mExtension.Disable()
+}
+
+// showExtensionListenerUp restores the setup offer once the port is free.
+func showExtensionListenerUp() {
+	extensionListenerDown.Store(false)
+	trayRenderMu.Lock()
+	defer trayRenderMu.Unlock()
+	if mExtension == nil {
+		return
+	}
+	mExtension.SetTitle(extensionMenuTitle)
+	mExtension.Enable()
 }
 
 // offerExtension reports whether the menu should offer the extension: it has
@@ -3231,7 +3346,7 @@ func newResetPeriod(previous, current, now time.Time) bool {
 	if previous.IsZero() {
 		return true
 	}
-	return !now.Before(previous) || current.Sub(previous) > 30*time.Minute
+	return !now.Before(previous) || current.Sub(previous) > resetJump
 }
 
 // nextAPICreditDeadline repaints expiring grants and newly stale API pools.
@@ -3299,7 +3414,7 @@ func scheduleAPICreditRows(results map[string]*provider.UsageData, menus map[str
 		results := presentedResults(latest)
 		systray.BeginMenuUpdate()
 		defer systray.EndMenuUpdate()
-		now := time.Now()
+		now := wallNow()
 		shown := trayShown(results, latest, menus, nil)
 		snap := view.Build(trayViewInputs(shown, menus, now, contact, currentIconPin()), now)
 		for name, menu := range menus {

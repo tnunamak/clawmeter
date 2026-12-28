@@ -89,6 +89,30 @@ type AccountIdentityCapability interface {
 	AccountIdentity(ctx context.Context) (AccountIdentity, error)
 }
 
+// AccountKeyCapability names the account a source reads, from local files and
+// the environment only. The value stays the same when the login is renewed and
+// changes with the account or API key. It holds no secret. It is empty when the
+// source cannot tell.
+type AccountKeyCapability interface{ AccountKey() string }
+
+// AccountKey returns p's account key, or "".
+func AccountKey(p Provider) string {
+	if source, ok := p.(AccountKeyCapability); ok {
+		return source.AccountKey()
+	}
+	return ""
+}
+
+// KeyAccount is the account key of a source read with these API keys, tokens
+// or identifiers: a digest, or "" when all are empty.
+func KeyAccount(secrets ...string) string {
+	joined := strings.Join(secrets, "\x00")
+	if strings.Trim(joined, "\x00") == "" {
+		return ""
+	}
+	return CredentialSourceRevision("account", joined)
+}
+
 // CredentialSourceRevision returns a stable, one-way credential fingerprint.
 // API credentials are high-entropy secrets; hashing lets separate Clawmeter
 // processes validate the private (0600) cache without persisting the secret.
@@ -696,6 +720,9 @@ type UsageData struct {
 	// InvalidatesPriorUsage means the current response disproves the semantic
 	// validity of earlier readings, so callers must not use stale fallback.
 	InvalidatesPriorUsage bool `json:"-"`
+	// AccountKey is the account this reading came from, as the process that
+	// fetched it knows. It is not saved or shared.
+	AccountKey string `json:"-"`
 }
 
 // ClaudeResetSourceName is the provider name of the hidden supplemental source
@@ -1411,7 +1438,9 @@ func (g *FailureGate) ShouldSurfaceError(name string, hasPriorData bool) bool {
 			b = maxBackoff
 		}
 		g.backoffs[name] = b
-		g.nextPoll[name] = time.Now().Add(b)
+		// Wall clock only: the monotonic clock stops during sleep, so the
+		// wait would go on after waking.
+		g.nextPoll[name] = time.Now().Round(0).Add(b)
 	}
 
 	if hasPriorData && g.streaks[name] == 1 {
@@ -1426,7 +1455,9 @@ func (g *FailureGate) InBackoff(name string) bool {
 	if !ok {
 		return false
 	}
-	return time.Now().Before(t)
+	// A wait longer than the longest one means the clock was set back.
+	left := t.Sub(time.Now())
+	return left > 0 && left <= maxBackoff
 }
 
 // MultiFetchResult contains results from fetching multiple providers.

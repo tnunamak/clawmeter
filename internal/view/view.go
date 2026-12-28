@@ -249,6 +249,9 @@ type Inputs struct {
 
 // Build returns the snapshot of in as of at.
 func Build(in Inputs, at time.Time) Snapshot {
+	// Ages are by the wall clock. Go's monotonic clock stops while Linux and
+	// macOS sleep, so a reading taken before a sleep would count as young.
+	at = at.Round(0)
 	keys := make([]string, 0, len(in.Results))
 	for key := range in.Results {
 		keys = append(keys, key)

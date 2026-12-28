@@ -19,6 +19,11 @@ import (
 	"github.com/tnunamak/clawmeter/internal/view"
 )
 
+// refreshMenuTitle formats the refresh-finished timestamp for the tray menu.
+func refreshMenuTitle(at time.Time) string {
+	return fmt.Sprintf("Refresh Now  (checked %s)", at.Format("15:04"))
+}
+
 // selectedWindow returns the account and window the snapshot selects for the
 // icon and tooltip, or false when no account has a quota window.
 func selectedWindow(snap view.Snapshot) (*view.Account, view.Window, bool) {
@@ -167,6 +172,9 @@ func Tooltip(snap view.Snapshot, data map[string]*provider.UsageData) string {
 	if acct.Reading.State == view.ReadingStale {
 		lines = append(lines, staleLine(acct))
 		usage = "Last known " + usage
+	} else if w.Stale {
+		lines = append(lines, "Window reading is stale")
+		usage = "Last known " + usage
 	}
 	if bar := meter.BarText(tooltipCells(acct, w, snap.At)); bar != "" {
 		usage += "  " + bar
@@ -285,8 +293,14 @@ func MenuRows(snap view.Snapshot, limit int) map[string][]string {
 	widths := trayColumnWidths(shown)
 	out := make(map[string][]string, len(byAccount))
 	for key, rows := range byAccount {
-		for _, row := range rows {
-			out[key] = append(out[key], trayRowText(row, widths, snap.At)+retained[key])
+		// Rows come from the shown windows, in order.
+		windows := accountNamed(snap, key).ShownWindows()
+		for i, row := range rows {
+			note := retained[key]
+			if note == "" && windows[i].Stale {
+				note = " (stale window)"
+			}
+			out[key] = append(out[key], trayRowText(row, widths, snap.At)+note)
 		}
 	}
 	return out
@@ -314,7 +328,7 @@ const (
 // so it counts as risky. Near-limit windows make the reading risky once it is
 // past the quiet period.
 func staleLevelFor(observedAt, now time.Time, windows []view.Window) staleLevel {
-	if observedAt.IsZero() {
+	if observedAt.IsZero() || observedAt.After(now) {
 		return staleRisky
 	}
 	age := now.Sub(observedAt)
@@ -337,6 +351,9 @@ func staleStatusText(observedAt, now time.Time) string {
 	if observedAt.IsZero() {
 		return "Usage reading is old (time unknown)"
 	}
+	if observedAt.After(now) {
+		return "Usage reading time is in the future"
+	}
 	return fmt.Sprintf("Usage last read %s (%s ago)", observedAt.Local().Format("15:04"), format.FormatDuration(now.Sub(observedAt)))
 }
 
@@ -346,7 +363,7 @@ func retainedNote(acct *view.Account, now time.Time) string {
 	if acct.Reading.State != view.ReadingStale {
 		return ""
 	}
-	if acct.Reading.ObservedAt.IsZero() {
+	if acct.Reading.ObservedAt.IsZero() || acct.Reading.ObservedAt.After(now) {
 		return " (stale)"
 	}
 	at := acct.Reading.ObservedAt.Local().Format("15:04")
@@ -599,3 +616,8 @@ func windowBadgeLabel(name string) string {
 	}
 	return b.String()
 }
+
+// wallNow is the time by the wall clock alone. Go's monotonic clock stops while
+// Linux and macOS sleep, so an age taken between two values that carry it
+// leaves the sleep out.
+func wallNow() time.Time { return time.Now().Round(0) }

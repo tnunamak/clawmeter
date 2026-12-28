@@ -34,6 +34,7 @@ type blockedEpisode struct {
 // below 100%. A window missing from the reading leaves the episode open, and
 // cached, stale, errored or expired readings are ignored.
 func (r *recoveryWatch) observe(results, cached map[string]*provider.UsageData, identities map[string]string, now time.Time, maxGap time.Duration) []string {
+	now = now.Round(0) // readings on both sides of a sleep are far apart
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.episodes == nil {

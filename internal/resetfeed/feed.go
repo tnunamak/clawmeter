@@ -100,6 +100,9 @@ func (c *Client) now() time.Time {
 const (
 	defaultLockWait = 10 * time.Second
 	lockPoll        = 25 * time.Millisecond
+	// clockSlack is how far ahead of now a saved read may be and still count.
+	// One further ahead was saved while the clock ran ahead.
+	clockSlack = 10 * time.Minute
 )
 
 // lockPath is the lock file beside the cache file: codex-reset-feed.lock.
@@ -192,6 +195,10 @@ func (c *Client) Read(ctx context.Context) (Reading, error) {
 	now := c.now()
 	// Reload after taking the lock: another process may have just saved.
 	st, _ := load(c.Path)
+	if st.CheckedAt.Sub(now) > clockSlack {
+		// Ask again, and in full: nothing saved then can be dated now.
+		st.CheckedAt, st.NextRequestAt, st.ETag = time.Time{}, time.Time{}, ""
+	}
 	reading := st.reading()
 
 	if !st.CheckedAt.IsZero() && now.Sub(st.CheckedAt) >= 0 && now.Sub(st.CheckedAt) < revalidateAfter {
@@ -401,7 +408,7 @@ func load(path string) (stored, error) {
 // cause, or the write error if that is what failed.
 func (c *Client) commit(st stored, cause error) (Reading, error) {
 	current, _ := load(c.Path)
-	if current.CheckedAt.After(st.CheckedAt) {
+	if current.CheckedAt.After(st.CheckedAt) && current.CheckedAt.Sub(c.now()) <= clockSlack {
 		return current.reading(), cause
 	}
 	st.Version = storeVersion

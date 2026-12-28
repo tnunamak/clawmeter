@@ -341,3 +341,8 @@ func Register(registry *provider.Registry, cfg *config.Config) error {
 }
 
 var _ provider.SourceCapability = (*Provider)(nil)
+
+// AccountKey follows the API keys.
+func (p *Provider) AccountKey() string {
+	return provider.KeyAccount(p.standardKey(), p.managementAPIKey())
+}

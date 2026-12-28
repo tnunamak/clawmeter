@@ -271,6 +271,10 @@ func statusCmd(args []string) int {
 		return 2
 	}
 
+	if *sourceFlag != "" && *providerFlag == "" {
+		fmt.Fprintln(os.Stderr, "clawmeter: --source requires --provider NAME")
+		return 2
+	}
 	if *checkMode {
 		if *providerFlag != "" {
 			return cli.CheckSource(*providerFlag, *sourceFlag, *noHistory)
@@ -358,6 +362,10 @@ func statuslineCmd(args []string) int {
 	showAll := fs.Bool("all", false, "include unavailable providers")
 	chain := fs.String("chain", "", "preserve the prior Claude Code statusline command")
 	fs.Parse(args)
+	if fs.NArg() > 0 {
+		fmt.Fprintln(os.Stderr, "clawmeter: statusline does not take positional arguments; use --help for options")
+		return 2
+	}
 	var input io.Reader
 	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice == 0 {
 		input = os.Stdin
@@ -380,6 +388,10 @@ func providerCmd(providerName string, args []string) int {
 	sourceFlag := fs.String("source", "", "show only the source id")
 	noHistory := fs.Bool("no-history", false, "do not record this refresh in local history")
 	fs.Parse(args)
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "clawmeter: %s does not take positional arguments; use --help for options\n", providerName)
+		return 2
+	}
 
 	return cli.SingleProviderStatusSource(providerName, *sourceFlag, *jsonMode, *plainMode, *noHistory)
 }

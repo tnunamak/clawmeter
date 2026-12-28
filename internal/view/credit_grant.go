@@ -88,6 +88,10 @@ func (g CreditGrant) Summary() string {
 	default:
 		facts = append(facts, "balance not reported")
 	}
+	// Partial stale balances have no remaining amount to qualify above.
+	if g.State == "stale" && balance == nil && (g.Used != nil || g.Limit != nil || g.Utilization != nil) {
+		facts[0] = "last known " + facts[0]
+	}
 	if g.State != "expired" {
 		if g.ExpiresAt.IsZero() {
 			facts = append(facts, "expiry not reported")

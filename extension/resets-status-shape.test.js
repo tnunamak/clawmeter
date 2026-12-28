@@ -25,7 +25,7 @@ test("malformed reset replies follow the failed-request path", async (t) => {
 
 test("a genuine empty success and a genuine sign-in error retain their meaning", async () => {
   assert.deepEqual(await readResets(async () => ({ status: 200, body: [] }), now),
-    { status: "ok", payloads: [], accounts: [] });
+    { status: "ok", payloads: [], accounts: [], without: [] });
   assert.deepEqual(await readResets(async () => ({ status: 401 }), now),
     { status: "signed_out", payloads: [] });
 });

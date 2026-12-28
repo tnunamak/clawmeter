@@ -396,3 +396,12 @@ var (
 	syntheticEnvNamePattern                           = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	_                       provider.SourceCapability = (*Provider)(nil)
 )
+
+// AccountKey follows the API key.
+func (p *Provider) AccountKey() string {
+	key, err := p.getAPIKey()
+	if err != nil {
+		return ""
+	}
+	return provider.KeyAccount(key)
+}

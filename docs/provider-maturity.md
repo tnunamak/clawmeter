@@ -13,6 +13,9 @@ an audit covered a provider:
 | Claude, Codex (`openai`), Gemini | not experimental |
 | Alibaba Coding Plan, Alibaba Token Plan, Antigravity, DeepSeek, OpenCode, OpenCode Free, Grok (`xai`), Kimi, Kimi K2, Copilot, OpenRouter, JetBrains, Synthetic, z.ai | experimental |
 
+A provider with no row here, such as Claude API and OpenAI API, is reported as
+experimental.
+
 The experimental group reflects the current provider audit's documented
 contract or semantic risks. Alibaba Token Plan and Alibaba Coding Plan use a
 console session created through Alibaba's official CLI, launched directly by

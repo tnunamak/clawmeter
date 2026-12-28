@@ -146,7 +146,12 @@ func (l *exhaustionLog) save(path string, now time.Time) error {
 		return nil
 	}
 	l.prune(now)
-	data, err := json.Marshal(l)
+	return writeCacheJSON(path, ".exhaustion-*", l)
+}
+
+// writeCacheJSON writes value to path atomically, readable only by this user.
+func writeCacheJSON(path, tempPattern string, value any) error {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
@@ -154,7 +159,7 @@ func (l *exhaustionLog) save(path string, now time.Time) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".exhaustion-*")
+	tmp, err := os.CreateTemp(dir, tempPattern)
 	if err != nil {
 		return err
 	}
@@ -213,6 +218,7 @@ func (t *exhaustionTracker) load(path string, maxGap time.Duration) {
 // tracked. Cached fallbacks are skipped: they are not readings taken now.
 // Every reading is stamped with now, the tray's clock.
 func (t *exhaustionTracker) observeFetched(results, cached map[string]*provider.UsageData, identities map[string]string, now time.Time, maxGap time.Duration) {
+	now = now.Round(0) // readings on both sides of a sleep are far apart
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.maxGap = maxGap
@@ -293,6 +299,27 @@ func sourceIdentity(p provider.Provider, fetched string) string {
 		return ""
 	}
 	return identity
+}
+
+// accountKeys names the account each source is signed in to now.
+func accountKeys(providers []provider.Provider) map[string]string {
+	keys := make(map[string]string, len(providers))
+	for _, p := range providers {
+		keys[provider.SourceKey(p)] = provider.AccountKey(p)
+	}
+	return keys
+}
+
+// nameAccounts records on each reading the account it came from. before holds
+// the accounts from ahead of the fetch: a reading during which the account
+// changed is left unnamed.
+func nameAccounts(results map[string]*provider.UsageData, providers []provider.Provider, before map[string]string) {
+	for _, p := range providers {
+		key := provider.SourceKey(p)
+		if data := results[key]; data != nil && before[key] != "" && provider.AccountKey(p) == before[key] {
+			data.AccountKey = before[key]
+		}
+	}
 }
 
 func exhaustionDigest(s string) string {

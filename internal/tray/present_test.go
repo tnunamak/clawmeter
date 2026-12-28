@@ -11,6 +11,14 @@ import (
 	"github.com/tnunamak/clawmeter/internal/view"
 )
 
+func TestRefreshMenuTitleDescribesCheckNotFreshData(t *testing.T) {
+	// finished receives the time a polling attempt ended even if no reading was updated.
+	at := time.Date(2026, 12, 28, 9, 5, 0, 0, time.UTC)
+	if got := refreshMenuTitle(at); got != "Refresh Now  (checked 09:05)" {
+		t.Fatalf("completion title = %q, want time of check without claiming new data", got)
+	}
+}
+
 func TestTooltipErrorExplainsMissingDiagnostic(t *testing.T) {
 	for _, tc := range []struct {
 		reason string

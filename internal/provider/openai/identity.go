@@ -67,3 +67,13 @@ func parseIDToken(token string) (idTokenClaims, error) {
 	}
 	return claims, nil
 }
+
+// AccountKey is the workspace and email of the login Codex saved. A renewed
+// token keeps both.
+func (p *Provider) AccountKey() string {
+	identity, err := p.AccountIdentity(context.Background())
+	if err != nil {
+		return ""
+	}
+	return provider.KeyAccount(identity.WorkspaceID, identity.Email)
+}

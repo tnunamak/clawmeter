@@ -15,7 +15,9 @@ the interface for quota-aware tools such as agent orchestrators and status-line 
 Provider failures are represented inside the affected provider's `usage` object; a
 successful process exit does not imply that every provider refreshed successfully.
 With no active providers, the v1 envelope contains `providers: {}` and
-`error: "no active providers"`; the process still exits successfully.
+`error: "no active providers"`; the process still exits successfully and writes
+nothing to stderr. `status --agent` is plain text, not JSON; with no active quotas
+it says `Quota: no active quota data`.
 Status JSON is local automation data, not a redacted issue-report artifact; use the
 diagnostic command below when sharing troubleshooting output.
 
@@ -32,7 +34,8 @@ most at-risk window. Urgency is that one fact; `accounts` and each account's
 When a family has more than one enrolled source, its provider object keeps the legacy
 family key and adds a `sources` array. Each array item has a `source` object
 with the configured `id` and optional `label`, plus that source's `usage`, `forecast`,
-`status`, `view` and `duet_bonus` where they exist. The array is never aggregated. A single source keeps the existing shape. Source IDs and
+`status`, `view` and `duet_bonus` where they exist. The array is sorted by source
+ID and is never aggregated; `view.accounts` retains display order. A single source keeps the existing shape. Source IDs and
 labels are user-chosen display metadata and are emitted deliberately. Clawmeter rejects
 common path, email, known key-prefix, and long high-entropy forms, but users must not put
 secrets or account identifiers in them. Credential references and discovered paths,
@@ -45,9 +48,11 @@ Consumers should:
 - require a supported top-level `schema_version`;
 - treat missing providers, provider errors, and stale readings as distinct from zero use;
 - ignore unknown fields;
-- use `usage.windows[].name` as the key into `forecast.windows`, and read its
-  `projected_pct` only when `indicator` is a percentage; `stale` and `unknown`
-  indicators carry a numeric zero placeholder for compatibility, not a forecast;
+- use `usage.windows[].name` as the key into `forecast.windows`, when that entry
+  exists. A window with no known reset has no entry, and if no window has one,
+  `forecast` is absent. Read `projected_pct` only when `indicator` is a
+  percentage; `stale` and `unknown` indicators carry a numeric zero placeholder
+  for compatibility, not a forecast;
 - impose their own timeout when invoking Clawmeter.
 
 A fresh usage reading can still have an unknown forecast. In particular, a
@@ -56,14 +61,17 @@ monthly quota with an unknown start can omit `usage.stale` and report legacy
 evaluated `view.reading.state` as the freshness field. One window can be older than
 its account's fresh reading; that window then carries its own `reading` with state
 `stale` and its `observed_at`, and `--agent` gives it `status=stale` and `data=stale`.
-`--agent` lists accounts with failed or expired readings, explicitly enabled
-sources with no reading (`state=unavailable`, `reason="no reading yet"`), and
-successful readings that reported no usage data (`state=fresh`,
-`reason="no usage reported"`) under `unavailable=[...]`. The latter is not a
-failed read or zero quota usage. A stale empty reading is listed as `state=stale`
+`--agent` lists under `unavailable=[...]` accounts with failed or expired readings
+and no retained quota windows, explicitly enabled sources with no reading
+(`state=unavailable`, `reason="no reading yet"`), and successful readings that
+reported no usage data (`state=fresh`, `reason="no usage reported"`). An account
+with retained quota windows appears in `quotas=[...]` with its reading state
+instead. A reading that reported no usage is not a failed read or zero quota
+usage. A stale empty reading is listed as `state=stale`
 with its stale reason. JSON `view.reading` carries the same state and reason.
 Accounts with balances, credits or local usage keep their own summaries;
-prepaid balances are under `balances=[...]`. A stale reading can carry a known forecast for up to
+prepaid balances are under `balances=[...]`, except those of accounts whose
+reading failed or expired. A stale reading can carry a known forecast for up to
 one hour after its observation time. That estimate uses the earlier reading, so
 check the state before acting on it. Consumers must not treat
 `projected_pct=0` as a prediction of zero use. Prefer the matching window in
@@ -81,7 +89,8 @@ window to the reading's observation time. They do not measure recent demand or
 predict workload changes. Each account's `view.windows[].forecast.basis` is
 `average_since_reset`, and `--agent` emits `forecast_basis=average_since_reset`.
 The `on_track`, `tight`, `at_risk`, `lasts`, and `runs_out` values are conditional
-on that average pace continuing. An observed `out` is a separate fact.
+on that average pace continuing. An observed `out` is a separate fact in JSON; in `--agent`, it appears as
+`status=at_risk` with `runs_out=now`.
 Plain output, menu rows, statusline and summary text label that basis; the
 compact table uses a shared forecast legend. Precise agent percentages use
 `<90%`, `>90%`, `<100%` or `>100%` when rounding would hide the threshold side.
@@ -97,6 +106,9 @@ Usage readings with missing or future observation timestamps cannot establish a
 forecast or exhaustion. A future-dated reading with quota windows or
 without any usage is stale; its reason is `observation time in future`, or
 `cache expired` when it was read back from the cache.
+A window whose reset has passed has `forecast.state="stale"` in the v1 JSON,
+even when the account reading is fresh. Its legacy indicator is `stale` and
+its exhaustion state is `unknown`; the closed v1 enum has no `pending` value.
 A reading older than the reading age (`config.ReadingMaxAge`:
 two configured poll intervals plus one minute) is stale: it keeps a forecast only as
 the one-hour retained forecast above, and it never reports a window out now.
@@ -171,7 +183,8 @@ clawmeter providers diagnose all --json
 ```
 
 The response follows [`diagnose-v1.schema.json`](schemas/diagnose-v1.schema.json).
-Diagnosing one provider performs a live probe through Clawmeter's normal quota-fetch path
+Diagnosing one provider without `--raw` looks at its default source only, not the other
+sources you added. It performs a live probe through Clawmeter's normal quota-fetch path
 when its setup is ready, even if normal polling is disabled. Diagnosing `all` probes only
 providers Clawmeter would normally poll and reports setup state for the others.
 Claude is asked at most once per login every 4 minutes on one machine. A probe within that
@@ -202,12 +215,17 @@ probe, just as they do during an ordinary Clawmeter refresh.
 clawmeter history --json [--since 168h] [--provider claude]
 ```
 
-The command prints one JSON object per line and reads only local files. Each line
+The command prints one JSON object per line in reading-time order and reads only
+local files. A successful empty result is empty stdout and exit 0. Invalid
+arguments or unreadable history return a nonzero exit and an error on stderr.
+Each line
 follows [`history-v1.schema.json`](schemas/history-v1.schema.json). `reading_time` is
 when that quota window was read; `recorded_at` is when Clawmeter wrote it;
 `age_seconds` records the reading's age at write time. `account` is the source label
 shown by Clawmeter, falling back to its source ID. `source` is that source ID. The
-history does not contain credentials, account IDs, or email addresses. A zero
+history does not contain credentials, account IDs, or email addresses. The
+optional `observation_source` names how the reading was observed (for example,
+`statusline`); it is absent when no observation method was reported. A zero
 `window_minutes` means Clawmeter has no duration for that quota window.
 
 Clawmeter records successful readings by default in monthly JSONL files beside

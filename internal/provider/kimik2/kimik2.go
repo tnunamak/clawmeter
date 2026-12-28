@@ -332,3 +332,12 @@ var (
 func validEnvName(name string) bool {
 	return envNamePattern.MatchString(strings.TrimSpace(name))
 }
+
+// AccountKey follows the API key.
+func (p *Provider) AccountKey() string {
+	key, err := p.getAPIKey()
+	if err != nil {
+		return ""
+	}
+	return provider.KeyAccount(key)
+}
