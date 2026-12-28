@@ -3,8 +3,10 @@ package main
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const validHubKey = "0123456789abcdef0123456789abcdef"
@@ -186,4 +188,37 @@ func TestListenAddressSpellsLocalhostAsALoopbackIP(t *testing.T) {
 			t.Error("localhost is not accepted after normalization")
 		}
 	}
+}
+
+func TestHubCmdPrintsTheAddressItReallyListensOn(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv(hubKeyEnv, validHubKey)
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stderr
+	os.Stderr = writer
+	go hubCmd([]string{"--listen", "127.0.0.1:0"})
+	lines := make(chan string, 1)
+	go func() {
+		data, _ := io.ReadAll(reader)
+		lines <- string(data)
+	}()
+	// The hub keeps serving after it prints; give the pipe a moment, then
+	// close our end so the read finishes with what was printed.
+	time.Sleep(2 * time.Second)
+	os.Stderr = previous
+	writer.Close()
+	select {
+	case out := <-lines:
+		if !strings.Contains(out, "listening on http://127.0.0.1:") || strings.Contains(out, "127.0.0.1:0") {
+			t.Fatalf("hub printed the wrong address: %q", out)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("hub printed nothing")
+	}
+	reader.Close()
 }

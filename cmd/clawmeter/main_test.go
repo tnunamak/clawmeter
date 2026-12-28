@@ -988,3 +988,25 @@ func TestUpdateStandaloneBehaviorPreserved(t *testing.T) {
 		})
 	}
 }
+
+func TestTrayCmdRefusesAnUnknownWord(t *testing.T) {
+	if code := trayCmd([]string{"WORD"}); code != 2 {
+		t.Fatalf("tray WORD exit code = %d, want 2 like status WORD", code)
+	}
+}
+
+func TestInstallerTrayPackageReadsFromDevNull(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.Contains(line, "$_sudo $_tray_install") && !strings.Contains(line, "warn") && !strings.Contains(line, "Install it") {
+			if !strings.Contains(line, "</dev/null") {
+				t.Fatalf("tray package command can swallow the piped script: %s", strings.TrimSpace(line))
+			}
+			return
+		}
+	}
+	t.Fatal("tray package command not found in install.sh")
+}

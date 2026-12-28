@@ -412,3 +412,149 @@ func TestWriteTmuxBackupDoesNotPublishAnIncompleteBackup(t *testing.T) {
 		})
 	}
 }
+
+func fakeTmux(t *testing.T, script string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("tmux integration requires a POSIX shell")
+	}
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	t.Setenv("TMUX", "fixture")
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTmuxStatusRightTimesOut(t *testing.T) {
+	fakeTmux(t, "#!/bin/sh\nwhile :; do :; done\n")
+	old := tmuxTimeout
+	tmuxTimeout = 50 * time.Millisecond
+	defer func() { tmuxTimeout = old }()
+	start := time.Now()
+	_, err := tmuxStatusRight()
+	if err == nil || !strings.Contains(err.Error(), "tmux did not answer") {
+		t.Fatalf("expected a tmux timeout error, got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("tmux call was not cut short: %v", elapsed)
+	}
+}
+
+func TestTmuxStatusRightKeepsTmuxStderr(t *testing.T) {
+	fakeTmux(t, "#!/bin/sh\necho 'no server running on /tmp/tmux-1000/default' >&2\nexit 1\n")
+	_, err := tmuxStatusRight()
+	if err == nil || !strings.Contains(err.Error(), "no server running") || !strings.Contains(err.Error(), "exit status 1") {
+		t.Fatalf("expected tmux stderr in the error, got %v", err)
+	}
+}
+
+func TestTmuxStatusRightPlainTextIsNotInstalled(t *testing.T) {
+	installed := []string{
+		"#(clawmeter statusline)",
+		"#(/usr/local/bin/clawmeter statusline)",
+		"#(clawmeter statusline --all)",
+		"#(/opt/bin/clawmeter statusline --all) %H:%M",
+		`#("clawmeter" statusline)`,
+		"#('/opt/my bin/clawmeter' statusline)",
+		"#(echo hi; clawmeter statusline)",
+		"#(clawmeter statusline | cat)",
+		"#[fg=green]#(clawmeter statusline)#[default] %H:%M",
+	}
+	for _, existing := range installed {
+		if _, changed := tmuxStatusRightWithClawmeter(existing); changed {
+			t.Errorf("working form %q counted as not installed", existing)
+		}
+	}
+	notInstalled := []string{
+		"clawmeter statusline",
+		"#(date) clawmeter statusline",
+		"#(clawmeter status)",
+		"#(notclawmeter statusline)",
+		"#(clawmeter statuslinex)",
+		"",
+	}
+	for _, existing := range notInstalled {
+		if _, changed := tmuxStatusRightWithClawmeter(existing); !changed {
+			t.Errorf("non-running form %q counted as installed", existing)
+		}
+	}
+	// Doctor must agree: plain text is not installed.
+	fakeTmux(t, "#!/bin/sh\nprintf '%s\\n' 'clawmeter statusline'\n")
+	if result := tmuxIntegrationStatus(); result.Status == "installed" {
+		t.Fatalf("doctor counted plain text as installed: %#v", result)
+	}
+}
+
+func TestBackupFileSameSecondDoesNotFailOrOverwrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Occupy the plain dated name for the seconds around now, as a setup
+	// in the same second would have.
+	sentinels := map[string]bool{}
+	for offset := -1; offset <= 5; offset++ {
+		name := path + ".before-clawmeter-statusline." + time.Now().Add(time.Duration(offset)*time.Second).Format("20060102150405")
+		if err := os.WriteFile(name, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sentinels[name] = true
+	}
+	backup, err := backupFile(path, "before-clawmeter-statusline")
+	if err != nil {
+		t.Fatalf("second backup in the same second failed: %v", err)
+	}
+	if sentinels[backup] {
+		t.Fatalf("backup reused an existing name: %s", backup)
+	}
+	if !strings.HasPrefix(filepath.Base(backup), "settings.json.before-clawmeter-statusline.") {
+		t.Fatalf("backup lost its start and date: %s", backup)
+	}
+	for name := range sentinels {
+		if data, err := os.ReadFile(name); err != nil || string(data) != "old" {
+			t.Fatalf("existing backup %s was overwritten: %q, %v", name, data, err)
+		}
+	}
+	if data, err := os.ReadFile(backup); err != nil || string(data) != "new" {
+		t.Fatalf("new backup has wrong contents: %q, %v", data, err)
+	}
+}
+
+func TestDoctorSaysWhatSetupSaysForUnsupportedStatusLine(t *testing.T) {
+	for _, input := range []string{`{"statusLine":"custom"}`, `{"statusLine":null}`} {
+		home := integrationTestHome(t)
+		dir := filepath.Join(home, ".claude")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(input), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		result := claudeStatuslineStatus()
+		if result.Status != "skipped" || !strings.Contains(result.Detail, "unsupported statusLine left unchanged") {
+			t.Errorf("%s: doctor should say setup leaves it unchanged, got %#v", input, result)
+		}
+		if strings.Contains(result.Detail, "run clawmeter setup") {
+			t.Errorf("%s: doctor sends the person in a circle: %#v", input, result)
+		}
+	}
+}
+
+func TestClaudeSettingsParseErrorNamesTheFile(t *testing.T) {
+	home := integrationTestHome(t)
+	dir := filepath.Join(home, ".claude")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if result := setupClaudeStatuslineIntegration(false, false); result.Status != "error" || !strings.Contains(result.Detail, path) {
+		t.Errorf("setup parse error does not name the file: %#v", result)
+	}
+	if result := claudeStatuslineStatus(); result.Status != "error" || !strings.Contains(result.Detail, path) {
+		t.Errorf("doctor parse error does not name the file: %#v", result)
+	}
+}

@@ -92,7 +92,7 @@ func hubCmd(args []string) int {
 		fmt.Fprintf(os.Stderr, "clawmeter: hub server: %v\n", err)
 		return 1
 	}
-	fmt.Fprintf(os.Stderr, "clawmeter: read-only CLIProxyAPI-compatible hub listening on %s://%s\n", scheme, address)
+	fmt.Fprintf(os.Stderr, "clawmeter: read-only CLIProxyAPI-compatible hub listening on %s://%s\n", scheme, listener.Addr())
 
 	if *tlsCert != "" {
 		err = server.ServeTLS(listener, *tlsCert, *tlsKey)
