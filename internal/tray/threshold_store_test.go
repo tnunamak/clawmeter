@@ -1,0 +1,109 @@
+//go:build tray
+
+package tray
+
+import (
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/tnunamak/clawmeter/internal/config"
+	"github.com/tnunamak/clawmeter/internal/provider"
+)
+
+// thresholdRun is a tray's life as far as usage warnings go. start is a tray
+// start with the same cache folder; read is one reading of one window.
+type thresholdRun struct {
+	path    string
+	notices []string
+}
+
+func newThresholdRun(t *testing.T) *thresholdRun {
+	t.Helper()
+	oldCfg, oldSend := cfg, sendThresholdNotification
+	s.mu.Lock()
+	oldSamples, oldPath := s.thresholdUtilization, s.thresholdPath
+	s.mu.Unlock()
+	t.Cleanup(func() {
+		cfg, sendThresholdNotification = oldCfg, oldSend
+		s.mu.Lock()
+		s.thresholdUtilization, s.thresholdPath = oldSamples, oldPath
+		s.mu.Unlock()
+	})
+	r := &thresholdRun{path: filepath.Join(t.TempDir(), thresholdFile)}
+	cfg = config.DefaultConfig()
+	sendThresholdNotification = func(_, _, urgency string) { r.notices = append(r.notices, urgency) }
+	r.start()
+	return r
+}
+
+func (r *thresholdRun) start() { restoreThresholds(r.path) }
+
+func (r *thresholdRun) read(used float64, resetsAt time.Time) { r.readAt(time.Now(), used, resetsAt) }
+
+func (r *thresholdRun) readAt(fetchedAt time.Time, used float64, resetsAt time.Time) {
+	checkThresholds(map[string]*provider.UsageData{"openai": {
+		Provider: "openai", FetchedAt: fetchedAt,
+		Windows: []provider.UsageWindow{{Name: "7d", Utilization: used, ResetsAt: resetsAt}},
+	}}, nil)
+}
+
+func (r *thresholdRun) want(t *testing.T, when string, urgencies ...string) {
+	t.Helper()
+	if !slices.Equal(r.notices, urgencies) {
+		t.Fatalf("%s: notices = %v, want %v", when, r.notices, urgencies)
+	}
+	r.notices = nil
+}
+
+func TestWarningIsNotRepeatedByATrayStart(t *testing.T) {
+	r := newThresholdRun(t)
+	reset := time.Now().Add(72 * time.Hour)
+	r.read(85, reset)
+	r.want(t, "first crossing", "normal")
+
+	r.start()
+	r.read(85, reset)
+	r.want(t, "after a restart")
+
+	r.start()
+	r.read(96, reset)
+	r.want(t, "crossing the next level after a restart", "critical")
+}
+
+func TestSavedSampleDoesNotSilenceALaterCrossing(t *testing.T) {
+	reset := time.Now().Add(72 * time.Hour)
+	for _, tc := range []struct {
+		name      string
+		saved     float64
+		nextReset time.Time
+		next      float64
+	}{
+		{"first crossing happens after the restart", 70, reset, 85},
+		{"new period", 85, reset.Add(7 * 24 * time.Hour), 85},
+		{"another login, whose window resets sooner", 85, reset.Add(-48 * time.Hour), 85},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newThresholdRun(t)
+			r.read(tc.saved, reset)
+			r.notices = nil
+			r.start()
+			r.read(tc.next, tc.nextReset)
+			r.want(t, "after the restart", "normal")
+			r.read(tc.next, tc.nextReset)
+			r.want(t, "the reading after that")
+		})
+	}
+}
+
+// The tray draws the saved usage cache before its first poll, and that cache can
+// be from last night.
+func TestAnOldReadingWarnsAboutNothing(t *testing.T) {
+	r := newThresholdRun(t)
+	reset := time.Now().Add(72 * time.Hour)
+	r.readAt(time.Now().Add(-10*time.Hour), 85, reset)
+	r.want(t, "a reading ten hours old")
+	r.read(85, reset)
+	r.want(t, "the first current reading", "normal")
+}

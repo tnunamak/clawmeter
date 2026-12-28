@@ -146,7 +146,12 @@ func (l *exhaustionLog) save(path string, now time.Time) error {
 		return nil
 	}
 	l.prune(now)
-	data, err := json.Marshal(l)
+	return writeCacheJSON(path, ".exhaustion-*", l)
+}
+
+// writeCacheJSON writes value to path atomically, readable only by this user.
+func writeCacheJSON(path, tempPattern string, value any) error {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
@@ -154,7 +159,7 @@ func (l *exhaustionLog) save(path string, now time.Time) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".exhaustion-*")
+	tmp, err := os.CreateTemp(dir, tempPattern)
 	if err != nil {
 		return err
 	}

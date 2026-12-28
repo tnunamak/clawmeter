@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -77,9 +78,12 @@ func shouldCreateProviderMenu(p provider.Provider) bool {
 }
 
 type state struct {
-	mu                        sync.Mutex
-	lastResults               map[string]*provider.UsageData
-	thresholdUtilization      map[iconTarget]thresholdSample
+	mu                   sync.Mutex
+	lastResults          map[string]*provider.UsageData
+	thresholdUtilization map[iconTarget]thresholdSample
+	// thresholdPath is where the samples are kept across restarts. Empty keeps
+	// them in memory only.
+	thresholdPath             string
 	lastSourceRevisions       map[string]string
 	statuses                  map[string]*status.ProviderStatus
 	failureGate               *provider.FailureGate
@@ -111,9 +115,13 @@ type iconTarget struct {
 }
 
 type thresholdSample struct {
-	Utilization float64
-	ResetsAt    time.Time
+	Utilization float64   `json:"used_pct"`
+	ResetsAt    time.Time `json:"resets_at"`
 }
+
+// resetJump is how far a window's reset time must move to mean another period,
+// not the jitter of a provider that derives it from the time remaining.
+const resetJump = 30 * time.Minute
 
 var (
 	s       state
@@ -339,6 +347,7 @@ func onReadyWithConfig(loaded *config.Config) {
 	ticker := time.NewTicker(config.PollInterval(loaded.Settings.PollInterval))
 	pollIntervalSeconds := loaded.Settings.PollInterval
 	windowExhaustion.load(exhaustionPath(), 2*config.PollInterval(pollIntervalSeconds))
+	restoreThresholds(thresholdPath())
 
 	// reloadConfig re-reads config.yaml from disk and propagates changes
 	// to the registry filter and per-provider menu state. This is what
@@ -2892,22 +2901,31 @@ func checkThresholds(results map[string]*provider.UsageData, displayNames map[st
 		MaxReadingAge: config.ReadingMaxAge(pollSeconds),
 		OutSince:      exhaustionTimes(results, now),
 	}, now)
+	changed := false
 	for name, data := range results {
 		if data == nil || data.Error != "" || data.Stale || data.IsExpired {
 			continue
 		}
 		for _, window := range accountNamed(snap, name).Windows {
-			if !window.Reset.Known || !window.Reset.At.After(now) {
-				continue // A passed reset is stale data, not a new threshold crossing.
+			// An old reading, such as last night's saved one, and a passed
+			// reset say nothing about a crossing now.
+			if window.Stale || !window.Reset.Known || !window.Reset.At.After(now) {
+				continue
 			}
 			key := iconTarget{Provider: name, Window: window.Name}
 			previous := s.thresholdUtilization[key]
 			pct, oldPct := window.Used, previous.Utilization
 			// A new reset period rearms thresholds even if low samples were missed.
-			if newResetPeriod(previous.ResetsAt, window.Reset.At, now) {
+			// So does a reset that moved much earlier: the source now reads
+			// another login or plan.
+			if newResetPeriod(previous.ResetsAt, window.Reset.At, now) || previous.ResetsAt.Sub(window.Reset.At) > resetJump {
 				oldPct = 0
 			}
-			s.thresholdUtilization[key] = thresholdSample{Utilization: pct, ResetsAt: window.Reset.At}
+			sample := thresholdSample{Utilization: pct, ResetsAt: window.Reset.At}
+			if sample.Utilization != previous.Utilization || !sample.ResetsAt.Equal(previous.ResetsAt) {
+				s.thresholdUtilization[key] = sample
+				changed = true
+			}
 			display := displayNames[name]
 			if display == "" {
 				display = name
@@ -2924,7 +2942,17 @@ func checkThresholds(results map[string]*provider.UsageData, displayNames map[st
 			}
 		}
 	}
+	path := s.thresholdPath
+	var samples map[iconTarget]thresholdSample
+	if changed && path != "" {
+		samples = maps.Clone(s.thresholdUtilization)
+	}
 	s.mu.Unlock()
+	if samples != nil {
+		if err := saveThresholds(path, samples, now); err != nil {
+			log.Printf("save usage warning record: %v", err)
+		}
+	}
 	for _, n := range pending {
 		sendThresholdNotification(n.title, n.body, n.urgency)
 	}
@@ -3231,7 +3259,7 @@ func newResetPeriod(previous, current, now time.Time) bool {
 	if previous.IsZero() {
 		return true
 	}
-	return !now.Before(previous) || current.Sub(previous) > 30*time.Minute
+	return !now.Before(previous) || current.Sub(previous) > resetJump
 }
 
 // nextAPICreditDeadline repaints expiring grants and newly stale API pools.
