@@ -3,9 +3,13 @@ package browserext
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
+
+	"github.com/tnunamak/clawmeter/extension"
 )
 
 var testPairing = []byte(`{"token":"one"}`)
@@ -189,5 +193,31 @@ func TestConcurrentInstallsLeaveOneCompleteFolder(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Dir(dir))
 	if len(entries) != 1 {
 		t.Fatalf("staging left behind: %v", entries)
+	}
+}
+
+// The worker finds out that its files were replaced by this one line.
+func TestInstallWritesTheBuildIntoTheWorker(t *testing.T) {
+	source, err := extension.Files.ReadFile("background.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(source), sourceBuild); n != 1 {
+		t.Fatalf("background.js holds %q %d times", sourceBuild, n)
+	}
+	dir := filepath.Join(t.TempDir(), "extension")
+	if err := installTo(dir, testPairing); err != nil {
+		t.Fatal(err)
+	}
+	installedWorker, err := os.ReadFile(filepath.Join(dir, "background.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := regexp.MustCompile(`(?m)^const build = "[0-9a-f]{16}";$`)
+	if !line.Match(installedWorker) {
+		t.Fatal("the installed worker has no build")
+	}
+	if line.ReplaceAllString(string(installedWorker), sourceBuild) != string(source) {
+		t.Fatal("more than the build changed")
 	}
 }

@@ -15,30 +15,29 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
   const clock = typeof now === "function" ? now : () => now;
   const time = new Date(clock()).getTime();
   if (!Number.isFinite(time) || !cache || typeof cache !== "object") throw new Error("Invalid poll state");
-  const changed = () => { throw new Error("Claude Console credit data changed format"); };
+  // part says in the popup's words which answer it was.
+  const changed = part => { throw Object.assign(new Error("Claude Console credit data changed format"), { part }); };
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
   const amount = value => Number.isSafeInteger(value) && value >= 0;
   // Spend past the credits leaves an unpaid, negative balance.
   const signedAmount = value => Number.isSafeInteger(value);
   const timestamp = value => typeof value === "string" && Number.isFinite(Date.parse(value));
-  const request = async path => {
+  const request = async (path, part) => {
     const result = await getJSON(consoleOrigin + path);
     if (result.status < 200 || result.status >= 300) {
-      const error = new Error("Claude Console request failed");
-      error.status = result.status;
-      throw error;
+      throw Object.assign(new Error("Claude Console request failed"), { status: result.status, part });
     }
     return result.body;
   };
   let data;
   try {
-    data = await request("/api/organizations");
+    data = await request("/api/organizations", "organizations");
   } catch (error) {
     if (error.status === 401 || error.status === 403) return { status: "signed_out", payloads: [] };
     throw error;
   }
   const organizations = Array.isArray(data) ? data : data?.organizations;
-  if (!Array.isArray(organizations)) changed();
+  if (!Array.isArray(organizations)) changed("organizations");
   const hash = async value => {
     const crypto = globalThis.crypto || require("node:crypto").webcrypto;
     return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))),
@@ -51,6 +50,7 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
   const endingBefore = day(time + 86400000);
   const payloads = [];
   const failures = [];
+  let first = null;
   const seen = shared?.seen || new Set();
   const read = shared?.read || new Set();
   const attempted = new Set();
@@ -59,41 +59,47 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
   // which pools.
   const listed = new Set();
   for (const organization of organizations) {
-    if (!object(organization) || !Array.isArray(organization.capabilities)) changed();
-    if (!organization.capabilities.includes("api")) continue;
-    const id = String(organization.uuid || organization.id || "");
-    if (!id) changed();
-    const pool = await hash("clawmeter-api-pool\u0000" + id);
-    listed.add(pool);
-    if (attempted.has(pool) || read.has(pool)) continue;
-    attempted.add(pool);
-    seen.add(pool);
-    const name = String(organization.name || "Claude API").trim().slice(0, 120);
-    // One organization's failure must not hide the others.
+    const id = String(organization?.uuid || organization?.id || "");
+    const known = Array.isArray(organization?.capabilities);
+    if (known && !organization.capabilities.includes("api")) continue;
+    const pool = id ? await hash("clawmeter-api-pool\u0000" + id) : undefined;
+    if (pool) listed.add(pool);
+    if (pool && (attempted.has(pool) || read.has(pool))) continue;
+    if (pool) {
+      attempted.add(pool);
+      seen.add(pool);
+    }
+    const name = String(organization?.name || "Claude API").trim().slice(0, 120);
+    // One organization's failure must not hide the others, and neither must
+    // an entry of the list that is not in the known form.
     try {
+      if (!id || !known) changed("organizations");
       const base = "/api/organizations/" + encodeURIComponent(id);
       let credits, spend;
       const observedAt = new Date(clock()).toISOString();
       const observedTime = Date.parse(observedAt);
       try {
-        [credits, spend] = await Promise.all([request(base + "/prepaid/credits"), request(base + "/current_spend")]);
+        [credits, spend] = await Promise.all([request(base + "/prepaid/credits", "balance"), request(base + "/current_spend", "spend")]);
     } catch (error) {
       if (error.status === 403) continue;
       throw error;
     }
     if (!object(credits) || (credits.tranches != null && !Array.isArray(credits.tranches)) ||
-        (credits.promo_tranches != null && !Array.isArray(credits.promo_tranches))) changed();
+        (credits.promo_tranches != null && !Array.isArray(credits.promo_tranches))) changed("balance");
     const tranches = [...(credits.tranches || []), ...(credits.promo_tranches || [])];
     const promotional = (credits.promo_tranches || []).reduce((sum, tranche) => sum + tranche.remaining_amount_minor_units, 0);
     const balance = credits.amount_without_scoped_credits + promotional;
     if (!signedAmount(credits.amount) || !signedAmount(credits.amount_without_scoped_credits) || !signedAmount(balance) ||
-        Math.abs(balance - credits.amount) > Math.max(5, Math.abs(credits.amount) * 0.01) ||
         typeof credits.currency !== "string" || (credits.balance?.credits && credits.balance.credits.exponent !== 2) ||
-        !amount(spend?.amount) || !timestamp(spend.resets_at) || tranches.length > 50) changed();
+        tranches.length > 50) changed("balance");
+    if (Math.abs(balance - credits.amount) > Math.max(5, Math.abs(credits.amount) * 0.01)) {
+      throw Object.assign(new Error("The parts of the balance do not add up"), { amounts: [balance, credits.amount], currency: credits.currency });
+    }
+    if (!amount(spend?.amount) || !timestamp(spend.resets_at)) changed("spend");
     const grants = tranches.map(tranche => {
       if (!amount(tranche.granted_amount_minor_units) || !amount(tranche.remaining_amount_minor_units) ||
           tranche.remaining_amount_minor_units > tranche.granted_amount_minor_units || !timestamp(tranche.granted_at) ||
-          (tranche.expires_at != null && !timestamp(tranche.expires_at))) changed();
+          (tranche.expires_at != null && !timestamp(tranche.expires_at))) changed("balance");
       return { name: String(tranche.name || "API credit").trim().slice(0, 120),
         granted: tranche.granted_amount_minor_units, remaining: tranche.remaining_amount_minor_units,
         granted_at: tranche.granted_at, expires_at: tranche.expires_at ?? null };
@@ -108,20 +114,20 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
       }
     } catch {}
     const readCosts = async () => {
-      const workspaces = await request("/api/console/organizations/" + encodeURIComponent(id) + "/workspaces");
-      if (!Array.isArray(workspaces)) changed();
+      const workspaces = await request("/api/console/organizations/" + encodeURIComponent(id) + "/workspaces", "workspaces");
+      if (!Array.isArray(workspaces)) changed("workspaces");
       const spaces = new Set(["default", ...workspaces.map(workspace => String(workspace.id || "")).filter(Boolean)]);
       const daily = {};
       for (const space of spaces) {
         const costs = await request(base + "/workspaces/" + encodeURIComponent(space) +
-          "/usage_cost?starting_on=" + startingOn + "&ending_before=" + endingBefore + "&group_by=api_key_id");
-        if (!object(costs?.costs)) changed();
+          "/usage_cost?starting_on=" + startingOn + "&ending_before=" + endingBefore + "&group_by=api_key_id", "daily costs");
+        if (!object(costs?.costs)) changed("daily costs");
         for (const kind of ["costs", "web_search_costs", "code_execution_costs", "session_usage_costs"]) {
-          if (costs[kind] != null && !object(costs[kind])) changed();
+          if (costs[kind] != null && !object(costs[kind])) changed("daily costs");
           for (const [date, rows] of Object.entries(costs[kind] || {})) {
-            if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Array.isArray(rows)) changed();
+            if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Array.isArray(rows)) changed("daily costs");
             for (const row of rows) {
-              if (typeof row.total !== "number" || !Number.isFinite(row.total) || row.total < 0) changed();
+              if (typeof row.total !== "number" || !Number.isFinite(row.total) || row.total < 0) changed("daily costs");
               daily[date] = (daily[date] || 0) + row.total;
             }
           }
@@ -132,9 +138,12 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     const validDaily = daily => object(daily) && Object.entries(daily).every(([date, value]) =>
       /^\d{4}-\d{2}-\d{2}$/.test(date) && typeof value === "number" && Number.isFinite(value) && value >= 0);
     // Costs reconcile when this month's daily total matches current spend.
+    const monthCosts = daily => Object.entries(daily).filter(([date]) => date.startsWith(month))
+      .reduce((sum, [, value]) => sum + value, 0);
     const reconciles = daily => validDaily(daily) &&
-      Math.abs(Object.entries(daily).filter(([date]) => date.startsWith(month))
-        .reduce((sum, [, value]) => sum + value, 0) - spend.amount) <= Math.max(5, spend.amount * 0.1);
+      Math.abs(monthCosts(daily) - spend.amount) <= Math.max(5, spend.amount * 0.1);
+    const lags = costs => Object.assign(new Error(name + ": the daily costs do not match the spend yet. It will be tried again by itself."),
+      { amounts: [costs, spend.amount], currency: credits.currency });
     let entry = cache[pool];
     // Validate restored costs before letting their age throttle a refresh.
     if (entry !== undefined && (!object(entry) || !validDaily(entry.daily))) {
@@ -144,6 +153,7 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     const age = entry && Number.isFinite(entry.at) && entry.at <= observedTime ? observedTime - entry.at : Infinity;
     if (age >= usageInterval || ((!Number.isFinite(entry.reconciledAt) || !reconciles(entry.daily)) && age >= usageRetry)) {
       let daily = null;
+      let problem;
       try {
         daily = await readCosts();
       } catch (error) {
@@ -151,17 +161,19 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
         // retained reconciled entry still carries the fresh balance. A
         // format change is not transient, so it still fails the pool.
         if (!entry || /changed format/.test(error?.message)) throw error;
+        problem = { message: String(error?.message || error), status: error?.status, part: error?.part };
       }
       if (reconciles(daily)) {
         entry = { at: observedTime, reconciledAt: observedTime, daily };
       } else if (entry) {
         // Cost reports can lag spend by minutes. Keep the last costs that
         // matched, so only the pace lags; the balance and spend stay current.
-        entry = { ...entry, at: observedTime };
+        // What went wrong is kept, to say so once those costs are too old.
+        entry = { ...entry, at: observedTime, problem: problem || { costs: monthCosts(daily) } };
       } else {
         // No costs have matched yet. Say so for this organization instead
         // of passing over it, so it is not reported as missing.
-        throw new Error(name + ": the daily costs do not match the spend yet. It will be tried again by itself.");
+        throw lags(monthCosts(daily));
       }
       // Only hashed pool IDs and aggregate costs survive worker restarts.
       cache[pool] = entry;
@@ -171,7 +183,8 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
       // The last costs that matched are too old to show. Say so for this
       // organization instead of passing over it, so it is not reported as
       // missing.
-      throw new Error(name + ": the daily costs do not match the spend yet. It will be tried again by itself.");
+      const { message, status, part, costs } = entry.problem || {};
+      throw message ? Object.assign(new Error(message), { status, part }) : lags(costs);
     }
     const payload = { pool, observed_at: observedAt, name,
       currency: credits.currency.toUpperCase(), balance, grants, month_spend: spend.amount,
@@ -180,22 +193,20 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     payloads.push(payload);
     read.add(pool);
     } catch (error) {
-      failures.push({ name, error });
+      failures.push({ pool, name, error: String(error?.message || error), status: error?.status, part: error?.part,
+        amounts: error?.amounts, currency: error?.currency });
+      first ??= error instanceof Error ? error : new Error(String(error));
     }
   }
   // With no organization read, the whole poll failed. The error still says
-  // which pools this session lists.
-  if (failures.length && !payloads.length) {
-    const error = failures[0].error instanceof Error ? failures[0].error : new Error(String(failures[0].error));
-    error.listed = [...listed];
-    throw error;
-  }
+  // which pools this session lists, and which of them failed.
+  if (first && !payloads.length) throw Object.assign(first, { listed: [...listed], failures });
   if (!shared) {
     for (const pool of Object.keys(cache)) {
       if (!seen.has(pool)) delete cache[pool];
     }
   }
-  return { status: "ok", payloads, listed: [...listed], failures: failures.map(failure => ({ name: failure.name, error: String(failure.error?.message || failure.error) })) };
+  return { status: "ok", payloads, listed: [...listed], failures };
 }
 
 globalThis.readConsole = readConsole;

@@ -96,6 +96,20 @@ func TestUpdateActionFailuresAllowInstallRetry(t *testing.T) {
 	}
 }
 
+// "clawmeter update" replaced the file while this tray kept running.
+func TestUpdateActionRestartsWhenTheFileIsAlreadyNew(t *testing.T) {
+	var a updateAction
+	restarted := ""
+	got, started := a.run(context.Background(), &update.Release{}, updateOperations{
+		ExecutablePath: func() (string, error) { return "/fixture/app", nil },
+		ApplyTo:        func(context.Context, string, string) error { return update.ErrNotNewer },
+		Restart:        func(path string) error { restarted = path; return nil },
+	})
+	if !started || got.Err != nil || !got.Quit || restarted != "/fixture/app" {
+		t.Fatalf("%+v, restarted %q", got, restarted)
+	}
+}
+
 func TestUpdateActionDuplicateClicksAndNonblockingState(t *testing.T) {
 	for _, phase := range []string{"apply", "restart"} {
 		var a updateAction

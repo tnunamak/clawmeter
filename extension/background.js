@@ -2,6 +2,28 @@
 
 importScripts("console.js", "resets.js");
 
+// Clawmeter writes its own value here when it installs the extension. The
+// browser keeps running the worker it loaded, also after a browser restart,
+// while the popup already comes from the new files.
+const build = "source";
+
+// reloadIfReplaced loads the files that a newer Clawmeter wrote, once for
+// each version: if that did not help, the popup says so.
+async function reloadIfReplaced() {
+  try {
+    const response = await fetch(chrome.runtime.getURL("background.js"), { cache: "no-store" });
+    const installed = /^const build = "(\w+)";$/m.exec(await response.text())?.[1];
+    if (!installed || installed === build) return false;
+    const { reloadedFor } = await chrome.storage.local.get("reloadedFor");
+    if (reloadedFor === installed) return false;
+    await chrome.storage.local.set({ reloadedFor: installed });
+    chrome.runtime.reload();
+    return true;
+  } catch {
+    return false; // the folder is being replaced; look again in a minute
+  }
+}
+
 let running = null;
 
 const openAIMatches = ["https://platform.openai.com/*"];
@@ -168,7 +190,20 @@ async function readEverySession(pattern, fallback, read, mainSession = false) {
   return { tabs: tabs.length, unavailable, results };
 }
 
-const message = error => String(error?.message || error);
+// problem is what the popup needs to say why a read failed. The popup turns
+// it into its own words and never shows an error's text.
+const problem = ({ message, error = message, status, part, amounts, currency }) => ({ error: String(error), status, part, amounts, currency });
+
+// failed lists each organization that no session could read, once, although
+// every tab tries it again. key is the field that tells organizations apart.
+function failed(failures, key, read) {
+  const seen = new Set(read);
+  return failures.filter(failure => {
+    const id = failure[key] ?? "name " + failure.name;
+    if (seen.has(id)) return false;
+    return seen.add(id);
+  }).map(failure => ({ name: failure.name, ...problem(failure) }));
+}
 
 // signal sets the toolbar icon from a check's status and the one before it.
 // The icon turns grey while this user's Clawmeter app can't be reached,
@@ -248,7 +283,10 @@ async function check() {
   const getJSON = async url => request(url, {
     method: "GET", credentials: "include", cache: "no-store",
     headers: { Accept: "application/json" },
-  }, async response => ({ status: response.status, body: response.ok ? await response.json() : null }));
+  }, async response => ({ status: response.status, body: response.ok ? await response.json() : null })).catch(error => {
+    // A page instead of data puts a piece of itself in the error's text.
+    throw new Error({ SyntaxError: "Unreadable answer", AbortError: "Timeout" }[error?.name] || "Not reached");
+  });
   // The popup shows this. It lives in session storage, so organization names
   // never reach the disk.
   const status = { at: new Date().toISOString(), delivery: [], claude: null, console: null };
@@ -275,8 +313,11 @@ async function check() {
   const resetsRead = resets.results.filter(result => result.status === "ok");
   // Resets and credits are independent; a failure in one never blocks the other.
   if (resetsRead.length) {
-    status.claude = { state: "ok", unchecked: resets.unavailable, accounts: [...resetsRead.flatMap(result => result.accounts),
-      ...resets.results.filter(result => result.error).map(result => ({ name: "A claude.ai tab", error: message(result.error) }))] };
+    const accounts = resetsRead.flatMap(result => result.accounts || []);
+    const failures = resets.results.flatMap(result => result.error?.failures || []);
+    status.claude = { state: "ok", unchecked: resets.unavailable, accounts: [...accounts.filter(account => !account.error),
+      ...failed([...accounts.filter(account => account.error), ...failures], "organization", resetOrganizations),
+      ...resets.results.filter(result => result.error && !result.error.failures).map(result => ({ name: "A claude.ai tab", ...problem(result.error) }))] };
   } else if (!resets.tabs) {
     status.claude = { state: "no_tab" };
   } else if (resets.results.some(result => result.status === "signed_out")) {
@@ -284,7 +325,7 @@ async function check() {
     // Clawmeter stops Duet work on a stale reading anyway; this says why.
     await send("/v1/duet-bonus", { observed_at: new Date().toISOString(), signed_out: true });
   } else {
-    status.claude = { state: "error", error: message(resets.results[0].error) };
+    status.claude = { state: "error", ...problem(resets.results[0].error) };
   }
   try {
     const stored = await chrome.storage.local.get(["cache", "sessions"]);
@@ -337,10 +378,12 @@ async function check() {
         delete sessions[pool];
       }
     }
-    if (read.length) {
-      status.console = { state: "ok", unchecked: credits.unavailable,
-        failures: [...read.flatMap(result => result.failures),
-          ...credits.results.filter(result => result.error).map(result => ({ name: "A Claude Console tab", error: message(result.error) }))],
+    // The browser's own session is read first, then each tab.
+    const failures = [...failed(credits.results.flatMap(result => result.failures || result.error?.failures || []), "pool", pools.read),
+      ...credits.results.map((result, i) => ({ name: i ? "A Claude Console tab" : "The Claude Console", ...result }))
+        .filter(result => result.error && !result.error.failures).map(({ name, error }) => ({ name, ...problem(error) }))];
+    if (read.length || credits.results.some(result => result.error?.failures)) {
+      status.console = { state: "ok", unchecked: credits.unavailable, failures,
         pools: read.flatMap(result => result.payloads)
           .map(payload => ({ name: payload.name, balance: payload.balance, currency: payload.currency })) };
     } else if (complete && credits.results.every(result => result.status === "signed_out")) {
@@ -353,7 +396,7 @@ async function check() {
     }
   } catch (error) {
     // Failed polls never refresh the receiver's observation time.
-    status.console = { state: "error", error: message(error) };
+    status.console = { state: "error", ...problem(error) };
   } finally {
     let shown = null;
     try {
@@ -376,6 +419,10 @@ async function check() {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.id === chrome.runtime.id && message === "build") {
+    reply(build);
+    return;
+  }
   if (sender.id === chrome.runtime.id && message?.type === "openai-receipt") {
     receiveOpenAI(message.receipt, sender).then(reply, () => reply(false));
     return true;
@@ -394,7 +441,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 });
 
 chrome.alarms.onAlarm.addListener(alarm => {
-  if (alarm.name === "poll") void poll();
+  if (alarm.name !== "poll") return;
+  // A check that is still running is not cut off.
+  if (running) return;
+  void reloadIfReplaced().then(reloading => { if (!reloading) void poll(); });
 });
 // Poll at once on install and browser start, not a minute later.
 chrome.runtime.onInstalled.addListener(() => {

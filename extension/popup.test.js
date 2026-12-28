@@ -179,3 +179,54 @@ test("a refresh the worker answers false shows the failed notice; undefined does
   await button.handlers.click();
   assert.equal(button.sibling.textContent, "");
 });
+
+for (const [worker, answer, shown] of [["the same worker", "aa11", false], ["an older worker", "0099", true], ["a worker that does not know the question", undefined, true]]) {
+  test(`the popup ${shown ? "offers a reload to" : "says nothing about"} ${worker}`, async () => {
+    const { context, text } = popup();
+    let reloads = 0;
+    context.fetch = async () => ({ text: async () => '"use strict";\nconst build = "aa11";\n' });
+    context.chrome.runtime.getURL = path => path;
+    context.chrome.runtime.reload = () => { reloads++; };
+    context.chrome.runtime.sendMessage = async () => answer;
+    const notice = context.document.getElementById("replaced");
+    notice.hidden = true;
+    await context.showIfReplaced();
+    assert.equal(notice.hidden, !shown);
+    if (!shown) return;
+    assert.match(text(notice), /still runs an older version/);
+    notice.children[0].children[0].handlers.click();
+    assert.equal(reloads, 1);
+  });
+}
+
+test("a row that couldn't be read says why and what to do, never an answer's text", () => {
+  const { context, text } = popup();
+  const shown = failure => context.credits({ state: "ok", pools: [], failures: [{ name: "Team", ...failure }] }).map(text).join("\n");
+  const failure = { error: "Claude Console request failed", part: "daily costs" };
+  for (const [input, expected] of [
+    [{ ...failure, status: 401 }, /sign in again.*Sign in/],
+    [{ ...failure, status: 403 }, /doesn't show the daily costs to this sign-in \(error 403\).*open billing/],
+    [{ ...failure, status: 404 }, /no answer for the daily costs \(error 404\).*Open the Claude Console/],
+    [{ ...failure, status: 429 }, /fewer requests.*tries again by itself/],
+    [{ ...failure, status: 503 }, /problem of its own.*error 503.*tries again by itself/],
+    [{ ...failure, status: 418 }, /error 418.*report it/],
+    [{ error: "Claude Console credit data changed format", part: "balance" }, /answer for the balance.*Update Clawmeter/],
+    [{ error: "Team: the daily costs do not match the spend yet. It will be tried again by itself." }, /don't add up.*tries again by itself/],
+    [{ error: "Team: the daily costs do not match the spend yet. It will be tried again by itself.", amounts: [310, 500], currency: "usd" }, /spend yet \(\D*3\.10\D* of \D*5\.00\D*\)/],
+    [{ error: "The parts of the balance do not add up", amounts: [310, 500], currency: "usd" }, /add up to \D*3\.10\D*, but the Claude Console says \D*5\.00\D*\. Update/],
+    [{ error: "Unreadable answer" }, /a page instead of data.*Open the Claude Console/],
+    [{ error: "Tab did not answer" }, /Reload that tab/],
+    [{ error: "Not reached" }, /couldn't be reached.*tries again by itself/],
+    [{ error: "secret-fixture", part: "secret-fixture" }, /doesn't know why.*tries again by itself.*report it/],
+  ]) {
+    const rendered = shown(input);
+    assert.match(rendered, /^Team \| couldn't read \| /);
+    assert.match(rendered, expected);
+    assert.doesNotMatch(rendered, /secret-fixture/);
+  }
+  for (const section of ["credits", "claude"]) {
+    const rendered = context[section]({ state: "error", error: "secret-fixture" }).map(text).join("\n");
+    assert.match(rendered, /couldn't read.*doesn't know why/);
+    assert.doesNotMatch(rendered, /secret-fixture/);
+  }
+});
