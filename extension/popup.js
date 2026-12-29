@@ -55,6 +55,25 @@ function openClaude() {
   return button;
 }
 
+// allowAccess asks Chrome to grant one site, which the account reading needs.
+// Chrome shows its prompt only for a click, so the request is made here, in the
+// handler. A refused or failed request rereads the block, which offers the
+// button again.
+function allowAccess(origin) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Allow access";
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    button.textContent = "Asking…";
+    try {
+      await chrome.permissions.request({ origins: [origin] });
+    } catch {}
+    void loadAccountWarnings();
+  });
+  return button;
+}
+
 const money = (minor, currency) => {
   try {
     return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(minor / 100);
@@ -215,6 +234,30 @@ function render(status) {
     : "";
 }
 
+// Saved-account warnings come from one UI-only reply. A refresh can finish
+// before the opening read, so only the latest reply is shown.
+let freshnessGeneration = 0;
+
+async function loadAccountWarnings() {
+  const block = element("account-warnings");
+  if (!block) return;
+  const generation = ++freshnessGeneration;
+  let reply = null;
+  try {
+    reply = await chrome.runtime.sendMessage("account-freshness");
+  } catch {}
+  if (generation !== freshnessGeneration) return;
+  const origins = reply?.origins ?? {};
+  const result = typeof accountWarnings === "function"
+    ? accountWarnings(reply?.answer ?? null, reply?.siteAccess ?? {})
+    : { state: "unavailable", message: "Couldn't check account numbers.", rows: [] };
+  block.replaceChildren(...(result.state === "unavailable"
+    ? [paragraph(result.message, "warn")]
+    : result.rows.map(row => row.kind === "site_access" && origins[row.source]
+      ? fix(row.text, allowAccess(origins[row.source]))
+      : paragraph(row.text, "warn"))));
+}
+
 let statusGeneration = 0;
 
 async function load() {
@@ -240,6 +283,7 @@ refreshButton.addEventListener("click", async () => {
   } finally {
     button.disabled = false;
     button.textContent = "Refresh";
+    void loadAccountWarnings();
   }
 });
 
@@ -251,6 +295,7 @@ chrome.storage.session.onChanged.addListener(changes => {
 });
 
 void load();
+void loadAccountWarnings();
 
 // showIfReplaced says when the browser still runs the worker of an older
 // Clawmeter. This popup already comes from the new files. A worker from

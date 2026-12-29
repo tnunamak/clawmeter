@@ -6,7 +6,7 @@ const { readFileSync } = require("node:fs");
 const vm = require("node:vm");
 
 // popup loads popup.js against a minimal DOM and returns the rendered text.
-function popup(initialStatus, readStatus = async () => ({ status: initialStatus })) {
+function popup(initialStatus, readStatus = async () => ({ status: initialStatus }), sendMessage = async () => true) {
   const node = tag => ({ tag, children: [], textContent: "", className: "", handlers: {},
     append(...nodes) { this.children.push(...nodes); },
     after(node) { this.sibling = node; },
@@ -17,9 +17,10 @@ function popup(initialStatus, readStatus = async () => ({ status: initialStatus 
   let onStorageChange;
   const context = vm.createContext({
     document: { createElement: node, getElementById: id => (elements[id] ??= node()) },
-    chrome: { storage: { session: { get: readStatus, onChanged: { addListener(listener) { onStorageChange = listener; } } } }, runtime: { sendMessage: async () => true } },
+    chrome: { storage: { session: { get: readStatus, onChanged: { addListener(listener) { onStorageChange = listener; } } } }, runtime: { sendMessage } },
     Intl, Date,
   });
+  vm.runInContext(readFileSync(require.resolve("./account-warnings.js"), "utf8"), context);
   vm.runInContext(readFileSync(require.resolve("./popup.js"), "utf8"), context);
   const text = n => typeof n === "string" ? n : [n.textContent, ...n.children.map(text)].filter(Boolean).join(" | ");
   return { context, text, changeStatus: status => onStorageChange({ status: { newValue: status } }) };
@@ -251,4 +252,129 @@ test("a format refusal adds only the fixed field and problem; a zero-credit orga
   assert.match(shown,/currency: missing/);
   assert.match(shown,/Empty.*no credits/);
   assert.doesNotMatch(render([{...row,field:"PRIVATE_FIELD_987654321",problem:"PRIVATE_PROBLEM"}]),/PRIVATE_FIELD|PRIVATE_PROBLEM/);
+});
+
+const accountFreshnessReply = (accounts, siteAccess = {}, origins = {}) => ({ answer: { accounts }, siteAccess, origins });
+const freshnessAccount = (source, name, age_seconds) => ({ source, name, age_seconds, live: false });
+const settleFreshness = () => new Promise(resolve => setImmediate(resolve));
+
+test("account numbers name missing and old accounts without tab wording", async () => {
+  const { context, text } = popup(undefined, undefined, async message => message === "account-freshness"
+    ? accountFreshnessReply([
+      freshnessAccount("api_credits", "Example team", null),
+      freshnessAccount("resets", "Example person", 301),
+      freshnessAccount("openai", "Fresh example", 300),
+    ]) : true);
+  await settleFreshness();
+  const block = context.document.getElementById("account-warnings");
+  assert.equal(block.children.length, 2);
+  assert.equal(text(block.children[0]), "Example team: numbers are missing.");
+  assert.equal(text(block.children[1]), "Example person: numbers are old.");
+  assert.doesNotMatch(text(block), /\btabs?\b/i);
+  assert.equal(block.children[0].className, "warn");
+});
+
+test("unavailable account numbers show one line for absent and failed replies", async () => {
+  for (const answer of [null, undefined, { answer: null }, new Error("synthetic worker failure")]) {
+    const { context, text } = popup(undefined, undefined, async message => {
+      if (message !== "account-freshness") return true;
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
+    await settleFreshness();
+    const block = context.document.getElementById("account-warnings");
+    assert.equal(block.children.length, 1);
+    assert.equal(text(block.children[0]), "Couldn't check account numbers.");
+    assert.equal(block.children[0].className, "warn");
+  }
+});
+
+test("site access text only names known denied sources with accounts", async () => {
+  const { context, text } = popup(undefined, undefined, async message => message === "account-freshness"
+    ? accountFreshnessReply([
+      freshnessAccount("api_credits", "Example team", 0),
+      freshnessAccount("api_credits", "Example other", 0),
+      freshnessAccount("resets", "Example person", 0),
+    ], { api_credits: "denied", resets: "unknown", openai: "denied" }) : true);
+  await settleFreshness();
+  const block = context.document.getElementById("account-warnings");
+  assert.equal(block.children.length, 1);
+  assert.match(text(block), /Claude Console: site access is unavailable/);
+  assert.doesNotMatch(text(block), /OpenAI|\btabs?\b/i);
+});
+
+test("a denied site gets one button that asks Chrome for that site, then rereads", async () => {
+  const requests = [];
+  const whileAsking = [];
+  let reads = 0;
+  const { context, text } = popup(undefined, undefined, async message => {
+    if (message !== "account-freshness") return true;
+    reads++;
+    return accountFreshnessReply([freshnessAccount("api_credits", "Example team", 0)],
+      { api_credits: "denied" }, { api_credits: "https://platform.claude.com/*" });
+  });
+  context.chrome.permissions = { request: async request => {
+    whileAsking.push({ disabled: button.disabled, text: button.textContent });
+    requests.push(request);
+    return true;
+  } };
+  await settleFreshness();
+  const block = context.document.getElementById("account-warnings");
+  const button = block.children[0].children.at(-1);
+  assert.equal(button.tag, "button");
+  assert.equal(button.textContent, "Allow access");
+  assert.match(text(block), /Claude Console: site access is unavailable\./);
+  await button.handlers.click();
+  await settleFreshness();
+  assert.deepEqual(JSON.parse(JSON.stringify(requests)), [{ origins: ["https://platform.claude.com/*"] }]);
+  assert.deepEqual(whileAsking, [{ disabled: true, text: "Asking…" }]);
+  assert.equal(reads, 2);
+});
+
+test("a site request that is refused or fails still rereads the numbers and offers the button again", async () => {
+  let reads = 0;
+  const { context } = popup(undefined, undefined, async message => {
+    if (message !== "account-freshness") return true;
+    reads++;
+    return accountFreshnessReply([freshnessAccount("openai", "Example org", 0)],
+      { openai: "denied" }, { openai: "https://platform.openai.com/*" });
+  });
+  context.chrome.permissions = { request: async () => { throw new Error("synthetic refusal"); } };
+  await settleFreshness();
+  const block = context.document.getElementById("account-warnings");
+  await block.children[0].children.at(-1).handlers.click();
+  await settleFreshness();
+  const again = block.children[0].children.at(-1);
+  assert.equal(reads, 2);
+  assert.equal(again.textContent, "Allow access");
+  assert.ok(!again.disabled);
+});
+
+test("fresh accounts with granted or unknown access show no warnings", async () => {
+  const { context } = popup(undefined, undefined, async message => message === "account-freshness"
+    ? accountFreshnessReply([
+      freshnessAccount("api_credits", "Example team", 0),
+      freshnessAccount("resets", "Example person", 300),
+    ], { api_credits: "granted", resets: "unknown", openai: "denied" }) : true);
+  await settleFreshness();
+  assert.equal(context.document.getElementById("account-warnings").children.length, 0);
+});
+
+test("Refresh rereads account numbers and a late initial reply cannot replace the newer block", async () => {
+  let resolveInitial;
+  const opening = new Promise(resolve => { resolveInitial = resolve; });
+  let reads = 0;
+  const { context, text } = popup(undefined, undefined, async message => {
+    if (message !== "account-freshness") return true;
+    if (++reads === 1) return opening;
+    return accountFreshnessReply([freshnessAccount("resets", "New example", 301)]);
+  });
+  await context.document.getElementById("refresh").handlers.click();
+  await settleFreshness();
+  const block = context.document.getElementById("account-warnings");
+  assert.equal(reads, 2);
+  assert.equal(text(block), "New example: numbers are old.");
+  resolveInitial(accountFreshnessReply([freshnessAccount("resets", "Old example", null)]));
+  await settleFreshness();
+  assert.equal(text(block), "New example: numbers are old.");
 });
