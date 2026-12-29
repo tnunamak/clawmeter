@@ -20,3 +20,15 @@ func TestRootIsSentToTheDesktopUserOnMacAndLinux(t *testing.T) {
 		}
 	}
 }
+
+func TestRootWithoutOwnEntryGetsUninstallGuidanceOnLinux(t *testing.T) {
+	for _, goos := range []string{"linux", "darwin"} {
+		err := userError("--uninstall", goos, 0)
+		if err == nil || !strings.Contains(err.Error(), "tray --uninstall as the logged-in desktop user") || !strings.Contains(err.Error(), "without sudo") {
+			t.Fatalf("%s root uninstall guidance: %v", goos, err)
+		}
+		if err := userError("--uninstall", goos, 1000); err != nil {
+			t.Fatalf("%s desktop user refused: %v", goos, err)
+		}
+	}
+}

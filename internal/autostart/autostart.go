@@ -34,8 +34,12 @@ func Install() error {
 
 // A launch agent belongs to the desktop login, not root's home directory.
 func userError(option, goos string, uid int) error {
-	if uid == 0 && (goos == "darwin" || (goos == "linux" && option == "--install")) {
-		return errors.New("run clawmeter tray " + option + " as the logged-in desktop user, without sudo")
+	if uid == 0 && (goos == "darwin" || goos == "linux") {
+		message := "run clawmeter tray " + option + " as the logged-in desktop user, without sudo"
+		if option == "--uninstall" {
+			message = "no login entry was found for root; " + message
+		}
+		return errors.New(message)
 	}
 	return nil
 }

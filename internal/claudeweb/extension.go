@@ -329,6 +329,9 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 				observedAt, err := extensionObservedAt(*payload.ObservedAt, now)
 				if err != nil {
 					w.Header().Set("Clawmeter-Reading", "failed")
+					if at, parseErr := time.Parse(time.RFC3339Nano, *payload.ObservedAt); parseErr == nil && !at.IsZero() {
+						w.Header().Set("Clawmeter-Reading", "clock")
+					}
 					http.Error(w, "invalid status", http.StatusBadRequest)
 					return
 				}
@@ -385,6 +388,9 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 			}
 			observedAt, err := extensionObservedAt(payload.ObservedAt, now)
 			if err != nil {
+				if at, parseErr := time.Parse(time.RFC3339Nano, payload.ObservedAt); parseErr == nil && !at.IsZero() {
+					w.Header().Set("Clawmeter-Reading", "clock")
+				}
 				http.Error(w, msgConsoleUnreadable, http.StatusBadRequest)
 				return
 			}

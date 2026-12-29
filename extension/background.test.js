@@ -1433,3 +1433,10 @@ test("newest unread field wins across sessions and in the local diagnostic", asy
   assert.equal(w.sessions.at(-1).status.console.failures[0].field,"amount");
   assert.equal(posts.find(p=>p.status==="unread").failures[0].field,"amount");
 });
+
+test("a clock-skew refusal is not an old receiver or save failure", async () => {
+  const w = worker(async () => ({status:"ok", payloads:[], listed:[], failures:[]}),
+    async () => ({ok:false, status:400, headers:new Headers({"Clawmeter-Reading":"clock"})}));
+  assert.equal(await vm.runInContext('post("/v1/api-credits", {}, true)', w.context), "clock");
+  assert.match(vm.runInContext('signal({delivery:["clock"]}, {refusals:2}).problem', w.context), /check your computer clock/i);
+});

@@ -428,8 +428,8 @@ func trayCmd(args []string) int {
 			fmt.Fprintf(os.Stderr, "clawmeter: %v\n", err)
 			return 1
 		}
-		if runtime.GOOS == "darwin" && os.Getuid() == 0 {
-			fmt.Println("clawmeter autostart removed for root; the desktop user's entry was not touched")
+		if (runtime.GOOS == "darwin" || runtime.GOOS == "linux") && os.Getuid() == 0 {
+			fmt.Println("clawmeter autostart removed for root; the desktop user's entry was not touched. Run clawmeter tray --uninstall as that user, without sudo.")
 		} else {
 			fmt.Println("clawmeter autostart removed")
 		}

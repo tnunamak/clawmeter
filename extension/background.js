@@ -134,6 +134,7 @@ async function post(path, body, allowUnsupported = false) {
   }
   if (response.ok) return response.headers.get("Clawmeter-Reading") === "ignored" ? "ignored" : "saved";
   if (response.status === 401) return "foreign";
+  if (response.headers.get("Clawmeter-Reading") === "clock") return "clock";
   if (response.headers.get("Clawmeter-Reading") === "failed") return "failed";
   if (allowUnsupported && response.status === 400) return "unsupported";
   return response.status >= 500 ? "failed" : "rejected";
@@ -226,7 +227,7 @@ const knownErrors = new Set(["Redirected", "Unreadable answer", "Timeout", "Not 
 // Only these literal parser diagnostics may leave the parser; no provider text.
 const diagnosticFields = {
   organizations: ["organizations", "id", "capabilities"],
-  balance: ["balance", "amount", "amount_without_scoped_credits", "currency", "balance.credits: exponent", "computed balance",
+  balance: ["balance", "amount", "amount_without_scoped_credits", "currency", "balance.credits: exponent", "balance.credits: amount_minor", "computed balance",
     ...["tranches", "promo_tranches"].flatMap(list => [list, ...["granted_amount_minor_units", "remaining_amount_minor_units", "granted_at", "expires_at"].map(field => list + ": " + field)])],
   spend: ["amount", "resets_at"],
   workspaces: ["workspaces"],
@@ -274,7 +275,7 @@ function failed(failures, key, read) {
 function signal(status, previous) {
   if (status.delivery.length) {
     status.off = ["foreign", "unreachable"].find(kind => status.delivery.includes(kind)) || "";
-    status.refused = ["rejected", "failed"].find(kind => status.delivery.includes(kind));
+    status.refused = ["rejected", "failed", "clock"].find(kind => status.delivery.includes(kind));
     status.refusals = status.refused ? (previous?.refusals || 0) + 1 : 0;
   } else {
     status.off = previous?.off || "";
@@ -283,7 +284,8 @@ function signal(status, previous) {
   }
   if (status.off) return { off: true, problem: offProblem(status.off) };
   if (status.refusals < 3) return { off: false, problem: "" };
-  return { off: false, problem: status.refused === "failed" ? "The Clawmeter app couldn't save readings"
+  return { off: false, problem: status.refused === "clock" ? "Check your computer clock; Clawmeter couldn't use a reading time"
+    : status.refused === "failed" ? "The Clawmeter app couldn't save readings"
     : "Update the Clawmeter app; it can't read this browser's readings" };
 }
 
