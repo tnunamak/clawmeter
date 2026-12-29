@@ -520,6 +520,38 @@ async function check() {
   }
 }
 
+// The popup reads account freshness through this worker, which holds the
+// pairing token. The popup gets only the app's answer, what Chrome says about
+// each account source's site, and the origin to ask Chrome for.
+const accountOrigins = Object.freeze({
+  api_credits: "https://platform.claude.com/*",
+  resets: "https://claude.ai/*",
+  openai: "https://platform.openai.com/*",
+});
+
+async function accountFreshness() {
+  const token = await pairingToken();
+  let answer = null;
+  try {
+    const response = await request("http://127.0.0.1:17344/v1/account-freshness", {
+      method: "GET", credentials: "omit",
+      headers: token ? { "Clawmeter-Token": token } : {},
+    });
+    if (response.ok) answer = await response.json();
+  } catch {
+    answer = null;
+  }
+  const siteAccess = {};
+  for (const [source, origin] of Object.entries(accountOrigins)) {
+    try {
+      siteAccess[source] = (await chrome.permissions.contains({ origins: [origin] })) ? "granted" : "denied";
+    } catch {
+      siteAccess[source] = "unknown";
+    }
+  }
+  return { answer, siteAccess, origins: accountOrigins };
+}
+
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (sender.id === chrome.runtime.id && message === "build") {
     reply(build);
@@ -535,6 +567,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       await chrome.tabs.create({ url: "https://platform.openai.com/settings/organization/billing/overview" });
       return true;
     }).then(reply, () => reply(false));
+    return true;
+  }
+  if (sender.id === chrome.runtime.id && message === "account-freshness") {
+    accountFreshness().then(reply, () => reply(null));
     return true;
   }
   if (sender.id !== chrome.runtime.id || (message !== "poll" && message !== "open-claude")) return;
