@@ -21,6 +21,7 @@ const UsageURL = claudeOrigin + "/settings/usage"
 const (
 	msgUnreadable = "Claude sent reset data Clawmeter can't read. Nothing was saved."
 	msgSaveFailed = "Couldn't save the result."
+	msgReadFailed = "Couldn't read the saved readings."
 )
 
 func validResetCreditsTarget(target string) bool {

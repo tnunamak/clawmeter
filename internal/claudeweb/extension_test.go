@@ -481,3 +481,162 @@ func TestExtensionStoresTheNextCreditDate(t *testing.T) {
 		})
 	}
 }
+
+func TestExtensionAccountFreshness(t *testing.T) {
+	isolateUserCache(t)
+	accounts := []Account{
+		{Key: "claude", Label: "Account B"},
+		{Key: "claude:odl", Label: ""},
+	}
+	folder := strings.Repeat("a", 64)
+	handler := ExtensionHandler(func() []Account { return accounts }, nil,
+		func() (string, error) { return folder, nil })
+	get := func(method, host, origin, token string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(method, "http://"+extensionAddress+"/v1/account-freshness", nil)
+		request.Host = host
+		request.Header.Set("Origin", origin)
+		if token != "" {
+			request.Header.Set("Clawmeter-Token", token)
+		}
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+	for _, tc := range []struct {
+		name, method, host, origin string
+		want                       int
+	}{
+		{"host", "GET", "localhost:17344", ExtensionOrigins[0], http.StatusForbidden},
+		{"origin", "GET", extensionAddress, "https://platform.claude.com", http.StatusForbidden},
+		{"method", "POST", extensionAddress, ExtensionOrigins[0], http.StatusMethodNotAllowed},
+		{"preflight", "OPTIONS", extensionAddress, ExtensionOrigins[0], http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := get(tc.method, tc.host, tc.origin, folder); got.Code != tc.want {
+				t.Fatalf("status = %d, want %d: %s", got.Code, tc.want, got.Body.String())
+			}
+		})
+	}
+	if got := get("OPTIONS", extensionAddress, ExtensionOrigins[0], ""); !strings.Contains(got.Header().Get("Access-Control-Allow-Headers"), "Clawmeter-Token") {
+		t.Fatalf("preflight allows %q", got.Header().Get("Access-Control-Allow-Headers"))
+	}
+	if got := get("GET", extensionAddress, ExtensionOrigins[0], strings.Repeat("0", 64)); got.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong token = %d", got.Code)
+	}
+
+	now := time.Now()
+	if err := WriteAPICreditPool(APICreditPool{
+		Pool: poolHash("org-a"), Name: "Organization A", Currency: "USD",
+		Balance: 100, MonthResetsAt: now.Add(24 * time.Hour), ObservedAt: now.Add(-120 * time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// A retired pool is not a reading and is not named, as in status.
+	if err := retireAPICreditPool(poolHash("org-retired"), now); err != nil {
+		t.Fatal(err)
+	}
+	// A summary observed in the future, as after the clock was set back,
+	// is age 0, and a blank label still names the account.
+	if err := WriteSummary(GrantSummary{
+		Credits: []time.Time{now.Add(24 * time.Hour)}, ObservedAt: now.Add(time.Minute),
+		ResetCreditsTarget: "claude:odl", MatchSalt: "salt", MatchHash: "hash",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	openAIDir := filepath.Join(cache, "clawmeter", "openai-api-credits")
+	if err := os.MkdirAll(openAIDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeSnapshot := func(pool string, snapshot map[string]any) {
+		raw, err := json.Marshal(snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(openAIDir, pool+".json"), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeSnapshot(poolHash("org-c"), map[string]any{
+		"pool": poolHash("org-c"), "name": "Organization C",
+		"credits": map[string]any{"currency": "USD", "balance": 100, "grants": []any{},
+			"observed_at": now.Add(-3600 * time.Second).UTC().Format(time.RFC3339Nano)},
+	})
+	// A link alone is not a balance, so its age is null.
+	writeSnapshot(poolHash("org-d"), map[string]any{
+		"pool": poolHash("org-d"), "name": "Organization D",
+		"link": map[string]any{"state": "unlinked", "observed_at": now.UTC().Format(time.RFC3339Nano)},
+	})
+
+	got := get("GET", extensionAddress, ExtensionOrigins[0], folder)
+	if got.Code != http.StatusOK {
+		t.Fatalf("freshness = %d: %s", got.Code, got.Body.String())
+	}
+	if got.Header().Get("Content-Type") != "application/json" || got.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("headers = %q, %q", got.Header().Get("Content-Type"), got.Header().Get("Cache-Control"))
+	}
+	want := `{"accounts":[{"source":"api_credits","name":"Organization A","age_seconds":120,"live":true},{"source":"resets","name":"Account B","age_seconds":null,"live":false},{"source":"resets","name":"Claude account","age_seconds":0,"live":true},{"source":"openai","name":"Organization C","age_seconds":3600,"live":false},{"source":"openai","name":"Organization D","age_seconds":null,"live":false}]}`
+	if got.Body.String() != want {
+		t.Fatalf("body = %s\nwant %s", got.Body.String(), want)
+	}
+	// The paired reading above makes a token required from then on, as on
+	// the POST routes.
+	if got := get("GET", extensionAddress, ExtensionOrigins[0], ""); got.Code != http.StatusUnauthorized {
+		t.Fatalf("missing token = %d", got.Code)
+	}
+}
+
+func TestExtensionAccountFreshnessEmptyAndFailedRead(t *testing.T) {
+	isolateUserCache(t)
+	handler := ExtensionHandler(nil, nil, noToken)
+	got := extensionRequest(handler, "GET", "/v1/account-freshness", extensionAddress, ExtensionOrigins[0], "")
+	if got.Code != http.StatusOK || got.Body.String() != `{"accounts":[]}` {
+		t.Fatalf("empty freshness = %d %s", got.Code, got.Body.String())
+	}
+	// The question writes nothing: the OpenAI store is still not created.
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, "clawmeter", "openai-api-credits")); !os.IsNotExist(err) {
+		t.Fatalf("freshness created the OpenAI store: %v", err)
+	}
+
+	accounts := []Account{{Key: "claude", Label: "Account B"}}
+	handler = ExtensionHandler(func() []Account { return accounts }, nil, noToken)
+	path, err := summaryPathFor("claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got = extensionRequest(handler, "GET", "/v1/account-freshness", extensionAddress, ExtensionOrigins[0], "")
+	if got.Code != http.StatusInternalServerError || strings.Contains(got.Body.String(), "accounts") {
+		t.Fatalf("failed read = %d %s, want 500 with no list", got.Code, got.Body.String())
+	}
+}
+
+func TestFreshnessEntryNamesBlankAccounts(t *testing.T) {
+	now := time.Now()
+	for source, want := range map[string]string{
+		"api_credits": "Claude Console organization",
+		"resets":      "Claude account",
+		"openai":      "OpenAI organization",
+	} {
+		fallback := map[string]string{
+			"api_credits": "Claude Console organization",
+			"resets":      "Claude account",
+			"openai":      "OpenAI organization",
+		}[source]
+		if entry := freshnessEntry(source, "", fallback, nil, now); entry.Name != want || entry.AgeSeconds != nil || entry.Live {
+			t.Fatalf("%s blank name = %+v, want name %q, null age, not live", source, entry, want)
+		}
+	}
+}
