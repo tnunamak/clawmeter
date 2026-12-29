@@ -173,6 +173,22 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 			http.Error(w, "not allowed", http.StatusForbidden)
 			return
 		}
+		if r.URL.Path == "/v1/account-freshness" {
+			if !admit(w, r, http.MethodGet, ExtensionOrigins...) {
+				return
+			}
+			if paired, err := checkPairing(r.Header.Get("Clawmeter-Token"), token); err != nil {
+				http.Error(w, msgSaveFailed, http.StatusInternalServerError)
+				return
+			} else if !paired {
+				http.Error(w, "this extension is paired with another user's Clawmeter", http.StatusUnauthorized)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			serveAccountFreshness(w, accounts, openAIStore, time.Now())
+			return
+		}
 		if !admit(w, r, http.MethodPost, ExtensionOrigins...) {
 			return
 		}
@@ -432,6 +448,103 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 			saved(result)
 		}
 	})
+}
+
+// accountFreshness is one account the popup may need to name because its
+// numbers are old or missing. It carries no balance and no organization ID:
+// only where the reading came from, the name the popup already shows for the
+// account, and how old the reading is. AgeSeconds is null when there is no
+// reading yet.
+type accountFreshness struct {
+	Source     string `json:"source"`
+	Name       string `json:"name"`
+	AgeSeconds *int64 `json:"age_seconds"`
+	Live       bool   `json:"live"`
+}
+
+func freshnessEntry(source, name, fallback string, observed *time.Time, now time.Time) accountFreshness {
+	if name == "" {
+		name = fallback
+	}
+	entry := accountFreshness{Source: source, Name: name}
+	if observed != nil {
+		age := int64(now.Sub(*observed) / time.Second)
+		if age < 0 {
+			age = 0
+		}
+		entry.AgeSeconds = &age
+		entry.Live = age <= 300
+	}
+	return entry
+}
+
+// gatherAccountFreshness reads every saved reading the popup names. A retired
+// pool, a local account with no summary yet and an OpenAI store that was never
+// created are missing readings, not failures. Any saved reading that cannot be
+// read fails the whole answer, so the popup never sees a partial list. Nothing
+// here writes.
+func gatherAccountFreshness(accounts func() []Account, openAIStore *openaicredits.Store, now time.Time) ([]accountFreshness, error) {
+	entries := make([]accountFreshness, 0)
+	pools, err := apiCreditInventory()
+	if err != nil {
+		return nil, err
+	}
+	for _, pool := range pools {
+		entries = append(entries, freshnessEntry("api_credits", pool.Name, "Claude Console organization", &pool.ObservedAt, now))
+	}
+	if accounts != nil {
+		for _, account := range accounts() {
+			summary, err := ReadSummaryFor(account.Key)
+			if errors.Is(err, os.ErrNotExist) {
+				entries = append(entries, freshnessEntry("resets", account.Label, "Claude account", nil, now))
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, freshnessEntry("resets", account.Label, "Claude account", &summary.ObservedAt, now))
+		}
+	}
+	store := openAIStore
+	if store == nil {
+		// Read the store the way openaiapi.read() does, without creating
+		// it: a store that was never created holds no snapshots.
+		base, err := os.UserCacheDir()
+		if err != nil {
+			return nil, err
+		}
+		store = &openaicredits.Store{Dir: filepath.Join(base, "clawmeter", "openai-api-credits")}
+	}
+	snapshots, err := store.Inventory()
+	if err != nil {
+		return nil, err
+	}
+	for _, snapshot := range snapshots {
+		var observed *time.Time
+		if snapshot.Credits != nil {
+			observed = &snapshot.Credits.ObservedAt
+		}
+		entries = append(entries, freshnessEntry("openai", snapshot.Name, "OpenAI organization", observed, now))
+	}
+	return entries, nil
+}
+
+func serveAccountFreshness(w http.ResponseWriter, accounts func() []Account, openAIStore *openaicredits.Store, now time.Time) {
+	entries, err := gatherAccountFreshness(accounts, openAIStore, now)
+	if err != nil {
+		http.Error(w, msgReadFailed, http.StatusInternalServerError)
+		return
+	}
+	body, err := json.Marshal(struct {
+		Accounts []accountFreshness `json:"accounts"`
+	}{entries})
+	if err != nil {
+		http.Error(w, msgReadFailed, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(body)
 }
 
 // The reading is already durably saved. Flush the response before notifying

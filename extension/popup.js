@@ -41,7 +41,7 @@ function fix(text, action, className = "warn") {
 function openClaude() {
   const button = document.createElement("button");
   button.type = "button";
-  button.textContent = "Open a pinned tab";
+  button.textContent = "Open Claude";
   button.addEventListener("click", async () => {
     button.disabled = true;
     button.textContent = "Opening…";
@@ -49,8 +49,27 @@ function openClaude() {
       if (await chrome.runtime.sendMessage("open-claude") === false) throw new Error("the worker could not open a pinned tab");
     } catch {
       button.disabled = false;
-      button.textContent = "Couldn't open a pinned tab. Try again.";
+      button.textContent = "Couldn't open Claude. Try again.";
     }
+  });
+  return button;
+}
+
+// allowAccess asks Chrome to grant one site, which the account reading needs.
+// Chrome shows its prompt only for a click, so the request is made here, in the
+// handler. A refused or failed request rereads the block, which offers the
+// button again.
+function allowAccess(origin) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = "Allow access";
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    button.textContent = "Asking…";
+    try {
+      await chrome.permissions.request({ origins: [origin] });
+    } catch {}
+    void loadAccountWarnings();
   });
   return button;
 }
@@ -76,11 +95,9 @@ function connection(status) {
   return { text: "Sending to Clawmeter", tone: "ok" };
 }
 
-// unchecked says that some tabs were asleep or did not answer, so accounts
-// signed in only there are missing from this reading.
+// An incomplete reading is not evidence that an account is absent.
 function unchecked(status) {
-  const count = status.unchecked || 0;
-  return count ? [paragraph(`${count} tab${count === 1 ? "" : "s"} didn't answer; accounts signed in only there aren't shown. Open ${count === 1 ? "it" : "them"} to include ${count === 1 ? "it" : "them"}.`, "warn")] : [];
+  return status.unchecked ? [paragraph("Some account numbers couldn't be checked. Visit the site to refresh them.", "warn")] : [];
 }
 
 // untracked tells how to add accounts that Clawmeter does not track.
@@ -118,7 +135,7 @@ function why(site, { error = "", status, part, amounts, currency }) {
   if (Number.isInteger(status)) return [`${capital(site.name)} refused ${what} (error ${status}). ${retry} If this lasts for hours,`, report()];
   if (error === "Redirected") return [`${capital(site.name)} sent Clawmeter to another page. You may have to sign in again.`, open()];
   if (error === "Unreadable answer") return [`${capital(site.name)} sent a page instead of data. It may want something from you.`, open()];
-  if (error === "Tab did not answer") return ["Its tab didn't answer. Reload that tab, or open a new one.", open()];
+  if (error === "Tab did not answer") return ["Clawmeter couldn't check the latest numbers. Visit the site to refresh them.", open()];
   if (error === "Timeout" || error === "Not reached") return [`${capital(site.name)} couldn't be reached. ${retry} If this lasts,`, link("open it yourself", site.home)];
   return [`Clawmeter doesn't know why. ${retry} If this lasts for hours,`, report()];
 }
@@ -176,7 +193,7 @@ function claude(status) {
         : row(account.name, resetText(account))),
         ...unchecked(status), ...untracked(status.accounts)];
     case "no_tab":
-      return [fix("Resets are read while a claude.ai tab is open.", openClaude(), "muted")];
+      return [fix("Visit claude.ai to refresh account numbers.", openClaude(), "muted")];
     case "signed_out":
       return [fix("Signed out of claude.ai.", link("Sign in", "https://claude.ai/login"))];
     default:
@@ -217,6 +234,30 @@ function render(status) {
     : "";
 }
 
+// Saved-account warnings come from one UI-only reply. A refresh can finish
+// before the opening read, so only the latest reply is shown.
+let freshnessGeneration = 0;
+
+async function loadAccountWarnings() {
+  const block = element("account-warnings");
+  if (!block) return;
+  const generation = ++freshnessGeneration;
+  let reply = null;
+  try {
+    reply = await chrome.runtime.sendMessage("account-freshness");
+  } catch {}
+  if (generation !== freshnessGeneration) return;
+  const origins = reply?.origins ?? {};
+  const result = typeof accountWarnings === "function"
+    ? accountWarnings(reply?.answer ?? null, reply?.siteAccess ?? {})
+    : { state: "unavailable", message: "Couldn't check account numbers.", rows: [] };
+  block.replaceChildren(...(result.state === "unavailable"
+    ? [paragraph(result.message, "warn")]
+    : result.rows.map(row => row.kind === "site_access" && origins[row.source]
+      ? fix(row.text, allowAccess(origins[row.source]))
+      : paragraph(row.text, "warn"))));
+}
+
 let statusGeneration = 0;
 
 async function load() {
@@ -242,6 +283,7 @@ refreshButton.addEventListener("click", async () => {
   } finally {
     button.disabled = false;
     button.textContent = "Refresh";
+    void loadAccountWarnings();
   }
 });
 
@@ -253,6 +295,7 @@ chrome.storage.session.onChanged.addListener(changes => {
 });
 
 void load();
+void loadAccountWarnings();
 
 // showIfReplaced says when the browser still runs the worker of an older
 // Clawmeter. This popup already comes from the new files. A worker from

@@ -1446,3 +1446,40 @@ test("a clock refusal takes priority over a generic rejection", async () => {
   assert.equal(await vm.runInContext('post("/v1/status", {}, true)', w.context), "rejected");
   assert.match(vm.runInContext('signal({delivery:["rejected", "clock"]}, {refusals:2}).problem', w.context), /check your computer clock/i);
 });
+
+test("account freshness is read with the pairing token, and the popup gets site access without it", async () => {
+  const requests = [];
+  const w = worker(async () => ({ status: "signed_out", payloads: [] }), async (url, options) => {
+    if (url === "chrome-extension://self/pairing.json") return { json: async () => ({ token: "paired" }) };
+    requests.push({ url, options });
+    return { ok: true, status: 200, json: async () => ({ accounts: [{ source: "openai", name: "Org", age_seconds: null, live: false }] }) };
+  });
+  w.context.chrome.permissions = { contains: async ({ origins: [origin] }) => origin !== "https://platform.openai.com/*" };
+  let replied;
+  assert.equal(w.listeners.message("account-freshness", { id: "self" }, value => { replied = value; }), true);
+  await tick(); await tick();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "http://127.0.0.1:17344/v1/account-freshness");
+  assert.equal(requests[0].options.method, "GET");
+  assert.equal(requests[0].options.headers["Clawmeter-Token"], "paired");
+  assert.deepEqual(JSON.parse(JSON.stringify(replied)), {
+    answer: { accounts: [{ source: "openai", name: "Org", age_seconds: null, live: false }] },
+    siteAccess: { api_credits: "granted", resets: "granted", openai: "denied" },
+    origins: { api_credits: "https://platform.claude.com/*", resets: "https://claude.ai/*", openai: "https://platform.openai.com/*" },
+  });
+  assert.equal(w.listeners.message("account-freshness", { id: "other" }, () => {}), undefined);
+});
+
+test("account freshness is unavailable when the app is not running, and unknown site access is not denied", async () => {
+  const w = worker(async () => ({ status: "signed_out", payloads: [] }), async url => {
+    if (url === "chrome-extension://self/pairing.json") return { json: async () => ({ token: "paired" }) };
+    throw new Error("Not running");
+  });
+  w.context.chrome.permissions = { contains: async () => { throw new Error("unavailable"); } };
+  let replied;
+  assert.equal(w.listeners.message("account-freshness", { id: "self" }, value => { replied = value; }), true);
+  await tick(); await tick();
+  const sent = JSON.parse(JSON.stringify(replied));
+  assert.equal(sent.answer, null);
+  assert.deepEqual(sent.siteAccess, { api_credits: "unknown", resets: "unknown", openai: "unknown" });
+});
