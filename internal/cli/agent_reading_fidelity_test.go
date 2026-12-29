@@ -42,3 +42,36 @@ func TestAgentAndJSONDistinguishNoReadingFromNoLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestJSONExplainsExpiredWithoutErrorAndFutureWindow(t *testing.T) {
+	at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	out := &MultiProviderOutput{Providers: []ProviderFormatter{
+		{Name: "alpha", DisplayName: "Alpha", ExplicitlyEnabled: true, Data: &provider.UsageData{
+			Provider: "alpha", IsExpired: true, FetchedAt: at,
+		}},
+		{Name: "beta", DisplayName: "Beta", ExplicitlyEnabled: true, Data: &provider.UsageData{
+			Provider: "beta", FetchedAt: at,
+			Windows: []provider.UsageWindow{
+				{Name: "5h", Utilization: 20, ResetsAt: at.Add(4 * time.Hour), Length: 5 * time.Hour, ObservedAt: at.Add(time.Hour)},
+			},
+		}},
+	}}
+	raw, err := out.JSON(nil, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	expired := jpath(t, doc, "providers", "alpha", "view", "reading").(map[string]any)
+	if expired["state"] != "expired" || expired["reason"] != "login expired" {
+		t.Errorf("expired reading = %v", expired)
+	}
+	beta := jpath(t, doc, "providers", "beta", "view", "reading").(map[string]any)
+	w := jpath(t, doc, "providers", "beta", "view", "windows", 0, "reading").(map[string]any)
+	if beta["state"] != "fresh" || w["state"] != "stale" || w["reason"] != "observation time in future" ||
+		w["observed_at"] != at.Add(time.Hour).Format(time.RFC3339) {
+		t.Errorf("account=%v window=%v", beta, w)
+	}
+}

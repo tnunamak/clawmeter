@@ -265,6 +265,15 @@ func (v outputView) agentQuotaSummaries() []string {
 	return out
 }
 
+// readingReason is shared by the two machine surfaces; an expired state is
+// informative even when the provider supplied no error text.
+func readingReason(reading view.Reading) string {
+	if reading.Reason == "" && reading.State == view.ReadingExpired {
+		return "login expired"
+	}
+	return reading.Reason
+}
+
 // agentUnavailable names the accounts that have no quota to list: the reading
 // failed, the login expired, an enabled source has no reading yet, or the
 // reading reported no usage at all.
@@ -289,10 +298,7 @@ func (v outputView) agentUnavailable() []string {
 			continue
 		}
 		fields := "state=" + string(acct.Reading.State)
-		reason := acct.Reading.Reason
-		if reason == "" && acct.Reading.State == view.ReadingExpired {
-			reason = "login expired"
-		}
+		reason := readingReason(acct.Reading)
 		if reason != "" {
 			fields += fmt.Sprintf(",reason=%q", reason)
 		}
@@ -382,8 +388,8 @@ type JSONViewWindow struct {
 	Exhaustion JSONViewExhaustion `json:"exhaustion"`
 	Reset      JSONViewReset      `json:"reset"`
 	Shown      bool               `json:"shown"`
-	// Reading is present only when this window is older than its account's fresh
-	// reading and no longer current. Added in v1.
+	// Reading is present when this window is not current despite a fresh
+	// account reading. Added in v1.
 	Reading *JSONViewReading `json:"reading,omitempty"`
 }
 
@@ -441,7 +447,7 @@ func (v outputView) jsonAccount(key string) *JSONAccountView {
 		shown[name] = true
 	}
 	out := &JSONAccountView{
-		Reading:           JSONViewReading{State: string(acct.Reading.State), Reason: acct.Reading.Reason},
+		Reading:           JSONViewReading{State: string(acct.Reading.State), Reason: readingReason(acct.Reading)},
 		Windows:           make([]JSONViewWindow, 0, len(acct.Windows)),
 		CreditGrants:      acct.CreditGrants,
 		CreditBenefits:    acct.CreditBenefits,
@@ -464,6 +470,14 @@ func (v outputView) jsonAccount(key string) *JSONAccountView {
 			window.Reading = &JSONViewReading{State: string(view.ReadingStale)}
 			if !w.ObservedAt.IsZero() {
 				window.Reading.ObservedAt = w.ObservedAt.Format(time.RFC3339)
+			}
+			switch {
+			case w.ObservedAt.IsZero():
+				window.Reading.Reason = "observation time unavailable"
+			case w.ObservedAt.After(v.snap.At):
+				window.Reading.Reason = "observation time in future"
+			default:
+				window.Reading.Reason = "reading too old"
 			}
 		}
 		out.Windows = append(out.Windows, window)

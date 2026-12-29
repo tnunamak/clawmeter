@@ -157,3 +157,32 @@ func TestSetupClaudeStatuslineSkipsAnAddedDefaultLoginThatIsReadWithAToken(t *te
 		t.Fatalf("the default login received a write: %v", err)
 	}
 }
+
+func TestSetupClaudeStatuslineReportsMissingNormalLoginAlongsideAddedAccount(t *testing.T) {
+	home := integrationTestHome(t)
+	work := t.TempDir()
+	cfg := config.DefaultConfig()
+	cfg.Providers["claude"] = config.ProviderConfig{Enabled: true, Sources: []config.SourceConfig{
+		{ID: "work", Credential: config.CredentialRef{Kind: "config-dir", Ref: work}},
+	}}
+	result := setupClaudeStatuslines(cfg, true)
+	if len(result) != 1 || result[0].Status != "would change" ||
+		!strings.Contains(result[0].Detail, "normal Claude Code login folder is missing") {
+		t.Fatalf("preview = %#v", result)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".claude")); !os.IsNotExist(err) {
+		t.Fatalf("normal login folder was created: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(work, "settings.json")); !os.IsNotExist(err) {
+		t.Fatalf("preview changed the added account settings: %v", err)
+	}
+	// This writes only the isolated added-account fixture, never a real login.
+	result = setupClaudeStatuslines(cfg, false)
+	if len(result) != 1 || result[0].Status != "installed" ||
+		!strings.Contains(result[0].Detail, "normal Claude Code login folder is missing") {
+		t.Fatalf("installation = %#v", result)
+	}
+	if _, err := os.Stat(filepath.Join(home, ".claude")); !os.IsNotExist(err) {
+		t.Fatalf("normal login folder was created: %v", err)
+	}
+}
