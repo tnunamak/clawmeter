@@ -21,7 +21,7 @@ class VersionRollbackTest(unittest.TestCase):
             (root / 'manifest' / "tnunamak.Clawmeter.locale.en-US.yaml").write_text("locale\n")
             (root / 'manifest' / 'tnunamak.Clawmeter.installer.yaml').write_text(
                 'PackageIdentifier: tnunamak.Clawmeter\nPackageVersion: 1.2.9\n'
-                'Installers:\n- Architecture: x64\n  InstallerUrl: https://example.invalid/releases/clawmeter.msi\n'
+                'Installers:\n- Architecture: x64\n  InstallerUrl: https://github.com/tnunamak/clawmeter/releases/download/v1.2.9/ClawmeterSetup.exe\n'
                 'ManifestType: installer\nManifestVersion: 1.6.0\n')
             gh = root / 'gh'
             gh.write_text('''#!/bin/bash
@@ -70,12 +70,12 @@ class PushLeaseTest(unittest.TestCase):
                 'DefaultLocale: en-US\nManifestType: version\nManifestVersion: 1.6.0\n')
             (root / 'manifest' / 'tnunamak.Clawmeter.locale.en-US.yaml').write_text(
                 'PackageIdentifier: tnunamak.Clawmeter\nPackageVersion: 1.2.9\n'
-                'PackageLocale: en-US\nPublisher: Fixture Publisher\nPackageName: Fixture App\n'
+                'PackageLocale: en-US\nPublisher: Fixture Publisher\nPackageName: Clawmeter\n'
                 'License: MIT\nShortDescription: Fixture for branch lease tests.\n'
                 'ManifestType: defaultLocale\nManifestVersion: 1.6.0\n')
             (root / 'manifest' / 'tnunamak.Clawmeter.installer.yaml').write_text(
                 'PackageIdentifier: tnunamak.Clawmeter\nPackageVersion: 1.2.9\n'
-                'Installers:\n- Architecture: x64\n  InstallerUrl: https://example.invalid/releases/clawmeter.msi\n'
+                'Installers:\n- Architecture: x64\n  InstallerUrl: https://github.com/tnunamak/clawmeter/releases/download/v1.2.9/ClawmeterSetup.exe\n'
                 'ManifestType: installer\nManifestVersion: 1.6.0\n')
             gh = root / 'gh'
             gh.write_text('''#!/bin/bash

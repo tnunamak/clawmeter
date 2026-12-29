@@ -163,6 +163,12 @@ test("the connection line names each way a reading can fail", () => {
   assert.match(context.connection({ delivery: [] }).text, /Nothing to send/);
 });
 
+test("the billing row explains a refused clock reading", () => {
+  const { context, text } = popup();
+  context.render({ openai: { delivery: "clock" } });
+  assert.match(text(context.document.getElementById("openai")), /check your computer clock/i);
+});
+
 test("a refresh the worker answers false shows the failed notice; undefined does not", async () => {
   const { context } = popup({ delivery: ["saved"], claude: { state: "ok", accounts: [] } });
   const button = context.document.getElementById("refresh");

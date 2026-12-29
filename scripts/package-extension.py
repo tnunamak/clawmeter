@@ -39,7 +39,8 @@ if missing:
     sys.exit(f"missing from extension/: {', '.join(missing)}")
 
 out = Path(sys.argv[1] if len(sys.argv) > 1 else f"clawmeter-extension-{manifest['version']}.zip")
-if out.resolve() in {(root / 'manifest.json').resolve(), *assets.values()}:
+inputs = {(root / 'manifest.json').resolve(), *assets.values()}
+if out.resolve() in inputs or (out.exists() and any(os.path.samefile(out, path) for path in inputs)):
     sys.exit('refusing to overwrite an extension input')
 # Fixed timestamps keep the archive identical across builds.
 stamp = (2026, 1, 1, 0, 0, 0)

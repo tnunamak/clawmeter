@@ -22,7 +22,7 @@ class PendingVersionTest(unittest.TestCase):
             (manifests / f"{PACKAGE}.installer.yaml").write_text(
                 f"PackageIdentifier: {PACKAGE}\nPackageVersion: 1.2.10\n"
                 "ManifestType: installer\nInstallers:\n"
-                "- Architecture: x64\n  InstallerUrl: https://example.invalid/setup.exe\n"
+                "- Architecture: x64\n  InstallerUrl: https://github.com/tnunamak/clawmeter/releases/download/v1.2.10/ClawmeterSetup.exe\n"
             )
             gh = root / "gh"
             gh.write_text("""#!/usr/bin/env python3

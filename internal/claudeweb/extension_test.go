@@ -210,6 +210,39 @@ func TestExtensionObservationTime(t *testing.T) {
 	}
 }
 
+func TestExtensionReportsReadingTimeAcrossEndpoints(t *testing.T) {
+	isolateUserCache(t)
+	handler := ExtensionHandler(nil, nil, noToken)
+	for _, endpoint := range []string{"/v1/resets", "/v1/duet-bonus", "/v1/status", "/v1/api-credits", "/v1/openai-api-credits"} {
+		for _, tc := range []struct{ name, at, want string }{
+			{"skew", time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano), "clock"},
+			{"garbage", "yesterday", "rejected"},
+			{"zero", "0001-01-01T00:00:00Z", "rejected"},
+		} {
+			t.Run(endpoint+"/"+tc.name, func(t *testing.T) {
+				body := map[string]any{"observed_at": tc.at, "organization": "fixture"}
+				switch endpoint {
+				case "/v1/resets":
+					body["grants"] = []any{}
+				case "/v1/status":
+					body = map[string]any{"status": "no_credits", "pool": poolHash("fixture"), "observed_at": tc.at}
+				case "/v1/api-credits":
+					body = extensionBody(t)
+					body["observed_at"] = tc.at
+				case "/v1/openai-api-credits":
+					body = map[string]any{"pool": poolHash("fixture"), "name": "Fixture",
+						"credits": map[string]any{"currency": "USD", "balance": 10, "grants": []any{}, "observed_at": tc.at}}
+				}
+				raw, _ := json.Marshal(body)
+				response := extensionRequest(handler, "POST", endpoint, extensionAddress, ExtensionOrigins[0], string(raw))
+				if response.Code != http.StatusBadRequest || response.Header().Get("Clawmeter-Reading") != tc.want {
+					t.Fatalf("response = %d, status %q; want 400, %s", response.Code, response.Header().Get("Clawmeter-Reading"), tc.want)
+				}
+			})
+		}
+	}
+}
+
 func TestExtensionSavesResetsForATrackedOrganization(t *testing.T) {
 	isolateUserCache(t)
 	var results []Result

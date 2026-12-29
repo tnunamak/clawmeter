@@ -28,6 +28,9 @@ const maxPools = 20
 var poolPattern = regexp.MustCompile("^[0-9a-f]{64}$")
 var errReceipt = errors.New("invalid OpenAI credit receipt")
 
+// ErrObservationClock indicates a valid timestamp outside the receipt window.
+var ErrObservationClock = errors.New("observation time outside the accepted interval")
+
 // PoolID is the opaque pool for an API organization. The browser extension
 // derives the same value (extension/openai-observer.js), so readings of one
 // organization from either source meet in one pool.
@@ -393,10 +396,13 @@ func (s *Store) Save(update Snapshot, now time.Time) error {
 	// Copy caller-owned slices/pointers and canonicalize time representation for idempotence.
 	update = canonical(update)
 	if update.Link != nil && !fresh(update.Link.ObservedAt, now) {
-		return errors.New("stale or future link observation")
+		return fmt.Errorf("stale or future link observation: %w", ErrObservationClock)
 	}
-	if !validTime(now) || (update.Credits != nil && !fresh(update.Credits.ObservedAt, now)) || (update.Benefit != nil && !fresh(update.Benefit.ObservedAt, now)) {
-		return errors.New("stale or future receipt")
+	if !validTime(now) {
+		return errReceipt
+	}
+	if (update.Credits != nil && !fresh(update.Credits.ObservedAt, now)) || (update.Benefit != nil && !fresh(update.Benefit.ObservedAt, now)) {
+		return fmt.Errorf("stale or future receipt: %w", ErrObservationClock)
 	}
 	if err := s.prepare(); err != nil {
 		return err

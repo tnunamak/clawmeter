@@ -136,6 +136,7 @@ async function post(path, body, allowUnsupported = false) {
   if (response.status === 401) return "foreign";
   if (response.headers.get("Clawmeter-Reading") === "clock") return "clock";
   if (response.headers.get("Clawmeter-Reading") === "failed") return "failed";
+  if (response.headers.get("Clawmeter-Reading") === "rejected") return "rejected";
   if (allowUnsupported && response.status === 400) return "unsupported";
   return response.status >= 500 ? "failed" : "rejected";
 }
@@ -275,7 +276,7 @@ function failed(failures, key, read) {
 function signal(status, previous) {
   if (status.delivery.length) {
     status.off = ["foreign", "unreachable"].find(kind => status.delivery.includes(kind)) || "";
-    status.refused = ["rejected", "failed", "clock"].find(kind => status.delivery.includes(kind));
+    status.refused = ["clock", "rejected", "failed"].find(kind => status.delivery.includes(kind));
     status.refusals = status.refused ? (previous?.refusals || 0) + 1 : 0;
   } else {
     status.off = previous?.off || "";

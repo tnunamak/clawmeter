@@ -202,8 +202,14 @@ function render(status) {
   element("claude").replaceChildren(...claude(status?.claude));
   element("console").replaceChildren(...credits(status?.console));
   if (status?.openai) {
-    const ok = status.openai.delivery === "saved";
-    element("openai").replaceChildren(paragraph(ok ? "Billing reading saved. Balances and offers appear separately in Clawmeter." : "The billing reading couldn't reach Clawmeter. Open the app, then reopen billing.", ok ? "muted" : "warn"));
+    const delivery = status.openai.delivery;
+    const message = {
+      saved: "Billing reading saved. Balances and offers appear separately in Clawmeter.",
+      clock: "Clawmeter refused the billing reading time. Check your computer clock.",
+      rejected: "Clawmeter couldn't use the billing reading. Reopen billing to try again.",
+      failed: "Clawmeter couldn't save the billing reading. Reopen billing to try again.",
+    }[delivery] ?? "The billing reading couldn't reach Clawmeter. Open the app, then reopen billing.";
+    element("openai").replaceChildren(paragraph(message, delivery === "saved" ? "muted" : "warn"));
     element("open-openai").textContent = "Open OpenAI billing…";
   }
   element("updated").textContent = status?.at

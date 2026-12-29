@@ -204,7 +204,7 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 			// No vendor response or credential crosses this boundary.
 			var payload openaicredits.Snapshot
 			if decoder.Decode(&payload) != nil || decoder.Decode(&trailing) != io.EOF || payload.Validate() != nil {
-				http.Error(w, msgUnreadable, http.StatusBadRequest)
+				rejectReading(w, msgUnreadable, nil)
 				return
 			}
 			if openAIStore == nil {
@@ -216,7 +216,7 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 				}
 			}
 			if err := openAIStore.Save(payload, now); err != nil {
-				http.Error(w, msgUnreadable, http.StatusBadRequest)
+				rejectReading(w, msgUnreadable, err)
 				return
 			}
 			acknowledgeSavedReading(w)
@@ -245,7 +245,7 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 				w.WriteHeader(http.StatusNoContent)
 				return
 			} else if errors.Is(err, errDuetInvalid) {
-				http.Error(w, msgUnreadable, http.StatusBadRequest)
+				rejectReading(w, msgUnreadable, err)
 				return
 			} else if err != nil {
 				http.Error(w, msgSaveFailed, http.StatusInternalServerError)
@@ -264,7 +264,7 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 			}
 			observedAt, err := extensionObservedAt(payload.ObservedAt, now)
 			if err != nil {
-				http.Error(w, msgUnreadable, http.StatusBadRequest)
+				rejectReading(w, msgUnreadable, err)
 				return
 			}
 			// Which grants are usable is decided on this computer's clock; the
@@ -328,11 +328,7 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 				}
 				observedAt, err := extensionObservedAt(*payload.ObservedAt, now)
 				if err != nil {
-					w.Header().Set("Clawmeter-Reading", "failed")
-					if at, parseErr := time.Parse(time.RFC3339Nano, *payload.ObservedAt); parseErr == nil && !at.IsZero() {
-						w.Header().Set("Clawmeter-Reading", "clock")
-					}
-					http.Error(w, "invalid status", http.StatusBadRequest)
+					rejectReading(w, "invalid status", err)
 					return
 				}
 				// An older answer, for example from another browser profile,
@@ -388,10 +384,7 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 			}
 			observedAt, err := extensionObservedAt(payload.ObservedAt, now)
 			if err != nil {
-				if at, parseErr := time.Parse(time.RFC3339Nano, payload.ObservedAt); parseErr == nil && !at.IsZero() {
-					w.Header().Set("Clawmeter-Reading", "clock")
-				}
-				http.Error(w, msgConsoleUnreadable, http.StatusBadRequest)
+				rejectReading(w, msgConsoleUnreadable, err)
 				return
 			}
 			pool, err := payload.pool(observedAt)
@@ -461,10 +454,24 @@ func parseNextCreditAt(value any) *time.Time {
 	return &next
 }
 
+var errObservationClock = errors.New("observation time outside the accepted interval")
+
+func rejectReading(w http.ResponseWriter, message string, err error) {
+	status := "rejected"
+	if errors.Is(err, errObservationClock) || errors.Is(err, openaicredits.ErrObservationClock) {
+		status = "clock"
+	}
+	w.Header().Set("Clawmeter-Reading", status)
+	http.Error(w, message, http.StatusBadRequest)
+}
+
 func extensionObservedAt(value string, now time.Time) (time.Time, error) {
 	observed, err := time.Parse(time.RFC3339Nano, value)
-	if err != nil || observed.IsZero() || observed.After(now.Add(time.Minute)) || observed.Before(now.Add(-5*time.Minute)) {
-		return time.Time{}, fmt.Errorf("invalid observation time")
+	if err != nil || observed.IsZero() {
+		return time.Time{}, errors.New("invalid observation time")
+	}
+	if observed.After(now.Add(time.Minute)) || observed.Before(now.Add(-5*time.Minute)) {
+		return time.Time{}, errObservationClock
 	}
 	return observed, nil
 }

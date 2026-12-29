@@ -9,9 +9,13 @@ package autostart
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 )
 
 // IsSupported reports whether autostart is implemented for the current OS.
@@ -58,6 +62,43 @@ func Uninstall() error {
 		}
 	}
 	return uninstall()
+}
+
+// checkUnixUninstallPath checks the OS account's home rather than trusting
+// HOME or XDG_CONFIG_HOME carried into an elevated invocation.
+func checkUnixUninstallPath(path string) error {
+	uid := os.Geteuid()
+	if uid != 0 && os.Getenv("SUDO_UID") == "" {
+		return nil
+	}
+	account, err := user.LookupId(strconv.Itoa(uid))
+	if err != nil {
+		return fmt.Errorf("cannot verify the current user's login entry: %w", err)
+	}
+	home, err := filepath.EvalSymlinks(account.HomeDir)
+	if err != nil {
+		return fmt.Errorf("cannot verify the current user's home: %w", err)
+	}
+	configuredHome, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("cannot find the configured home: %w", err)
+	}
+	configuredHome, err = filepath.EvalSymlinks(configuredHome)
+	if err != nil {
+		return fmt.Errorf("cannot verify the configured home: %w", err)
+	}
+	if configuredHome != home {
+		return errors.New("the configured home belongs to a different login; run clawmeter tray --uninstall as the desktop user, without sudo")
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return fmt.Errorf("cannot verify the login entry directory: %w", err)
+	}
+	relative, err := filepath.Rel(home, parent)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return errors.New("login entry is outside the current user's home; run clawmeter tray --uninstall as the desktop user, without sudo")
+	}
+	return nil
 }
 
 func execPath() (string, error) {

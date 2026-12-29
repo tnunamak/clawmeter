@@ -103,9 +103,45 @@ esac
         self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
         self.assertIn("upstream package lookup failed", r.stderr)
 
+    def test_submit_rejects_nonrelease_tags_before_checking_manifests(self):
+        for tag in ("1.2.3", "v1.2", "v1.2.3-preview"):
+            with self.subTest(tag=tag):
+                r = self.run_script("submit-pr.sh", tag, "missing")
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("tag must look like", r.stderr)
+
+    def test_submit_rejects_ambiguous_dry_run_values(self):
+        for value in ("01", "1.0", " 1"):
+            with self.subTest(value=value):
+                self.env["WINGET_DRY_RUN"] = value
+                r = self.run_script("submit-pr.sh", "v1.2.3", "manifest")
+                self.assertEqual(r.returncode, 2)
+                self.assertIn("WINGET_DRY_RUN must be 0 or 1", r.stderr)
+
+    def test_submit_requires_clawmeter_name_and_release_asset(self):
+        package = "tnunamak.Clawmeter"
+        release = "https://github.com/tnunamak/clawmeter/releases/download/v1.2.3/ClawmeterSetup.exe"
+        manifest = self.cwd / "manifest"
+        identity = f"PackageIdentifier: {package}\nPackageVersion: 1.2.3\n"
+        (manifest / f"{package}.yaml").write_text(identity)
+        for name, url, error in (
+            ("Fixture App", release, "manifest package"),
+            ("Clawmeter", release.replace("/v1.2.3/", "/v1.2.2/"), "release asset"),
+            ("Clawmeter", release.replace("github.com", "example.invalid"), "release asset"),
+            ("Clawmeter", release.replace("ClawmeterSetup.exe", "other.exe"), "release asset"),
+        ):
+            with self.subTest(name=name, url=url):
+                (manifest / f"{package}.locale.en-US.yaml").write_text(identity + f"PackageName: {name}\n")
+                (manifest / f"{package}.installer.yaml").write_text(
+                    identity + f"Installers:\n- Architecture: x64\n  InstallerUrl: {url}\nManifestType: installer\n"
+                )
+                r = self.run_script("submit-pr.sh", "v1.2.3", "manifest")
+                self.assertEqual(r.returncode, 1)
+                self.assertIn(error, r.stderr)
+
     def test_submit_dry_run_uses_installer_from_manifest(self):
         self.env.update(SUBMIT_FIXTURE="1", WINGET_WORK_ROOT=str(self.cwd / "work"))
-        installer = "https://example.invalid/releases/clawmeter-portable.zip"
+        installer = "https://github.com/tnunamak/clawmeter/releases/download/v1.2.3/clawmeter-windows-amd64.exe"
         (self.cwd / "manifest" / "tnunamak.Clawmeter.yaml").write_text("version\n")
         (self.cwd / "manifest" / "tnunamak.Clawmeter.locale.en-US.yaml").write_text("locale\n")
         (self.cwd / "manifest" / "tnunamak.Clawmeter.installer.yaml").write_text(
@@ -126,9 +162,9 @@ esac
         installer.write_text(
             "PackageIdentifier: tnunamak.Clawmeter\nPackageVersion: 1.2.3\n"
             "Installers:\n- Architecture: x64\n"
-            "  InstallerUrl: https://example.invalid/releases/one.exe\n"
+            "  InstallerUrl: https://github.com/tnunamak/clawmeter/releases/download/v1.2.3/ClawmeterSetup.exe\n"
             "- Architecture: arm64\n"
-            "  InstallerUrl: https://example.invalid/releases/two.exe\n"
+            "  InstallerUrl: https://github.com/tnunamak/clawmeter/releases/download/v1.2.3/clawmeter-windows-amd64.exe\n"
             "ManifestType: installer\n"
         )
         git = self.cwd / "git"
@@ -141,7 +177,7 @@ esac
 
     def test_submit_accepts_the_generated_manifest_layout(self):
         self.env.update(SUBMIT_FIXTURE="1", WINGET_WORK_ROOT=str(self.cwd / "work"))
-        installer = "https://example.invalid/releases/clawmeter-generated.msi"
+        installer = "https://github.com/tnunamak/clawmeter/releases/download/v1.2.3/clawmeter-windows-amd64.exe"
         (self.cwd / "manifest" / "tnunamak.Clawmeter.yaml").write_text("version\n")
         (self.cwd / "manifest" / "tnunamak.Clawmeter.locale.en-US.yaml").write_text("locale\n")
         (self.cwd / "manifest" / "tnunamak.Clawmeter.installer.yaml").write_text(

@@ -1440,3 +1440,9 @@ test("a clock-skew refusal is not an old receiver or save failure", async () => 
   assert.equal(await vm.runInContext('post("/v1/api-credits", {}, true)', w.context), "clock");
   assert.match(vm.runInContext('signal({delivery:["clock"]}, {refusals:2}).problem', w.context), /check your computer clock/i);
 });
+
+test("a clock refusal takes priority over a generic rejection", async () => {
+  const w = worker(async () => ({}), async () => ({ok: false, status: 400, headers: new Headers({"Clawmeter-Reading": "rejected"})}));
+  assert.equal(await vm.runInContext('post("/v1/status", {}, true)', w.context), "rejected");
+  assert.match(vm.runInContext('signal({delivery:["rejected", "clock"]}, {refusals:2}).problem', w.context), /check your computer clock/i);
+});
