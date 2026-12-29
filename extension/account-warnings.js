@@ -50,4 +50,6 @@ function accountWarnings(dto, siteAccess = {}) {
   return { state: "ok", rows };
 }
 
-module.exports = { ACCOUNT_FRESH_SECONDS, accountWarnings };
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { ACCOUNT_FRESH_SECONDS, accountWarnings };
+}

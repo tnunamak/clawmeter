@@ -2,6 +2,8 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
 const { ACCOUNT_FRESH_SECONDS, accountWarnings } = require("./account-warnings.js");
 
 const account = (source, name, age_seconds, live = true) => ({ source, name, age_seconds, live });
@@ -81,4 +83,12 @@ test("non-explicit or inherited denial is not treated as a known access fact", (
   for (const access of [undefined, null, {}, { openai: false }, Object.create({ openai: "denied" })]) {
     assert.deepEqual(accountWarnings(known, access).rows, []);
   }
+});
+
+test("account warnings loads in a browser without CommonJS", () => {
+  const context = vm.createContext({});
+  const script = fs.readFileSync(require.resolve("./account-warnings.js"), "utf8");
+  vm.runInContext(script, context);
+  assert.equal(typeof context.accountWarnings, "function");
+  assert.equal(context.accountWarnings({ accounts: [] }).state, "ok");
 });
