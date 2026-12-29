@@ -24,7 +24,7 @@ manifest.pop("key", None)
 worker = manifest.get("background", {}).get("service_worker", "background.js")
 popup = manifest.get("action", {}).get("default_popup", "popup.html")
 files = list(dict.fromkeys([
-    worker, "console.js", "openai.js", "openai-observer.js", "openai-relay.js", "resets.js", popup, "popup.js",
+    worker, "console.js", "openai.js", "openai-observer.js", "openai-relay.js", "resets.js", "account-warnings.js", popup, "popup.js",
     "icons/icon-16-off.png", "icons/icon-32-off.png", *manifest["icons"].values(),
 ]))
 unsafe = [name for name in files if Path(name).is_absolute() or ".." in Path(name).parts]

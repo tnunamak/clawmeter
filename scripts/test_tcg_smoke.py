@@ -62,7 +62,7 @@ class ExtensionPackagingErrorsTest(unittest.TestCase):
             )
             (extension / "icons").mkdir()
             for name in ("background.js", "console.js", "openai.js", "openai-observer.js", "openai-relay.js", "resets.js",
-                         "popup.html", "popup.js", "icons/icon-16-off.png", "icons/icon-32-off.png", "shared.png"):
+                         "account-warnings.js", "popup.html", "popup.js", "icons/icon-16-off.png", "icons/icon-32-off.png", "shared.png"):
                 (extension / name).write_bytes(b"fixture")
             out = root / "archive.zip"
             result = subprocess.run(
@@ -202,7 +202,7 @@ class ExtensionPackageTest(unittest.TestCase):
         }))
         (self.extension / 'icons').mkdir()
         for name in ('background.js', 'console.js', 'openai.js', 'openai-observer.js', 'openai-relay.js', 'resets.js',
-                     'popup.html', 'popup.js', 'icon.png', 'icons/icon-16-off.png', 'icons/icon-32-off.png', 'README.md'):
+                     'account-warnings.js', 'popup.html', 'popup.js', 'icon.png', 'icons/icon-16-off.png', 'icons/icon-32-off.png', 'README.md'):
             (self.extension / name).write_bytes(b'synthetic fixture')
 
     def package(self, name):
@@ -225,7 +225,7 @@ class ExtensionPackageTest(unittest.TestCase):
         with zipfile.ZipFile(first_path) as archive:
             self.assertEqual(set(archive.namelist()), {
                 'manifest.json', 'background.js', 'console.js', 'openai.js', 'openai-observer.js', 'openai-relay.js',
-                'resets.js', 'popup.html', 'popup.js', 'icon.png', 'icons/icon-16-off.png', 'icons/icon-32-off.png',
+                'resets.js', 'account-warnings.js', 'popup.html', 'popup.js', 'icon.png', 'icons/icon-16-off.png', 'icons/icon-32-off.png',
             })
             self.assertNotIn('key', json.loads(archive.read('manifest.json')))
         self.assertIn('key', json.loads(self.manifest.read_text()))

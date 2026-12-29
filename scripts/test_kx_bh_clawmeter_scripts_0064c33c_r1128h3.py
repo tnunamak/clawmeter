@@ -20,7 +20,7 @@ class ExtensionOutputTest(unittest.TestCase):
             manifest.write_bytes(original)
             for name in (
                 "background.js", "console.js", "openai.js", "openai-observer.js",
-                "openai-relay.js", "resets.js", "popup.html", "popup.js",
+                "openai-relay.js", "resets.js", "account-warnings.js", "popup.html", "popup.js",
                 "icons/icon-16-off.png", "icons/icon-32-off.png", "shared.png",
             ):
                 asset = ext / name
