@@ -11,7 +11,7 @@ PACKAGE = "tnunamak.Clawmeter"
 
 
 class SnapshotTest(unittest.TestCase):
-    def run_submit(self, complete):
+    def run_submit(self, complete, mismatch=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             manifest = root / "input"
@@ -24,6 +24,11 @@ class SnapshotTest(unittest.TestCase):
             )
             if complete:
                 (manifest / f"{PACKAGE}.locale.en-US.yaml").write_text("locale snapshot\n")
+            if mismatch:
+                path, identifier, version = mismatch
+                (manifest / f"{PACKAGE}{path}.yaml").write_text(
+                    f"PackageIdentifier: {identifier}\nPackageVersion: {version}\n"
+                )
             bin_dir = root / "bin"
             bin_dir.mkdir()
             gh = bin_dir / "gh"
@@ -64,6 +69,15 @@ class SnapshotTest(unittest.TestCase):
         self.assertNotIn("git checkout", calls)
         self.assertNotIn("git push", calls)
         self.assertNotIn("gh pr ", calls)
+
+    def test_wrong_identity_in_other_manifests_is_rejected_before_any_calls(self):
+        for path in ("", ".locale.en-US"):
+            for identifier, version in ((PACKAGE, "0.1.0"), ("wrong.Name", "1.2.3")):
+                with self.subTest(path=path, identifier=identifier, version=version):
+                    result, calls, _ = self.run_submit(True, (path, identifier, version))
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("manifest", result.stderr)
+                    self.assertEqual(calls, "")
 
     def test_complete_set_uses_snapshot_even_if_original_changes(self):
         result, calls, observed = self.run_submit(True)

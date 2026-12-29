@@ -328,6 +328,7 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 				}
 				observedAt, err := extensionObservedAt(*payload.ObservedAt, now)
 				if err != nil {
+					w.Header().Set("Clawmeter-Reading", "failed")
 					http.Error(w, "invalid status", http.StatusBadRequest)
 					return
 				}
@@ -369,6 +370,9 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 				http.Error(w, "invalid status", http.StatusBadRequest)
 				return
 			}
+			// A signed-out check cannot name an organization, but old derived
+			// diagnostic notes can still expire. Do not change delivery status.
+			_ = mergeUnread(nil, now)
 			if writeExtensionState(ExtensionState{Status: payload.Status, At: now}) != nil {
 				http.Error(w, msgSaveFailed, http.StatusInternalServerError)
 				return

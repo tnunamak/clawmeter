@@ -106,6 +106,8 @@ func writeUnread(entries []unreadDiagnostic) error {
 	return writePrivateFile(path, data)
 }
 
+const unreadMaxAge = 7 * 24 * time.Hour
+
 // mergeUnread changes only the organizations a check reports on. A report
 // older than what is saved for its organization, a failure or an answer that
 // was read, changes nothing. The newest 20 are kept. Called under the
@@ -116,14 +118,18 @@ func mergeUnread(entries []unreadDiagnostic, now time.Time) error {
 		return err
 	}
 	saved := map[string]unreadDiagnostic{}
+	changed := false
 	// A file that cannot be read is written anew.
 	if raw, err := os.ReadFile(path); err == nil {
 		old, _ := decodeUnread(raw, time.Time{}, false)
 		for _, entry := range old {
+			if now.Sub(entry.observed()) > unreadMaxAge {
+				changed = true
+				continue
+			}
 			saved[entry.Pool] = entry
 		}
 	}
-	changed := false
 	for _, entry := range entries {
 		at := entry.observed()
 		if answered, _ := savedAPICredits(entry.Pool, now); answered.After(at) {
@@ -169,7 +175,7 @@ func clearUnread(pool string, observed time.Time) error {
 	}
 	kept := make([]unreadDiagnostic, 0, len(entries))
 	for _, entry := range entries {
-		if entry.Pool != pool || observed.Before(entry.observed()) {
+		if observed.Sub(entry.observed()) <= unreadMaxAge && (entry.Pool != pool || observed.Before(entry.observed())) {
 			kept = append(kept, entry)
 		}
 	}

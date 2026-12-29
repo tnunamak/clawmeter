@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"sort"
 	"strconv"
@@ -415,7 +416,11 @@ func trayCmd(args []string) int {
 			fmt.Fprintf(os.Stderr, "clawmeter: %v\n", err)
 			return 1
 		}
-		fmt.Println("clawmeter will start at login")
+		if runtime.GOOS == "darwin" {
+			fmt.Println("clawmeter login entry installed; if previously disabled, check Login Items in System Settings")
+		} else {
+			fmt.Println("clawmeter will start at login")
+		}
 		return 0
 	}
 	if *uninstall {
@@ -423,7 +428,11 @@ func trayCmd(args []string) int {
 			fmt.Fprintf(os.Stderr, "clawmeter: %v\n", err)
 			return 1
 		}
-		fmt.Println("clawmeter autostart removed")
+		if runtime.GOOS == "darwin" && os.Getuid() == 0 {
+			fmt.Println("clawmeter autostart removed for root; the desktop user's entry was not touched")
+		} else {
+			fmt.Println("clawmeter autostart removed")
+		}
 		return 0
 	}
 

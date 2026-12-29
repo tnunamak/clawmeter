@@ -127,6 +127,9 @@ fi
 
 if [ "$DO_UNINSTALL" = "1" ]; then
   say "Uninstalling ${BINARY}..."
+  if [ "$(uname -s)" = "Darwin" ] && [ "$(id -u)" = "0" ]; then
+    say "Running as root: only the login entry under ${HOME} is checked; other desktop users' login entries are not touched."
+  fi
   if [ "$DRY_RUN" = "1" ]; then
     say "[dry-run] would stop any running '${BINARY}' process"
   else

@@ -165,6 +165,26 @@ if ! valid_manifest_set "$manifest_dir" ||
 fi
 manifest_dir="$snapshot_dir"
 
+# Check the snapshot's complete package/version identity before any upstream
+# lookup. Minimal dry-run fixtures may omit both fields, as before.
+for manifest in "$manifest_dir/$package_id.yaml" "$manifest_dir/$package_id.installer.yaml" "$manifest_dir/$package_id.locale.en-US.yaml"; do
+  if ! awk -v package="$package_id" -v version="$version" -v dry="$dry_run" '
+    function scalar(text) {
+      sub(/^[^:]*:[[:space:]]*/, "", text)
+      sub(/[[:space:]]+$/, "", text)
+      return text
+    }
+    /^PackageIdentifier:/ { identifiers++; if (scalar($0) != package) invalid = 1 }
+    /^PackageVersion:/ { versions++; if (scalar($0) != version) invalid = 1 }
+    END {
+      if (invalid || !((identifiers == 1 && versions == 1) || (dry == 1 && identifiers == 0 && versions == 0))) exit 1
+    }
+  ' "$manifest"; then
+    echo "refusing to submit: manifest package or version is invalid in ${manifest##*/}" >&2
+    exit 1
+  fi
+done
+
 if ! command -v gh >/dev/null 2>&1; then
   echo "missing dependency: gh" >&2
   exit 1

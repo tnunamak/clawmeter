@@ -322,3 +322,23 @@ func TestSlowCacheFolderDoesNotStallTheMenu(t *testing.T) {
 	r.read(96, reset)
 	r.want(t, "after a restart, from the newest record")
 }
+
+func TestQuotaGivenBackAndAlreadyNearCritical(t *testing.T) {
+	r := newThresholdRun(t)
+	reset := time.Now().Add(72 * time.Hour)
+	at := time.Now().Add(-time.Minute)
+	for _, pct := range []float64{100, 0, 92, 97} {
+		at = at.Add(time.Second)
+		r.readAt(at, pct, reset)
+		switch pct {
+		case 100:
+			r.want(t, "initial critical", "critical")
+		case 0:
+			r.want(t, "single low reading")
+		case 92:
+			r.want(t, "quota returned and already used", "normal")
+		case 97:
+			r.want(t, "critical again", "critical")
+		}
+	}
+}

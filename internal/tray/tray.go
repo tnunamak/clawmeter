@@ -133,7 +133,8 @@ const resetJump = 30 * time.Minute
 
 // A quota can be given back in the middle of a period with its reset unchanged.
 // It takes a reading fallFar points under the highest one, and below the warning
-// level, then a later reading still fallConfirm points under it. One stray low
+// level, then a later reading still fallConfirm points under it (or below the critical level
+// after the quota had been fully exhausted). One stray low
 // reading, or a small dip, re-arms nothing.
 const (
 	fallFar     = 20.0
@@ -3002,7 +3003,7 @@ func checkThresholds(results map[string]*provider.UsageData, displayNames map[st
 				case !window.ObservedAt.After(previous.FallSeenAt):
 					// The same reading, drawn again.
 					sample.FallPct, sample.FallSeenAt = previous.FallPct, previous.FallSeenAt
-				case pct <= oldPct-fallConfirm:
+				case pct <= oldPct-fallConfirm || (oldPct >= 100 && pct < criticalThreshold):
 					// Given back. Use may have climbed again since the low
 					// reading, so that is what the levels are crossed from.
 					sample.Utilization, oldPct = pct, previous.FallPct

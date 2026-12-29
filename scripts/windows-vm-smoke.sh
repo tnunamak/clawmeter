@@ -594,8 +594,10 @@ start_tcg_fallback() {
     warn "unsupported launch script"
     return 1
   fi
-  perl -0pe \
-    's/(^|,)accel=kvm(?=[,\s]|$)/${1}accel=tcg/gm; s/-cpu host,[^\n]+\\\\\n/    -cpu max \\\n/s; s/-m 32G/-m 8G/g; s/-display egl-headless,[^\n]+\\\\\n/    -display none \\\n/s; s/ 2>\/dev\/null\s*$/ 2>windows-11\/tcg.err/s' \
+  local tcg_log
+  printf -v tcg_log '%q' "$VM_DIR/tcg.err"
+  TCG_LOG="$tcg_log" perl -0pe \
+    's/(^|,)accel=kvm(?=[,\s]|$)/${1}accel=tcg/gm; s/-cpu host,[^\n]+\\\\\n/    -cpu max \\\n/s; s/-m 32G/-m 8G/g; s/-display egl-headless,[^\n]+\\\\\n/    -display none \\\n/s; s/ 2>\/dev\/null\s*$/ " 2>" . $ENV{TCG_LOG}/se' \
     "$generated" >"$tcg_script" || { warn "could not write ${tcg_script}"; return 1; }
   if [[ "$(grep -oE "$tcg_clause" "$tcg_script" | wc -l)" -ne 1 ]] ||
       grep -Eq "$kvm_token" "$tcg_script"; then
