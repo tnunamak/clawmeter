@@ -2,6 +2,7 @@ package openaicredits
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -250,6 +251,35 @@ func TestLimitsSortAndMissingDirectory(t *testing.T) {
 	r.Credits.ObservedAt = clock().Add(time.Second)
 	mustSave(t, s, r)
 }
+func TestInventoryRefusesAPartialList(t *testing.T) {
+	s := &Store{Dir: filepath.Join(t.TempDir(), "receipts")}
+	for i := 1; i <= maxPools; i++ {
+		mustSave(t, s, receipt(i))
+	}
+	if a, err := s.Inventory(); err != nil || len(a) != maxPools {
+		t.Fatalf("complete store: %d %v", len(a), err)
+	}
+	// Save refuses a pool past the cap, so the extra receipt is written directly.
+	extra := receipt(maxPools + 1)
+	data, err := json.Marshal(extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(s.Dir, extra.Pool+".json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readReceipt(path, extra.Pool); err != nil {
+		t.Fatalf("extra receipt must be valid, so only the cap makes the list partial: %v", err)
+	}
+	if a, err := s.ReadAll(); err != nil || len(a) != maxPools {
+		t.Fatalf("ReadAll keeps its cap: %d %v", len(a), err)
+	}
+	if _, err := s.Inventory(); !errors.Is(err, errIncomplete) {
+		t.Fatalf("Inventory past the cap = %v, want errIncomplete", err)
+	}
+}
+
 func TestConcurrentIndependentMergesAndReads(t *testing.T) {
 	s := &Store{Dir: t.TempDir()}
 	var wg sync.WaitGroup

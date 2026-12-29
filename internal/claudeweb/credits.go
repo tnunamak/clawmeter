@@ -2,6 +2,7 @@ package claudeweb
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -196,22 +197,52 @@ func retireAPICreditPool(pool string, observed time.Time) error {
 // ReadAPICreditPools returns every saved pool, ordered by name. Unreadable
 // or invalid files are skipped.
 func ReadAPICreditPools() ([]APICreditPool, error) {
-	dir, err := stateDir()
+	pools, _, err := readAPICreditPools()
+	return pools, err
+}
+
+// apiCreditInventory is ReadAPICreditPools for a list that is shown as
+// complete. A saved reading that cannot be read or checked is an error, so the
+// list never leaves an organization out quietly. A retired pool is not a
+// reading and is not an error.
+func apiCreditInventory() ([]APICreditPool, error) {
+	pools, damaged, err := readAPICreditPools()
 	if err != nil {
 		return nil, err
+	}
+	if damaged > 0 {
+		return nil, fmt.Errorf("%d saved Console reading(s) could not be checked", damaged)
+	}
+	return pools, nil
+}
+
+// readAPICreditPools also counts the saved files it skipped as damaged.
+func readAPICreditPools() ([]APICreditPool, int, error) {
+	dir, err := stateDir()
+	if err != nil {
+		return nil, 0, err
 	}
 	paths, err := filepath.Glob(filepath.Join(dir, apiCreditFilePrefix+"*.json"))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	pools := make([]APICreditPool, 0, len(paths))
+	damaged := 0
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
+			damaged++
+			continue
+		}
+		if retiredPoolFile(path, data) {
 			continue
 		}
 		var pool APICreditPool
 		if json.Unmarshal(data, &pool) != nil || pool.Validate() != nil || filepath.Base(path) != apiCreditFilePrefix+pool.Pool[:16]+".json" {
+			damaged++
 			continue
 		}
 		if pool.Source == "" {
@@ -220,7 +251,29 @@ func ReadAPICreditPools() ([]APICreditPool, error) {
 		pools = append(pools, pool)
 	}
 	sort.Slice(pools, func(i, j int) bool { return pools[i].Name < pools[j].Name })
-	return pools, nil
+	return pools, damaged, nil
+}
+
+// retiredPoolFile recognizes the marker that retireAPICreditPool writes for
+// path: a pool id and a time, and no other field.
+func retiredPoolFile(path string, data []byte) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil || len(fields) != 2 {
+		return false
+	}
+	_, hasPool := fields["pool"]
+	_, hasObserved := fields["observed_at"]
+	if !hasPool || !hasObserved {
+		return false
+	}
+	var marker struct {
+		Pool       string    `json:"pool"`
+		ObservedAt time.Time `json:"observed_at"`
+	}
+	if json.Unmarshal(data, &marker) != nil || !poolIDPattern.MatchString(marker.Pool) || marker.ObservedAt.IsZero() {
+		return false
+	}
+	return filepath.Base(path) == apiCreditFilePrefix+marker.Pool[:16]+".json"
 }
 
 // creditsPayload is one Console reading from the browser extension.

@@ -27,6 +27,7 @@ const maxPools = 20
 
 var poolPattern = regexp.MustCompile("^[0-9a-f]{64}$")
 var errReceipt = errors.New("invalid OpenAI credit receipt")
+var errIncomplete = errors.New("saved OpenAI credit receipts could not all be checked")
 
 // ErrObservationClock indicates a valid timestamp outside the receipt window.
 var ErrObservationClock = errors.New("observation time outside the accepted interval")
@@ -310,23 +311,27 @@ func readReceipt(path, pool string) (Snapshot, error) {
 	}
 	return s, s.Validate()
 }
-func (s *Store) readAll() ([]Snapshot, error) {
+
+// readAll returns the valid receipts, at most maxPools, and how many saved
+// files it skipped: damaged receipts, and valid ones beyond maxPools.
+func (s *Store) readAll() ([]Snapshot, int, error) {
 	result := []Snapshot{}
+	skipped := 0
 	if err := s.directory(); err != nil {
 		if os.IsNotExist(err) {
-			return result, nil
+			return result, 0, nil
 		}
-		return nil, err
+		return nil, 0, err
 	}
 	dir, err := os.Open(s.Dir)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer dir.Close()
 	for {
 		entries, readErr := dir.ReadDir(64)
 		if readErr != nil && readErr != io.EOF {
-			return nil, readErr
+			return nil, 0, readErr
 		}
 		for _, e := range entries {
 			if !strings.HasSuffix(e.Name(), ".json") {
@@ -337,7 +342,11 @@ func (s *Store) readAll() ([]Snapshot, error) {
 				continue
 			}
 			receipt, err := readReceipt(filepath.Join(s.Dir, e.Name()), pool)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			if err != nil {
+				skipped++
 				continue
 			}
 			result = append(result, receipt)
@@ -349,6 +358,7 @@ func (s *Store) readAll() ([]Snapshot, error) {
 			})
 			if len(result) > maxPools {
 				result = result[:maxPools]
+				skipped++
 			}
 		}
 		if readErr == io.EOF {
@@ -361,14 +371,31 @@ func (s *Store) readAll() ([]Snapshot, error) {
 		}
 		return result[i].Pool < result[j].Pool
 	})
-	if len(result) > maxPools {
-		result = result[:maxPools]
-	}
-	return result, nil
+	return result, skipped, nil
 }
+
 func (s *Store) ReadAll() ([]Snapshot, error) {
+	snapshots, _, err := s.scan()
+	return snapshots, err
+}
+
+// Inventory is ReadAll for a list that is shown as complete: a receipt that
+// cannot be read, or more receipts than the store keeps, is an error, never a
+// quiet gap.
+func (s *Store) Inventory() ([]Snapshot, error) {
+	snapshots, skipped, err := s.scan()
+	if err != nil {
+		return nil, err
+	}
+	if skipped > 0 {
+		return nil, errIncomplete
+	}
+	return snapshots, nil
+}
+
+func (s *Store) scan() ([]Snapshot, int, error) {
 	if s == nil {
-		return nil, errReceipt
+		return nil, 0, errReceipt
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

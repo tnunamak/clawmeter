@@ -623,6 +623,64 @@ func TestExtensionAccountFreshnessEmptyAndFailedRead(t *testing.T) {
 	}
 }
 
+func TestExtensionAccountFreshnessNeverLeavesOutADamagedReading(t *testing.T) {
+	isolateUserCache(t)
+	handler := ExtensionHandler(nil, nil, noToken)
+	ask := func() *httptest.ResponseRecorder {
+		return extensionRequest(handler, "GET", "/v1/account-freshness", extensionAddress, ExtensionOrigins[0], "")
+	}
+	// A retired pool is a marker, not a reading: it is skipped, and the list is still complete.
+	if err := retireAPICreditPool(poolHash("org-retired"), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(); got.Code != http.StatusOK || got.Body.String() != `{"accounts":[]}` {
+		t.Fatalf("retired pool = %d %s", got.Code, got.Body.String())
+	}
+	// A saved Console reading that cannot be read makes the whole answer unavailable.
+	dir, err := stateDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	damagedConsole := filepath.Join(dir, apiCreditFilePrefix+poolHash("org-damaged")[:16]+".json")
+	if err := os.WriteFile(damagedConsole, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(); got.Code != http.StatusInternalServerError || strings.Contains(got.Body.String(), "accounts") {
+		t.Fatalf("damaged Console reading = %d %s, want 500 with no list", got.Code, got.Body.String())
+	}
+	if err := os.Remove(damagedConsole); err != nil {
+		t.Fatal(err)
+	}
+	// So does an OpenAI receipt that cannot be read. A file that is not a receipt is not one.
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	openAIDir := filepath.Join(cache, "clawmeter", "openai-api-credits")
+	if err := os.MkdirAll(openAIDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	damagedReceipt := filepath.Join(openAIDir, poolHash("org-damaged")+".json")
+	if err := os.WriteFile(damagedReceipt, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(); got.Code != http.StatusInternalServerError || strings.Contains(got.Body.String(), "accounts") {
+		t.Fatalf("damaged OpenAI receipt = %d %s, want 500 with no list", got.Code, got.Body.String())
+	}
+	if err := os.Remove(damagedReceipt); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(openAIDir, "notes.json"), []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(); got.Code != http.StatusOK || got.Body.String() != `{"accounts":[]}` {
+		t.Fatalf("file that is not a receipt = %d %s", got.Code, got.Body.String())
+	}
+}
+
 func TestFreshnessEntryNamesBlankAccounts(t *testing.T) {
 	now := time.Now()
 	for source, want := range map[string]string{

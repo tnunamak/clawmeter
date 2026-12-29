@@ -451,9 +451,10 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 }
 
 // accountFreshness is one account the popup may need to name because its
-// numbers are old or missing. It carries no balance, email or organization
-// ID: only where the reading came from, the account's name, and how old the
-// reading is. AgeSeconds is null when there is no reading yet.
+// numbers are old or missing. It carries no balance and no organization ID:
+// only where the reading came from, the name the popup already shows for the
+// account, and how old the reading is. AgeSeconds is null when there is no
+// reading yet.
 type accountFreshness struct {
 	Source     string `json:"source"`
 	Name       string `json:"name"`
@@ -477,15 +478,14 @@ func freshnessEntry(source, name, fallback string, observed *time.Time, now time
 	return entry
 }
 
-// gatherAccountFreshness reads every saved reading the popup names. The
-// api_credits list is ReadAPICreditPools, the same list status prints, so a
-// retired pool is skipped the same way. A local account with no summary yet
-// and an OpenAI store that was never created are missing readings, not
-// failures; any other failed read fails the whole answer, so the popup never
-// sees a partial list. Nothing here writes.
+// gatherAccountFreshness reads every saved reading the popup names. A retired
+// pool, a local account with no summary yet and an OpenAI store that was never
+// created are missing readings, not failures. Any saved reading that cannot be
+// read fails the whole answer, so the popup never sees a partial list. Nothing
+// here writes.
 func gatherAccountFreshness(accounts func() []Account, openAIStore *openaicredits.Store, now time.Time) ([]accountFreshness, error) {
 	entries := make([]accountFreshness, 0)
-	pools, err := ReadAPICreditPools()
+	pools, err := apiCreditInventory()
 	if err != nil {
 		return nil, err
 	}
@@ -515,7 +515,7 @@ func gatherAccountFreshness(accounts func() []Account, openAIStore *openaicredit
 		}
 		store = &openaicredits.Store{Dir: filepath.Join(base, "clawmeter", "openai-api-credits")}
 	}
-	snapshots, err := store.ReadAll()
+	snapshots, err := store.Inventory()
 	if err != nil {
 		return nil, err
 	}
