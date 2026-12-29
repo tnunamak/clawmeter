@@ -100,32 +100,35 @@ test("opening a pinned tab can be retried after the worker replies false", async
   assert.equal(sends, 2);
 });
 
-test("a partial claude.ai reading with no accounts says a tab did not answer, not that there is no plan", () => {
+test("a partial claude.ai reading with no accounts says numbers could not be checked, not that there is no plan", () => {
   const { context, text } = popup();
   const rendered = context.claude({ state: "ok", accounts: [], unchecked: 1 }).map(text).join("\n");
-  assert.match(rendered, /1 tab didn't answer/);
+  assert.match(rendered, /Some account numbers couldn't be checked/);
+  assert.doesNotMatch(rendered, /\btabs?\b/i);
   assert.doesNotMatch(rendered, /No Claude plan/);
   assert.match(context.claude({ state: "ok", accounts: [], unchecked: 0 }).map(text).join("\n"), /No Claude plan/);
 });
 
-test("a partial Console reading lists its pools and the tabs that did not answer", () => {
+test("a partial Console reading lists its pools and notes unchecked numbers", () => {
   const { context, text } = popup();
   const rendered = context.credits({ state: "ok", unchecked: 2, failures: [],
     pools: [{ name: "Team", balance: 1250, currency: "USD" }] }).map(text).join("\n");
   assert.match(rendered, /Team/);
   const expected = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(12.5);
   assert.ok(rendered.includes(expected), `expected ${expected} in ${rendered}`);
-  assert.match(rendered, /2 tabs didn't answer/);
+  assert.match(rendered, /Some account numbers couldn't be checked/);
+  assert.doesNotMatch(rendered, /\btabs?\b/i);
 });
 
 test("each warning carries the action that clears it", () => {
   const { context, text } = popup();
   const [noTab] = context.claude({ state: "no_tab" });
-  assert.match(text(noTab), /claude\.ai tab is open/);
+  assert.match(text(noTab), /Visit claude\.ai to refresh account numbers/);
+  assert.doesNotMatch(text(noTab), /\btabs?\b/i);
   // A closed tab is a normal state, not a warning.
   assert.equal(noTab.className, "muted");
   assert.equal(noTab.children.at(-1).tag, "button");
-  assert.equal(noTab.children.at(-1).textContent, "Open a pinned tab");
+  assert.equal(noTab.children.at(-1).textContent, "Open Claude");
   const [signedOut] = context.claude({ state: "signed_out" });
   assert.equal(signedOut.children.at(-1).href, "https://claude.ai/login");
   const [consoleOut] = context.credits({ state: "signed_out" });
@@ -223,7 +226,7 @@ test("a row that couldn't be read says why and what to do, never an answer's tex
     [{ error: "The parts of the balance do not add up", amounts: [310, 500], currency: "usd" }, /add up to \D*3\.10\D*, but the Claude Console says \D*5\.00\D*\. Update/],
     [{ error: "Redirected" }, /another page.*sign in again.*Open the Claude Console/],
     [{ error: "Unreadable answer" }, /a page instead of data.*Open the Claude Console/],
-    [{ error: "Tab did not answer" }, /Reload that tab/],
+    [{ error: "Tab did not answer" }, /couldn't check the latest numbers.*Open the Claude Console/],
     [{ error: "Not reached" }, /couldn't be reached.*tries again by itself/],
     [{ error: "secret-fixture", part: "secret-fixture" }, /doesn't know why.*tries again by itself.*report it/],
   ]) {

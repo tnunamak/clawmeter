@@ -41,7 +41,7 @@ function fix(text, action, className = "warn") {
 function openClaude() {
   const button = document.createElement("button");
   button.type = "button";
-  button.textContent = "Open a pinned tab";
+  button.textContent = "Open Claude";
   button.addEventListener("click", async () => {
     button.disabled = true;
     button.textContent = "Opening…";
@@ -49,7 +49,7 @@ function openClaude() {
       if (await chrome.runtime.sendMessage("open-claude") === false) throw new Error("the worker could not open a pinned tab");
     } catch {
       button.disabled = false;
-      button.textContent = "Couldn't open a pinned tab. Try again.";
+      button.textContent = "Couldn't open Claude. Try again.";
     }
   });
   return button;
@@ -76,11 +76,9 @@ function connection(status) {
   return { text: "Sending to Clawmeter", tone: "ok" };
 }
 
-// unchecked says that some tabs were asleep or did not answer, so accounts
-// signed in only there are missing from this reading.
+// An incomplete reading is not evidence that an account is absent.
 function unchecked(status) {
-  const count = status.unchecked || 0;
-  return count ? [paragraph(`${count} tab${count === 1 ? "" : "s"} didn't answer; accounts signed in only there aren't shown. Open ${count === 1 ? "it" : "them"} to include ${count === 1 ? "it" : "them"}.`, "warn")] : [];
+  return status.unchecked ? [paragraph("Some account numbers couldn't be checked. Visit the site to refresh them.", "warn")] : [];
 }
 
 // untracked tells how to add accounts that Clawmeter does not track.
@@ -118,7 +116,7 @@ function why(site, { error = "", status, part, amounts, currency }) {
   if (Number.isInteger(status)) return [`${capital(site.name)} refused ${what} (error ${status}). ${retry} If this lasts for hours,`, report()];
   if (error === "Redirected") return [`${capital(site.name)} sent Clawmeter to another page. You may have to sign in again.`, open()];
   if (error === "Unreadable answer") return [`${capital(site.name)} sent a page instead of data. It may want something from you.`, open()];
-  if (error === "Tab did not answer") return ["Its tab didn't answer. Reload that tab, or open a new one.", open()];
+  if (error === "Tab did not answer") return ["Clawmeter couldn't check the latest numbers. Visit the site to refresh them.", open()];
   if (error === "Timeout" || error === "Not reached") return [`${capital(site.name)} couldn't be reached. ${retry} If this lasts,`, link("open it yourself", site.home)];
   return [`Clawmeter doesn't know why. ${retry} If this lasts for hours,`, report()];
 }
@@ -176,7 +174,7 @@ function claude(status) {
         : row(account.name, resetText(account))),
         ...unchecked(status), ...untracked(status.accounts)];
     case "no_tab":
-      return [fix("Resets are read while a claude.ai tab is open.", openClaude(), "muted")];
+      return [fix("Visit claude.ai to refresh account numbers.", openClaude(), "muted")];
     case "signed_out":
       return [fix("Signed out of claude.ai.", link("Sign in", "https://claude.ai/login"))];
     default:
