@@ -332,9 +332,9 @@ def free_resets(j):
     browser = Browser(c, chromium())
     j.closers.append(browser.close)
     popup = browser.popup()
-    soon(lambda: "Open a pinned tab" in popup.words(), 15)
+    soon(lambda: "Open Claude" in popup.words(), 15)
     c.outside.browser_login = [ada]
-    popup.click("Open a pinned tab")
+    popup.click("Open Claude")
     both = lambda text: "Resets: 2" in text and "Fable resets: 3" in text
     j.check("claude-in-the-tray", soon(lambda: both(d.words()), 25), "Resets: 2 and Fable resets: 3", d.words())
     text = c.run("--plain").stdout

@@ -61,7 +61,7 @@ def readings(j):
     c.sign_in_codex(program=False)
     j.has("codex-without-its-program", c.run("--plain").stdout, "Codex:", "5h: 20%", "7d: 60%")
     empty = j.computer().run()
-    j.has("nothing-signed-in", empty.stdout, "no active providers", lacks=["%"])
+    j.has("nothing-signed-in", empty.stdout, "No service is active yet", lacks=["%"])
 
 
 @journey("average-pace runs-out-when lasts already-out just-started")
@@ -702,7 +702,7 @@ def browser_extension(j):
     popup = browser.popup()
     j.check("waits-for-login", soon(lambda: "Signed out" in popup.words()), "a note that nobody is signed in", popup.words())
     c.outside.browser_login = [ada]
-    popup.click("Open a pinned tab")
+    popup.click("Open Claude")
     j.check("resets-in-popup", soon(lambda: "2 resets" in popup.words(), 25), "Ada Example, 2 resets", popup.words())
     j.check("credit-in-popup", soon(lambda: "$123.45" in popup.words(), 10), "$123.45", popup.words())
     c.keep("popup.txt", popup.words())
