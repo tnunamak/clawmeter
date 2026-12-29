@@ -118,7 +118,7 @@ color: "PROVIDER  WINDOW  USAGE        USED          AT RESET     RESETS IN  RUN
 color: "Claude    5h      ████░░░░░░┃   40%  forecast pending  reset passed"
 color: "          updated 12:00, just now"
 plain[claude]: Claude: updated 12:00, just now - 5h: 40% (reset passed, forecast pending)
-statusline: CM~ Claude 5h current 40% forecast pending
+statusline: CM~ Claude 5h last 40% forecast pending
 agent: Quota: worst=Claude 5h; current=40%; projected_at_reset=unknown; reset_in=passed; status=stale; quotas=[Claude 5h(current=40%,projected_at_reset=unknown,reset_in=passed,status=stale)].
 json[claude]: reading=fresh window=5h[forecast=stale exhaustion=unknown reset_known=true shown=true]
 

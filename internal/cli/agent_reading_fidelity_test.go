@@ -75,3 +75,43 @@ func TestJSONExplainsExpiredWithoutErrorAndFutureWindow(t *testing.T) {
 		t.Errorf("account=%v window=%v", beta, w)
 	}
 }
+
+func TestColorStatusNamesEmptyQuotaSources(t *testing.T) {
+	at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	out := &MultiProviderOutput{Providers: []ProviderFormatter{
+		{Name: "beta", DisplayName: "Beta", ExplicitlyEnabled: true, Data: &provider.UsageData{Provider: "beta", FetchedAt: at}},
+		{Name: "gamma", DisplayName: "Gamma", ExplicitlyEnabled: true, Data: &provider.UsageData{Provider: "gamma", FetchedAt: at.Add(time.Hour)}},
+	}}
+	v := out.buildView(at)
+	table := strings.Join(v.colorTable(), "\n")
+	for _, want := range []string{"Beta", "Gamma", "no usage reported", "observation time in future"} {
+		if !strings.Contains(table, want) {
+			t.Errorf("missing %q in %s", want, table)
+		}
+	}
+	for _, key := range []string{"beta", "gamma"} {
+		if got := v.summaryTier(key); got != 5 {
+			t.Errorf("%s tier=%d; empty reading is not a healthy quota", key, got)
+		}
+	}
+}
+
+func TestCompactStatusLabelsNoncurrentWindow(t *testing.T) {
+	at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		w    provider.UsageWindow
+		want string
+	}{
+		{"future observation", provider.UsageWindow{Name: "5h", Utilization: 20, Length: 5 * time.Hour, ResetsAt: at.Add(4 * time.Hour), ObservedAt: at.Add(time.Hour)}, "forecast stale"},
+		{"weekly reset passed", provider.UsageWindow{Name: "7d", Utilization: 100, Length: 7 * 24 * time.Hour, ResetsAt: at.Add(-time.Second), ObservedAt: at}, "forecast pending"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := &MultiProviderOutput{Providers: []ProviderFormatter{{Name: "beta", DisplayName: "Beta", Data: &provider.UsageData{Provider: "beta", FetchedAt: at, Windows: []provider.UsageWindow{tc.w}}}}}
+			line := out.buildView(at).statusLine()
+			if strings.Contains(line, "current") || !strings.Contains(line, "last ") || !strings.Contains(line, tc.want) || strings.Contains(line, "out now") {
+				t.Errorf("status=%s; want last observed, %s", line, tc.want)
+			}
+		})
+	}
+}
