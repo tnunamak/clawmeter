@@ -134,6 +134,13 @@ async function readConsole(getJSON, now, cache, post = async () => {}, shared = 
     }
     // The balance is checked before the spend, so that the field named is the
     // one that is wrong.
+    // A populated malformed amount is more informative than an absent
+    // currency. Missing in both fields still follows the usual checks.
+    if (nested != null && nested !== 0 && (!object(nested) || nested.exponent !== 2))
+      changed("balance", "balance.credits: exponent", numberProblem(nested?.exponent) || "unknown form");
+    for (const field of ["amount", "amount_without_scoped_credits"]) {
+      if (credits[field] != null) requireAmount("balance", field, credits[field], true);
+    }
     if (typeof credits.currency !== "string" || !/^[A-Za-z]{3}$/.test(credits.currency)) {
       changed("balance", "currency", textProblem(credits.currency));
     }

@@ -120,7 +120,7 @@ async function pairingToken() {
 // (Clawmeter can't read it), "failed" (Clawmeter couldn't save it),
 // "foreign" (another OS user's Clawmeter answered), or "unreachable"
 // (Clawmeter is not running).
-async function post(path, body) {
+async function post(path, body, allowUnsupported = false) {
   const token = await pairingToken();
   let response;
   try {
@@ -134,6 +134,10 @@ async function post(path, body) {
   }
   if (response.ok) return response.headers.get("Clawmeter-Reading") === "ignored" ? "ignored" : "saved";
   if (response.status === 401) return "foreign";
+  if (response.headers.get("Clawmeter-Reading") === "clock") return "clock";
+  if (response.headers.get("Clawmeter-Reading") === "failed") return "failed";
+  if (response.headers.get("Clawmeter-Reading") === "rejected") return "rejected";
+  if (allowUnsupported && response.status === 400) return "unsupported";
   return response.status >= 500 ? "failed" : "rejected";
 }
 
@@ -224,7 +228,7 @@ const knownErrors = new Set(["Redirected", "Unreadable answer", "Timeout", "Not 
 // Only these literal parser diagnostics may leave the parser; no provider text.
 const diagnosticFields = {
   organizations: ["organizations", "id", "capabilities"],
-  balance: ["balance", "amount", "amount_without_scoped_credits", "currency", "balance.credits: exponent", "computed balance",
+  balance: ["balance", "amount", "amount_without_scoped_credits", "currency", "balance.credits: exponent", "balance.credits: amount_minor", "computed balance",
     ...["tranches", "promo_tranches"].flatMap(list => [list, ...["granted_amount_minor_units", "remaining_amount_minor_units", "granted_at", "expires_at"].map(field => list + ": " + field)])],
   spend: ["amount", "resets_at"],
   workspaces: ["workspaces"],
@@ -272,7 +276,7 @@ function failed(failures, key, read) {
 function signal(status, previous) {
   if (status.delivery.length) {
     status.off = ["foreign", "unreachable"].find(kind => status.delivery.includes(kind)) || "";
-    status.refused = ["rejected", "failed"].find(kind => status.delivery.includes(kind));
+    status.refused = ["clock", "rejected", "failed"].find(kind => status.delivery.includes(kind));
     status.refusals = status.refused ? (previous?.refusals || 0) + 1 : 0;
   } else {
     status.off = previous?.off || "";
@@ -281,7 +285,8 @@ function signal(status, previous) {
   }
   if (status.off) return { off: true, problem: offProblem(status.off) };
   if (status.refusals < 3) return { off: false, problem: "" };
-  return { off: false, problem: status.refused === "failed" ? "The Clawmeter app couldn't save readings"
+  return { off: false, problem: status.refused === "clock" ? "Check your computer clock; Clawmeter couldn't use a reading time"
+    : status.refused === "failed" ? "The Clawmeter app couldn't save readings"
     : "Update the Clawmeter app; it can't read this browser's readings" };
 }
 
@@ -407,10 +412,14 @@ async function check() {
     let main = null;
     const elsewhere = new Set();
     const credits = await readEverySession("https://platform.claude.com/*", getJSON, async read => {
-      // Not sent with send: an older Clawmeter refuses the message, which is
-      // no reason to ask for an update.
+      // Older Clawmeter versions reject no_credits with a bare 400. Count
+      // every other delivery result, including a newer receiver's clock failure.
       const result = await readConsole(read, Date.now, cache, payload => send("/v1/api-credits", payload), pools,
-        none => post("/v1/status", { status: "no_credits", ...none }))
+        async none => {
+          const delivery = await post("/v1/status", { status: "no_credits", ...none }, true);
+          if (delivery !== "unsupported") status.delivery.push(delivery);
+          return delivery;
+        })
         .catch(error => ({ error, listed: error?.listed }));
       const listed = new Set(result.listed || []);
       if (read === getJSON && !main) {
@@ -448,7 +457,14 @@ async function check() {
       }
     }
     // The browser's own session is read first, then each tab.
-    const rawFailures = credits.results.flatMap(result => result.failures || result.error?.failures || []);
+    // A later session may reach a different failure. Select the newest
+    // actual observation; missing times sort last, ties keep input order.
+    const observation = failure => {
+      const at = Date.parse(failure.at);
+      return Number.isFinite(at) ? at : -Infinity;
+    };
+    const rawFailures = credits.results.flatMap(result => result.failures || result.error?.failures || [])
+      .sort((a, b) => observation(b) - observation(a));
     const failures = [...failed(rawFailures, "pool", pools.read),
       ...credits.results.map((result, i) => ({ name: i ? "A Claude Console tab" : "The Claude Console", ...result }))
         .filter(result => result.error && !result.error.failures).map(({ name, error }) => ({ name, ...problem(error) }))];

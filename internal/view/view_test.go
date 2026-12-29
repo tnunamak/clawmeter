@@ -679,3 +679,14 @@ func TestAStaleQuotaWindowRanksBeforeAStaleMoneyWindow(t *testing.T) {
 		t.Fatalf("worst = %+v; a window with a reset ranks before one without", snap.Worst)
 	}
 }
+
+func TestRankWindowFreshBeforeStaleWithinFreshAccounts(t *testing.T) {
+	accounts := []Account{
+		{Key: "old", Reading: Reading{State: ReadingFresh}, Windows: []Window{{Name: "5h", Stale: true, Used: 90, Reset: Reset{Known: true}, Forecast: Forecast{State: ForecastKnown, Pct: 99}}}},
+		{Key: "new", Reading: Reading{State: ReadingFresh}, Windows: []Window{{Name: "7d", Used: 20, Reset: Reset{Known: true}, Forecast: Forecast{State: ForecastKnown, Pct: 30}}}},
+	}
+	ranked := rankWindows(accounts)
+	if len(ranked) != 2 || ranked[0].account != 1 {
+		t.Fatalf("rank=%+v, fresh window must lead stale one", ranked)
+	}
+}

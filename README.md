@@ -34,6 +34,8 @@ Windows:
 
 Download `ClawmeterSetup.exe` from the [latest release](https://github.com/tnunamak/clawmeter/releases/latest), verify it with `SHA256SUMS.txt`, then run the installer. It creates a Start Menu tray shortcut, adds `clawmeter` to your user `PATH`, and includes an uninstall entry.
 
+Open a new PowerShell terminal after the installer updates your PATH before running the commands below.
+
 Windows artifacts are currently unsigned. The future signing path is documented in the [Code signing policy](docs/code-signing.md) and [SignPath readiness checklist](docs/signpath-readiness.md).
 
 ```powershell
@@ -51,6 +53,8 @@ Advanced/manual fallback: download `clawmeter-windows-amd64.exe` from the same r
 ```powershell
 .\clawmeter-windows-amd64.exe providers
 ```
+
+For the portable Windows binary, use `.\clawmeter-windows-amd64.exe` instead of the bare `clawmeter` command in setup and doctor below, unless you have added its directory to PATH.
 
 You can also download `.deb`, `.rpm`, macOS, Linux, and Windows binaries from the [latest release](https://github.com/tnunamak/clawmeter/releases/latest).
 
@@ -239,7 +243,7 @@ When too little of the window has elapsed to project a pace (forecasting needs
 10% of the window, capped at one hour), the meter shows an estimate from the
 usage seen so far. It keeps the forecast state as `warming` and labels the
 estimate `from used so far`; it does not treat that value as a pace projection.
-`no forecast` means used percent is unavailable. `forecast stale` means the
+`no forecast` means a pace projection is unavailable; the used percentage may still be known. `forecast stale` means the
 reading is more than an hour old.
 `forecast pending` means the window reset after the last reading, so its
 forecast waits for the next one. A reading past the reading age (two poll intervals plus a minute), such as

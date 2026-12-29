@@ -1,6 +1,8 @@
 package autostart
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -46,4 +48,27 @@ func TestDesktopEntryEnablesGNOMEAutostart(t *testing.T) {
 		}
 	}
 	t.Fatalf("GNOME would not start the enabled application: %s", entry)
+}
+
+func TestSudoUninstallRefusesPreservedHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	t.Setenv("SUDO_UID", "1234")
+	path, err := desktopPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Uninstall(); err == nil {
+		t.Error("uninstall accepted another home directory")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "fixture" {
+		t.Fatalf("login entry = %q, %v", got, err)
+	}
 }

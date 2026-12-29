@@ -357,8 +357,11 @@ var (
 func saveDuet(payload extensionDuetPayload, accounts func() []Account, now time.Time) error {
 	observedAt, timeErr := extensionObservedAt(payload.ObservedAt, now)
 	if payload.SignedOut {
-		if timeErr != nil || payload.Organization != "" || !payload.absent() {
+		if payload.Organization != "" || !payload.absent() {
 			return errDuetInvalid
+		}
+		if timeErr != nil {
+			return fmt.Errorf("%w: %w", errDuetInvalid, timeErr)
 		}
 		return writeDuetSignedOut(earlier(observedAt, now))
 	}
@@ -383,13 +386,13 @@ func saveDuet(payload extensionDuetPayload, accounts func() []Account, now time.
 	case timeErr != nil:
 		// A reading with a time Clawmeter can't read or accept still comes
 		// from a usage read of this organization; it revokes as of now.
-		observedAt, err = now, fmt.Errorf("%w: %v", errDuetInvalid, timeErr)
+		observedAt, err = now, fmt.Errorf("%w: %w", errDuetInvalid, timeErr)
 	case payload.absent():
 		err = errDuetAbsent
 	case observedAt.After(now):
 		// The extension runs on this computer, so a reading dated after it
 		// arrived has a time Clawmeter can't trust.
-		err = fmt.Errorf("%w: reading dated in the future", errDuetInvalid)
+		err = fmt.Errorf("%w: %w", errDuetInvalid, errObservationClock)
 	default:
 		if bonus, decodeErr := decodeDuetBonus(payload.Bonus); decodeErr != nil {
 			err = fmt.Errorf("%w: %v", errDuetInvalid, decodeErr)

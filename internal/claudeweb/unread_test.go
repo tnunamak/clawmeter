@@ -255,3 +255,44 @@ func TestExtensionNoCreditsTakesTheSavedBalanceOutOfUse(t *testing.T) {
 		t.Fatal("a refused message changed the saved balance")
 	}
 }
+
+func TestNoCreditsClockFailureDistinguishedFromOldReceiver(t *testing.T) {
+	isolateUserCache(t)
+	handler := ExtensionHandler(nil, nil, noToken)
+	body, _ := json.Marshal(map[string]any{"status": "no_credits", "pool": poolHash("example"), "observed_at": ago(time.Hour)})
+	response := extensionRequest(handler, "POST", "/v1/status", extensionAddress, ExtensionOrigins[0], string(body))
+	if response.Code != 400 || response.Header().Get("Clawmeter-Reading") != "clock" {
+		t.Fatalf("clock failure returned %d %q", response.Code, response.Header().Get("Clawmeter-Reading"))
+	}
+}
+
+func TestBalanceClockFailureReportsClockWithoutSaving(t *testing.T) {
+	isolateUserCache(t)
+	handler := ExtensionHandler(nil, nil, noToken)
+	body := extensionBody(t)
+	body["observed_at"] = ago(time.Hour)
+	raw, _ := json.Marshal(body)
+	response := extensionRequest(handler, "POST", "/v1/api-credits", extensionAddress, ExtensionOrigins[0], string(raw))
+	if response.Code != 400 || response.Header().Get("Clawmeter-Reading") != "clock" {
+		t.Fatalf("clock failure returned %d %q", response.Code, response.Header().Get("Clawmeter-Reading"))
+	}
+	if len(savedPoolNames(t)) != 0 {
+		t.Fatal("a refused balance was saved")
+	}
+}
+
+func TestUnreadNotesAgeOutWhenTheNextCheckReports(t *testing.T) {
+	isolateUserCache(t)
+	at := time.Now().UTC()
+	old := unreadDiagnostic{Pool: poolHash("old"), Part: "balance", Field: "amount", Problem: "missing", At: at.Add(-8 * 24 * time.Hour).Format(time.RFC3339Nano)}
+	recent := unreadDiagnostic{Pool: poolHash("recent"), Part: "balance", Field: "currency", Problem: "missing", At: at.Add(-time.Hour).Format(time.RFC3339Nano)}
+	if err := writeUnread([]unreadDiagnostic{old, recent}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mergeUnread(nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if got := unreadFields(t); len(got) != 1 || got[recent.Pool] != "currency" {
+		t.Fatalf("expired diagnostic retained: %v", got)
+	}
+}

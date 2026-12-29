@@ -58,9 +58,11 @@ Consumers should:
 A fresh usage reading can still have an unknown forecast. In particular, a
 monthly quota with an unknown start can omit `usage.stale` and report legacy
 `indicator="unknown"`. An absent `usage.stale` means false; use the source's
-evaluated `view.reading.state` as the freshness field. One window can be older than
-its account's fresh reading; that window then carries its own `reading` with state
-`stale` and its `observed_at`, and `--agent` gives it `status=stale` and `data=stale`.
+evaluated `view.reading.state` as the freshness field. One window can be stale
+despite its account's fresh reading (too old, dated in the future, or missing
+its observation time). That window carries its own `reading` with state `stale`,
+a reason and its `observed_at` if known; `--agent` gives it `status=stale` and
+`data=stale`. A stale account's windows inherit that stale reading state.
 `--agent` lists under `unavailable=[...]` accounts with failed or expired readings
 and no retained quota windows, explicitly enabled sources with no reading
 (`state=unavailable`, `reason="no reading yet"`), and successful readings that
@@ -68,7 +70,8 @@ reported no usage data (`state=fresh`, `reason="no usage reported"`). An account
 with retained quota windows appears in `quotas=[...]` with its reading state
 instead. A reading that reported no usage is not a failed read or zero quota
 usage. A stale empty reading is listed as `state=stale`
-with its stale reason. JSON `view.reading` carries the same state and reason.
+with its stale reason. JSON `view.reading` carries the same state and reason,
+including `login expired` if the expired reading had no error text.
 Accounts with balances, credits or local usage keep their own summaries;
 prepaid balances are under `balances=[...]`, except those of accounts whose
 reading failed or expired. A stale reading can carry a known forecast for up to

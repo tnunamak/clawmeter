@@ -230,11 +230,12 @@
         "shown": { "type": "boolean", "description": "Whether list surfaces show this window to people." },
         "reading": {
           "type": "object",
-          "description": "Present only when this window is older than its account's fresh reading and no longer current.",
+          "description": "Present when this window is not current despite a fresh account reading (too old, dated in the future, or missing the observation time).",
           "required": ["state"],
           "properties": {
             "state": { "enum": ["stale"] },
-            "observed_at": { "type": "string", "format": "date-time" }
+            "observed_at": { "type": "string", "format": "date-time" },
+            "reason": { "type": "string", "description": "Why the window observation is stale, e.g. observation time in future." }
           },
           "additionalProperties": true
         },

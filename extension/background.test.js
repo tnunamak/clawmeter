@@ -1398,3 +1398,51 @@ test("a check that can read every organization sends Clawmeter no list of unread
   await vm.runInContext("poll()", w.context);
   assert.equal(posts.filter(body => body.status === "unread").length, 1);
 });
+
+test("a new Clawmeter that cannot save no credits reports delivery failure", async () => {
+  for (const [status, headers, off] of [
+    [500, new Headers(), false],
+    [400, new Headers({"Clawmeter-Reading": "failed"}), false],
+    [401, new Headers(), true],
+  ]) {
+    const pool = "d".repeat(64);
+    const w = worker(async (_get, _now, _cache, _post, pools, none) => {
+      pools.read.add(pool);
+      await none({pool, observed_at:"2026-10-24T12:00:00.000Z"});
+      return {status:"ok", payloads:[], listed:[pool], failures:[], noCredits:[{pool,name:"Invented"}]};
+    }, async () => ({ok:false, status, headers}));
+    for (let i = 0; i < 3; i++) await vm.runInContext("poll()", w.context);
+    if (off) assert.equal(w.sessions.at(-1).status.off, "foreign");
+    else assert.ok(w.badges.includes("!"), "save failure should give the delivery badge");
+  }
+});
+
+test("newest unread field wins across sessions and in the local diagnostic", async () => {
+  const pool = "d".repeat(64), posts = [];
+  let reads = 0;
+  const w = worker(async () => ({
+    status:"ok", payloads:[], listed:[pool], failures:[{
+      pool, at:reads++ === 0 ? "2026-10-24T12:00:00Z" : "2026-10-24T12:01:00Z", name:"Invented",
+      error:"Claude Console credit data changed format", part:"balance", field:reads === 1 ? "currency" : "amount", problem:"missing"
+    }]
+  }), async (url, options) => {
+    if (url.startsWith("http://127.0.0.1")) posts.push(JSON.parse(options.body));
+    return {ok:true,status:204,headers:new Headers()};
+  }, undefined, {tabs:[{id:1,url:"https://platform.claude.com/"}]});
+  await vm.runInContext("poll()", w.context);
+  assert.equal(w.sessions.at(-1).status.console.failures[0].field,"amount");
+  assert.equal(posts.find(p=>p.status==="unread").failures[0].field,"amount");
+});
+
+test("a clock-skew refusal is not an old receiver or save failure", async () => {
+  const w = worker(async () => ({status:"ok", payloads:[], listed:[], failures:[]}),
+    async () => ({ok:false, status:400, headers:new Headers({"Clawmeter-Reading":"clock"})}));
+  assert.equal(await vm.runInContext('post("/v1/api-credits", {}, true)', w.context), "clock");
+  assert.match(vm.runInContext('signal({delivery:["clock"]}, {refusals:2}).problem', w.context), /check your computer clock/i);
+});
+
+test("a clock refusal takes priority over a generic rejection", async () => {
+  const w = worker(async () => ({}), async () => ({ok: false, status: 400, headers: new Headers({"Clawmeter-Reading": "rejected"})}));
+  assert.equal(await vm.runInContext('post("/v1/status", {}, true)', w.context), "rejected");
+  assert.match(vm.runInContext('signal({delivery:["rejected", "clock"]}, {refusals:2}).problem', w.context), /check your computer clock/i);
+});

@@ -153,6 +153,7 @@ test("the connection line names each way a reading can fail", () => {
   assert.equal(context.connection({ delivery: ["saved", "ignored"] }).tone, "ok");
   assert.match(context.connection({ delivery: ["unreachable"], off: true }).text, /isn't running/);
   assert.match(context.connection({ delivery: ["rejected"], refused: "rejected" }).text, /update Clawmeter/);
+  assert.match(context.connection({ delivery: ["clock"], refused: "clock" }).text, /check your computer clock/i);
   assert.match(context.connection({ delivery: ["saved", "failed"], refused: "failed" }).text, /couldn't save/);
   // A check that sent nothing shows what the last one found.
   assert.match(context.connection({ delivery: [], off: true }).text, /isn't running/);
@@ -160,6 +161,12 @@ test("the connection line names each way a reading can fail", () => {
   assert.match(context.connection({ delivery: [], refused: "failed" }).text, /couldn't save/);
   assert.match(context.connection({ delivery: [], refused: "rejected" }).text, /update Clawmeter/);
   assert.match(context.connection({ delivery: [] }).text, /Nothing to send/);
+});
+
+test("the billing row explains a refused clock reading", () => {
+  const { context, text } = popup();
+  context.render({ openai: { delivery: "clock" } });
+  assert.match(text(context.document.getElementById("openai")), /check your computer clock/i);
 });
 
 test("a refresh the worker answers false shows the failed notice; undefined does not", async () => {

@@ -67,6 +67,9 @@ func uninstall() error {
 	if err != nil {
 		return err
 	}
+	if err := checkUnixUninstallPath(path); err != nil {
+		return err
+	}
 	exec.Command("launchctl", "bootout", guiDomain()+"/"+launchAgentLabel).Run()
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err

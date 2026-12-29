@@ -494,3 +494,18 @@ test("a refusal keeps the time its organization was read", async () => {
   const result = await readConsole(f.getJSON, () => time += 1000, {});
   assert.equal(result.failures[0].at, new Date(new Date(now).getTime() + 3000).toISOString());
 });
+
+test("a populated malformed balance field is named even when currency is absent", async () => {
+  for (const [patch, field] of [
+    [{amount:"bad"}, "amount"],
+    [{balance:{credits:{exponent:4,amount_minor:0}}}, "balance.credits: exponent"],
+  ]) {
+    const f = fixture();
+    f.data[creditsPath] = {...noBalance, ...patch};
+    f.data[spendPath] = {amount:null,resets_at:null};
+    await assert.rejects(readConsole(f.getJSON, now, {}), error => {
+      assert.equal(error.field, field);
+      return true;
+    });
+  }
+});

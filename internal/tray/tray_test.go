@@ -1284,11 +1284,25 @@ func TestLatestTrayStateWaitsForRenderBarrier(t *testing.T) {
 		t.Fatal("render never came to the barrier")
 	}
 	// A usage refresh publishes while the older status render is queued.
-	s.mu.Lock()
-	s.lastResults = fresh
-	s.mu.Unlock()
+	published := make(chan struct{})
+	go func() {
+		s.mu.Lock()
+		s.lastResults = fresh
+		s.mu.Unlock()
+		close(published)
+	}()
+	select {
+	case <-published:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("usage refresh blocked by queued render")
+	}
 	close(release)
-	<-done
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("queued render never finished")
+	}
 	if rendered["fresh"] != fresh["fresh"] || rendered["old"] != nil {
 		t.Fatalf("queued older render used stale snapshot: %v", rendered)
 	}

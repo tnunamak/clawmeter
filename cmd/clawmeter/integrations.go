@@ -151,6 +151,14 @@ func setupClaudeStatuslines(cfg *config.Config, dryRun bool) []integrationResult
 	}
 	if savedToken {
 		results = append(results, skipped("the default login: "+tokenReason)...)
+	} else if len(results) > 0 {
+		// The added accounts can be set up without the normal login. Tell
+		// the person about its missing folder without adding it to the setup.
+		if path, err := claudeSettingsPath(); err == nil && paths[path] == 0 {
+			if _, err := os.Stat(filepath.Dir(path)); os.IsNotExist(err) {
+				results[0].Detail += "; the normal Claude Code login folder is missing; start Claude Code once if you use that login"
+			}
+		}
 	}
 	return results
 }

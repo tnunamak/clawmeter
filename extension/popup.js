@@ -71,6 +71,7 @@ function connection(status) {
   if (status.off) return { text: "The Clawmeter app isn't running", tone: "bad" };
   if (status.refused === "rejected") return { text: "Clawmeter refused a reading; update Clawmeter", tone: "bad" };
   if (status.refused === "failed") return { text: "Clawmeter couldn't save a reading", tone: "bad" };
+  if (status.refused === "clock") return { text: "Clawmeter refused the reading time; check your computer clock", tone: "bad" };
   if (!status.delivery?.length) return { text: "Nothing to send to Clawmeter yet", tone: "" };
   return { text: "Sending to Clawmeter", tone: "ok" };
 }
@@ -129,7 +130,7 @@ const report = () => link("report it", "https://github.com/tnunamak/clawmeter/is
 // Only these literal parser diagnostics may leave the parser; no provider text.
 const diagnosticFields = {
   organizations: ["organizations", "id", "capabilities"],
-  balance: ["balance", "amount", "amount_without_scoped_credits", "currency", "balance.credits: exponent", "computed balance",
+  balance: ["balance", "amount", "amount_without_scoped_credits", "currency", "balance.credits: exponent", "balance.credits: amount_minor", "computed balance",
     ...["tranches", "promo_tranches"].flatMap(list => [list, ...["granted_amount_minor_units", "remaining_amount_minor_units", "granted_at", "expires_at"].map(field => list + ": " + field)])],
   spend: ["amount", "resets_at"],
   workspaces: ["workspaces"],
@@ -201,8 +202,14 @@ function render(status) {
   element("claude").replaceChildren(...claude(status?.claude));
   element("console").replaceChildren(...credits(status?.console));
   if (status?.openai) {
-    const ok = status.openai.delivery === "saved";
-    element("openai").replaceChildren(paragraph(ok ? "Billing reading saved. Balances and offers appear separately in Clawmeter." : "The billing reading couldn't reach Clawmeter. Open the app, then reopen billing.", ok ? "muted" : "warn"));
+    const delivery = status.openai.delivery;
+    const message = {
+      saved: "Billing reading saved. Balances and offers appear separately in Clawmeter.",
+      clock: "Clawmeter refused the billing reading time. Check your computer clock.",
+      rejected: "Clawmeter couldn't use the billing reading. Reopen billing to try again.",
+      failed: "Clawmeter couldn't save the billing reading. Reopen billing to try again.",
+    }[delivery] ?? "The billing reading couldn't reach Clawmeter. Open the app, then reopen billing.";
+    element("openai").replaceChildren(paragraph(message, delivery === "saved" ? "muted" : "warn"));
     element("open-openai").textContent = "Open OpenAI billing…";
   }
   element("updated").textContent = status?.at

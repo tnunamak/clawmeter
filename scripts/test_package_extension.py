@@ -85,6 +85,17 @@ class PackageExtensionTests(unittest.TestCase):
             self.assertEqual(archive.read("worker-v2.js"), b"new worker " * 32)
             self.assertEqual(archive.read("panel.html"), b"new panel " * 32)
 
+    def test_refuses_output_that_names_the_same_manifest(self):
+        manifest = self.extension / "manifest.json"
+        before = manifest.read_bytes()
+        self.output = self.extension / "MANIFEST.JSON"
+        if not self.output.exists():
+            os.link(manifest, self.output)
+        with self.assertRaisesRegex(SystemExit, "refusing to overwrite an extension input"):
+            self.package()
+        self.assertEqual(manifest.read_bytes(), before)
+        self.assertTrue(os.path.samefile(manifest, self.output))
+
     def test_asset_resolving_outside_extension_is_refused(self):
         resolve = Path.resolve
 

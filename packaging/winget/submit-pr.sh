@@ -24,6 +24,10 @@ if [[ $# -lt 1 || $# -gt 2 ]]; then
 fi
 
 tag="$1"
+if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "The tag must look like v1.2.3, not: ${tag}" >&2
+  exit 2
+fi
 version="${tag#v}"
 package_id="tnunamak.Clawmeter"
 manifest_dir="${2:-packaging/winget/out/manifests/t/tnunamak/Clawmeter/${version}}"
@@ -32,7 +36,11 @@ upstream_repo="${WINGET_UPSTREAM_REPO:-microsoft/winget-pkgs}"
 fork_owner="${fork_repo%%/*}"
 branch="${WINGET_BRANCH:-add-clawmeter-${version}}"
 work_root="${WINGET_WORK_ROOT:-${HOME}/.tmp}"
-dry_run="${WINGET_DRY_RUN:-0}"
+dry_run="${WINGET_DRY_RUN-0}"
+case "$dry_run" in
+  0|1) ;;
+  *) echo "WINGET_DRY_RUN must be 0 or 1" >&2; exit 2 ;;
+esac
 target_parent="manifests/t/tnunamak/Clawmeter"
 ownership_marker='<!-- clawmeter-winget-submit:v1 -->'
 
@@ -165,6 +173,40 @@ if ! valid_manifest_set "$manifest_dir" ||
 fi
 manifest_dir="$snapshot_dir"
 
+# Check the snapshot's complete package/version identity before any upstream
+# lookup. Minimal dry-run fixtures may omit both fields, as before.
+for manifest in "$manifest_dir/$package_id.yaml" "$manifest_dir/$package_id.installer.yaml" "$manifest_dir/$package_id.locale.en-US.yaml"; do
+  locale=0
+  [[ "$manifest" != "$manifest_dir/$package_id.locale.en-US.yaml" ]] || locale=1
+  if ! awk -v package="$package_id" -v version="$version" -v dry="$dry_run" -v locale="$locale" '
+    function scalar(text) {
+      sub(/^[^:]*:[[:space:]]*/, "", text)
+      sub(/[[:space:]]+$/, "", text)
+      return text
+    }
+    /^PackageIdentifier:/ { identifiers++; if (scalar($0) != package) invalid = 1 }
+    /^PackageVersion:/ { versions++; if (scalar($0) != version) invalid = 1 }
+    locale {
+      key = $0
+      sub(/[[:space:]]*:.*$/, "", key)
+      single = sprintf("%c", 39)
+      if (key == "PackageName" || key == "\"PackageName\"" || key == single "PackageName" single) {
+        names++
+        if (scalar($0) != "Clawmeter") invalid = 1
+      }
+    }
+    END {
+      full_identity = identifiers == 1 && versions == 1
+      minimal_dry_run = dry == 1 && identifiers == 0 && versions == 0
+      if (invalid || (!full_identity && !minimal_dry_run)) exit 1
+      if (locale && names != 1 && !(minimal_dry_run && names == 0)) exit 1
+    }
+  ' "$manifest"; then
+    echo "refusing to submit: manifest package, name, or version is invalid in ${manifest##*/}" >&2
+    exit 1
+  fi
+done
+
 if ! command -v gh >/dev/null 2>&1; then
   echo "missing dependency: gh" >&2
   exit 1
@@ -256,6 +298,12 @@ if ! installer_url="$(awk -v package="$package_id" -v version="$version" -v dry=
   echo "refusing to submit: installer manifest package, version, or InstallerUrl is invalid or ambiguous" >&2
   exit 1
 fi
+
+release_url="https://github.com/tnunamak/clawmeter/releases/download/${tag}"
+case "$installer_url" in
+  "$release_url/ClawmeterSetup.exe"|"$release_url/clawmeter-windows-amd64.exe") ;;
+  *) echo "refusing to submit: InstallerUrl does not name a Clawmeter release asset for $tag" >&2; exit 1 ;;
+esac
 
 existing_package_pr_output="$(open_package_prs)"
 existing_package_prs=()

@@ -297,11 +297,17 @@ func (v outputView) colorLines(i int, layout tableLayout) []string {
 			addSpan(announced)
 		}
 	}
+	if len(lines) == 0 && acct.NoUsageReported {
+		addSpan(dim + "no usage reported" + reset)
+		if acct.Reading.State == view.ReadingStale && readingReason(acct.Reading) != "" {
+			addSpan(dim + readingReason(acct.Reading) + reset)
+		}
+	}
 	if note != "" {
 		addSpan(dim + note + reset)
 	}
 	if pf.Data != nil && (acct.Reading.State == view.ReadingFresh || acct.Reading.State == view.ReadingStale) {
-		if shown := acct.ShownWindows(); len(shown) > 0 || pf.Data.Stale {
+		if shown := acct.ShownWindows(); len(shown) > 0 || pf.Data.Stale || acct.NoUsageReported {
 			addSpan(dim + updatedLabel(pf.Data, shown, now) + reset)
 		}
 	}
@@ -758,14 +764,15 @@ func (v outputView) statusLine() string {
 		return fmt.Sprintf("%s %s %s last %s %s", prefix, display, window.Name, format.Percent(window.Used), acct.Reading.State)
 	}
 
-	readingNote := ""
-	if acct.Reading.State == view.ReadingStale {
-		readingNote = " (last good " + acct.Reading.ObservedAt.Local().Format("15:04") + ")"
-	}
+	readingNote := compactWindowNote(acct.Reading, window, v.snap.At)
 
 	if !known {
 		indicator := window.ForecastWords()
-		line := fmt.Sprintf("%s %s %s current %s %s", prefix, display, window.Name, format.Percent(window.Used), indicator)
+		when := "current"
+		if window.Stale || window.Forecast.State.Lapsed() || acct.Reading.State != view.ReadingFresh {
+			when = "last"
+		}
+		line := fmt.Sprintf("%s %s %s %s %s %s", prefix, display, window.Name, when, format.Percent(window.Used), indicator)
 		if outNow {
 			line += " out now"
 		}
@@ -780,6 +787,25 @@ func (v outputView) statusLine() string {
 		line += " out " + format.FormatDuration(window.Exhaustion.RunsOutIn)
 	}
 	return line + readingNote
+}
+
+// compactWindowNote keeps a retained window's own observation separate from the
+// account's latest poll, which may have updated a different window.
+func compactWindowNote(reading view.Reading, window view.Window, now time.Time) string {
+	if !window.Stale && reading.State != view.ReadingStale {
+		return ""
+	}
+	observed := window.ObservedAt
+	if observed.IsZero() {
+		observed = reading.ObservedAt
+	}
+	if observed.IsZero() {
+		return " (stale reading)"
+	}
+	if observed.After(now) {
+		return " (observation time in future)"
+	}
+	return " (last good " + observed.Local().Format("15:04") + ")"
 }
 
 // AgentSummary returns a token-efficient but precise status for AI agents.
@@ -1799,6 +1825,9 @@ func summaryUrgency(pf *ProviderFormatter, acct *view.Account) summaryState {
 		// Credits read beside a failed usage reading say nothing about the quota.
 		return summaryState{tier: 1}
 	}
+	if acct.NoUsageReported && !failed {
+		return summaryState{tier: 5}
+	}
 	var maxPct float64
 	fresh := acct.Reading.State == view.ReadingFresh
 	lapsed := false
@@ -1929,16 +1958,20 @@ func (v outputView) printSummary(colorMode bool) {
 		}
 
 		paceWord := worstU.window.ForecastWords()
+		acct := v.account(v.entries[worstIdx].key)
 		if worstU.window.Forecast.State != view.ForecastKnown && worstU.window.Name != "" {
-			paceWord = fmt.Sprintf("current %s %s", format.Percent(worstU.window.Used), paceWord)
+			when := "current"
+			if acct.Reading.State != view.ReadingFresh || worstU.window.Stale || worstU.window.Forecast.State.Lapsed() {
+				when = "last"
+			}
+			paceWord = fmt.Sprintf("%s %s %s", when, format.Percent(worstU.window.Used), paceWord)
 		}
 		if worstU.tier == 3 && worstU.window.Name == "" {
 			paceWord = "forecast stale"
 		}
 		line = fmt.Sprintf("⚠ %s %s%s", windowLabel, paceWord, etaStr)
-		acct := v.account(v.entries[worstIdx].key)
-		if acct.Reading.State == view.ReadingStale && worstU.window.Forecast.State != view.ForecastStale {
-			line += " (last good " + acct.Reading.ObservedAt.Local().Format("15:04") + ")"
+		if worstU.window.Forecast.State != view.ForecastStale || worstU.window.Stale {
+			line += compactWindowNote(acct.Reading, worstU.window, v.snap.At)
 		}
 		if rest != "" {
 			line += " — " + rest

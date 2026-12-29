@@ -38,7 +38,7 @@ vm_memory_preflight || { echo 'returned to caller'; exit 19; }
         self.assertEqual(result.stdout.splitlines(), ["returned to caller"])
         self.assertIn("refusing to boot VM", result.stderr)
 
-    def run_tcg(self, generated):
+    def run_tcg(self, generated, check_log=False):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             (root / "launch.sh").write_text(generated)
@@ -69,6 +69,10 @@ exit "$rc"
 """
             result = run(shell_function("start_tcg_fallback") + "\n" + stubs,
                          env=dict(os.environ, ROOT=d, TRACE=str(trace), PATH=f"{d}:/usr/bin:/bin"))
+            if check_log:
+                script = (root / "tcg-launch.sh").read_text()
+                self.assertIn(f"2>{root}/tcg.err", script)
+                self.assertNotIn("windows-11/tcg.err", script)
             return result, trace.read_text() if trace.exists() else ""
 
     def test_auth_refusal_is_not_retried(self):
@@ -77,6 +81,9 @@ exit "$rc"
         self.assertEqual(result.stdout.splitlines(), ["probe"])
         self.assertIn("auth failed", result.stderr)
         self.assertNotIn("did not become usable", result.stderr)
+
+    def test_tcg_log_belongs_to_the_selected_vm(self):
+        self.run_tcg("fake-qemu -machine q35,accel=kvm 2>/dev/null\n", check_log=True)
 
     def test_unsupported_accelerator_is_never_launched(self):
         result, trace = self.run_tcg("fake-qemu -accel kvm\n")

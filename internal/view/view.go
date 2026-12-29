@@ -607,7 +607,7 @@ func rankWindows(accounts []Account) []candidate {
 			// Fresh before not fresh, and within each, a quota window with
 			// a reset before a money or policy-only one.
 			class := 0
-			if account.Reading.State != ReadingFresh {
+			if account.Reading.State != ReadingFresh || win.Stale {
 				class += 2
 			}
 			if !win.Reset.Known {
