@@ -173,8 +173,10 @@ func ExtensionHandler(accounts func() []Account, saved func(Result), token func(
 			http.Error(w, "not allowed", http.StatusForbidden)
 			return
 		}
+		// A POST, not a GET: Brave (Chromium) sends the extension's Origin on a POST but
+		// not on a GET, and admit needs that Origin.
 		if r.URL.Path == "/v1/account-freshness" {
-			if !admit(w, r, http.MethodGet, ExtensionOrigins...) {
+			if !admit(w, r, http.MethodPost, ExtensionOrigins...) {
 				return
 			}
 			if paired, err := checkPairing(r.Header.Get("Clawmeter-Token"), token); err != nil {

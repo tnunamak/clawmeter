@@ -1460,7 +1460,7 @@ test("account freshness is read with the pairing token, and the popup gets site 
   await tick(); await tick();
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, "http://127.0.0.1:17344/v1/account-freshness");
-  assert.equal(requests[0].options.method, "GET");
+  assert.equal(requests[0].options.method, "POST");
   assert.equal(requests[0].options.headers["Clawmeter-Token"], "paired");
   assert.deepEqual(JSON.parse(JSON.stringify(replied)), {
     answer: { accounts: [{ source: "openai", name: "Org", age_seconds: null, live: false }] },
