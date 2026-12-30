@@ -533,9 +533,12 @@ async function accountFreshness() {
   const token = await pairingToken();
   let answer = null;
   try {
+    // POST, not GET: the app admits only requests whose Origin is the extension's,
+    // and Brave (Chromium) sends no Origin on a GET from an extension.
     const response = await request("http://127.0.0.1:17344/v1/account-freshness", {
-      method: "GET", credentials: "omit",
-      headers: token ? { "Clawmeter-Token": token } : {},
+      method: "POST", credentials: "omit",
+      headers: { "Content-Type": "application/json", ...(token ? { "Clawmeter-Token": token } : {}) },
+      body: "{}",
     });
     if (response.ok) answer = await response.json();
   } catch {

@@ -687,7 +687,7 @@ def tray_after_an_outage(j):
     j.check("back-at-one-click", soon(lambda: "47% used" in d.words()), "47% used after one click", d.words())
 
 
-@journey("installed waits-for-login resets-in-popup credit-in-popup in-the-tray on-the-command-line for-agents "
+@journey("installed waits-for-login resets-in-popup credit-in-popup account-numbers-named in-the-tray on-the-command-line for-agents "
          "doctor-sees-it no-credits-drops-the-old-balance balance-comes-back no-credits-is-no-error refused-field-named refused-field-in-file used-up-credits signed-out-again", needs=(*TRAY, "chromium"))
 def browser_extension(j):
     from browser import Browser, chromium
@@ -705,6 +705,8 @@ def browser_extension(j):
     popup.click("Open Claude")
     j.check("resets-in-popup", soon(lambda: "2 resets" in popup.words(), 25), "Ada Example, 2 resets", popup.words())
     j.check("credit-in-popup", soon(lambda: "$123.45" in popup.words(), 10), "$123.45", popup.words())
+    j.check("account-numbers-named", soon(lambda: "Claude: numbers are missing." in popup.words(), 15)
+            and "Couldn't check account numbers" not in popup.words(), "the account line names Claude, not the error line", popup.words())
     c.keep("popup.txt", popup.words())
     j.check("in-the-tray", soon(lambda: "$123.45" in d.words() and "Resets: 2" in d.words(), 15), "$123.45 left and 2 resets", d.words())
     d.keep("tray-extension.txt")

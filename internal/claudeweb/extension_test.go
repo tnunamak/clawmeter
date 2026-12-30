@@ -502,13 +502,16 @@ func TestExtensionAccountFreshness(t *testing.T) {
 		handler.ServeHTTP(response, request)
 		return response
 	}
+	// Brave (Chromium) sends no Origin on an extension's GET, so the extension POSTs this
+	// read as it does its other calls. A GET is refused by its method.
 	for _, tc := range []struct {
 		name, method, host, origin string
 		want                       int
 	}{
-		{"host", "GET", "localhost:17344", ExtensionOrigins[0], http.StatusForbidden},
-		{"origin", "GET", extensionAddress, "https://platform.claude.com", http.StatusForbidden},
-		{"method", "POST", extensionAddress, ExtensionOrigins[0], http.StatusMethodNotAllowed},
+		{"host", "POST", "localhost:17344", ExtensionOrigins[0], http.StatusForbidden},
+		{"origin", "POST", extensionAddress, "https://platform.claude.com", http.StatusForbidden},
+		{"no origin", "POST", extensionAddress, "", http.StatusForbidden},
+		{"method", "GET", extensionAddress, ExtensionOrigins[0], http.StatusMethodNotAllowed},
 		{"preflight", "OPTIONS", extensionAddress, ExtensionOrigins[0], http.StatusNoContent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -520,7 +523,7 @@ func TestExtensionAccountFreshness(t *testing.T) {
 	if got := get("OPTIONS", extensionAddress, ExtensionOrigins[0], ""); !strings.Contains(got.Header().Get("Access-Control-Allow-Headers"), "Clawmeter-Token") {
 		t.Fatalf("preflight allows %q", got.Header().Get("Access-Control-Allow-Headers"))
 	}
-	if got := get("GET", extensionAddress, ExtensionOrigins[0], strings.Repeat("0", 64)); got.Code != http.StatusUnauthorized {
+	if got := get("POST", extensionAddress, ExtensionOrigins[0], strings.Repeat("0", 64)); got.Code != http.StatusUnauthorized {
 		t.Fatalf("wrong token = %d", got.Code)
 	}
 
@@ -571,7 +574,7 @@ func TestExtensionAccountFreshness(t *testing.T) {
 		"link": map[string]any{"state": "unlinked", "observed_at": now.UTC().Format(time.RFC3339Nano)},
 	})
 
-	got := get("GET", extensionAddress, ExtensionOrigins[0], folder)
+	got := get("POST", extensionAddress, ExtensionOrigins[0], folder)
 	if got.Code != http.StatusOK {
 		t.Fatalf("freshness = %d: %s", got.Code, got.Body.String())
 	}
@@ -584,7 +587,7 @@ func TestExtensionAccountFreshness(t *testing.T) {
 	}
 	// The paired reading above makes a token required from then on, as on
 	// the POST routes.
-	if got := get("GET", extensionAddress, ExtensionOrigins[0], ""); got.Code != http.StatusUnauthorized {
+	if got := get("POST", extensionAddress, ExtensionOrigins[0], ""); got.Code != http.StatusUnauthorized {
 		t.Fatalf("missing token = %d", got.Code)
 	}
 }
@@ -592,7 +595,7 @@ func TestExtensionAccountFreshness(t *testing.T) {
 func TestExtensionAccountFreshnessEmptyAndFailedRead(t *testing.T) {
 	isolateUserCache(t)
 	handler := ExtensionHandler(nil, nil, noToken)
-	got := extensionRequest(handler, "GET", "/v1/account-freshness", extensionAddress, ExtensionOrigins[0], "")
+	got := extensionRequest(handler, "POST", "/v1/account-freshness", extensionAddress, ExtensionOrigins[0], "")
 	if got.Code != http.StatusOK || got.Body.String() != `{"accounts":[]}` {
 		t.Fatalf("empty freshness = %d %s", got.Code, got.Body.String())
 	}
@@ -617,7 +620,7 @@ func TestExtensionAccountFreshnessEmptyAndFailedRead(t *testing.T) {
 	if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got = extensionRequest(handler, "GET", "/v1/account-freshness", extensionAddress, ExtensionOrigins[0], "")
+	got = extensionRequest(handler, "POST", "/v1/account-freshness", extensionAddress, ExtensionOrigins[0], "")
 	if got.Code != http.StatusInternalServerError || strings.Contains(got.Body.String(), "accounts") {
 		t.Fatalf("failed read = %d %s, want 500 with no list", got.Code, got.Body.String())
 	}
@@ -627,7 +630,7 @@ func TestExtensionAccountFreshnessNeverLeavesOutADamagedReading(t *testing.T) {
 	isolateUserCache(t)
 	handler := ExtensionHandler(nil, nil, noToken)
 	ask := func() *httptest.ResponseRecorder {
-		return extensionRequest(handler, "GET", "/v1/account-freshness", extensionAddress, ExtensionOrigins[0], "")
+		return extensionRequest(handler, "POST", "/v1/account-freshness", extensionAddress, ExtensionOrigins[0], "")
 	}
 	// A retired pool is a marker, not a reading: it is skipped, and the list is still complete.
 	if err := retireAPICreditPool(poolHash("org-retired"), time.Now()); err != nil {
