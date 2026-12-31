@@ -38,6 +38,36 @@ test("five minutes is fresh, and anything older is old", () => {
   }
 });
 
+test("old OpenAI numbers say when they were last seen, not that they are old", () => {
+  const now = new Date(2026, 11, 31, 8, 1).getTime();
+  const { rows } = accountWarnings(dto(account("openai", "Organization A", 37 * 60)), {}, now);
+  assert.deepEqual(rows, [
+    { kind: "old", source: "openai", name: "Organization A", text: "Organization A: last seen 7:24 AM. Open or reload OpenAI billing to refresh.", requiresAction: false },
+  ]);
+});
+
+test("OpenAI last-seen time names the day when it is not today", () => {
+  const now = new Date(2026, 11, 31, 8, 1).getTime();
+  const { rows } = accountWarnings(dto(account("openai", "Organization A", 49 * 3600)), {}, now);
+  assert.equal(rows[0].text, "Organization A: last seen Dec 29, 7:01 AM. Open or reload OpenAI billing to refresh.");
+  const afternoon = new Date(2026, 11, 31, 14, 5).getTime();
+  const morning = accountWarnings(dto(account("openai", "Organization A", 3 * 3600)), {}, afternoon);
+  assert.equal(morning.rows[0].text, "Organization A: last seen 11:05 AM. Open or reload OpenAI billing to refresh.");
+});
+
+test("OpenAI last-seen time reads noon and midnight as 12, not 0", () => {
+  const atNoon = accountWarnings(dto(account("openai", "Organization A", 2 * 3600 + 5 * 60)), {}, new Date(2026, 11, 31, 14, 5).getTime());
+  assert.equal(atNoon.rows[0].text, "Organization A: last seen 12:00 PM. Open or reload OpenAI billing to refresh.");
+  const atMidnight = accountWarnings(dto(account("openai", "Organization A", 2 * 3600)), {}, new Date(2026, 11, 31, 2, 0).getTime());
+  assert.equal(atMidnight.rows[0].text, "Organization A: last seen 12:00 AM. Open or reload OpenAI billing to refresh.");
+});
+
+test("old Claude and Console numbers keep the plain wording", () => {
+  const now = new Date(2026, 11, 31, 8, 1).getTime();
+  const { rows } = accountWarnings(dto(account("resets", "Organization A", 3600), account("api_credits", "Organization B", 3600)), {}, now);
+  assert.deepEqual(rows.map(row => row.text), ["Organization A: numbers are old.", "Organization B: numbers are old."]);
+});
+
 test("successful empty account list is quiet, unavailable list is not", () => {
   assert.deepEqual(accountWarnings(dto()), { state: "ok", rows: [] });
   assert.equal(accountWarnings({ accounts: Array(1) }).state, "unavailable");
