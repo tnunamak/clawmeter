@@ -62,6 +62,12 @@ test("OpenAI last-seen time reads noon and midnight as 12, not 0", () => {
   assert.equal(atMidnight.rows[0].text, "Organization A: last seen 12:00 AM. Open or reload OpenAI billing to refresh.");
 });
 
+test("an OpenAI age too large to date keeps the plain wording", () => {
+  const now = new Date(2026, 11, 31, 8, 1).getTime();
+  const { rows } = accountWarnings(dto(account("openai", "Organization A", 1e300)), {}, now);
+  assert.deepEqual(rows.map(row => row.text), ["Organization A: numbers are old."]);
+});
+
 test("old Claude and Console numbers keep the plain wording", () => {
   const now = new Date(2026, 11, 31, 8, 1).getTime();
   const { rows } = accountWarnings(dto(account("resets", "Organization A", 3600), account("api_credits", "Organization B", 3600)), {}, now);

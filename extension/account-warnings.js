@@ -19,8 +19,10 @@ const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 // an open page that is idle can hold old numbers. Say when they were last seen
 // instead of implying that the account itself is stale.
 function oldText(source, name, age, now) {
-  if (source !== "openai") return name + ": numbers are old.";
-  return name + ": last seen " + lastSeen(now - age * 1000, now) + ". Open or reload OpenAI billing to refresh.";
+  const seen = now - age * 1000;
+  // An age too large for a date cannot be shown as a time, so keep the plain wording.
+  if (source !== "openai" || Number.isNaN(new Date(seen).getTime())) return name + ": numbers are old.";
+  return name + ": last seen " + lastSeen(seen, now) + ". Open or reload OpenAI billing to refresh.";
 }
 
 function lastSeen(ms, now) {
