@@ -20,7 +20,7 @@ const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 // instead of implying that the account itself is stale.
 function oldText(source, name, age, now) {
   if (source !== "openai") return name + ": numbers are old.";
-  return name + ": last seen " + lastSeen(now - age * 1000, now) + ". Visit OpenAI billing to refresh.";
+  return name + ": last seen " + lastSeen(now - age * 1000, now) + ". Open or reload OpenAI billing to refresh.";
 }
 
 function lastSeen(ms, now) {
