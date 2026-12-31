@@ -3,7 +3,7 @@ module github.com/tnunamak/clawmeter
 go 1.26.0
 
 require (
-	aead.dev/minisign v0.3.0
+	aead.dev/minisign v0.4.0
 	github.com/BurntSushi/toml v1.6.0
 	github.com/gen2brain/beeep v0.12.0
 	github.com/godbus/dbus/v5 v5.2.4
