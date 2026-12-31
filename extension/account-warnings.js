@@ -13,6 +13,25 @@ const sourceNames = Object.freeze({
   resets: "Claude",
   openai: "OpenAI",
 });
+const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// OpenAI numbers arrive only when the billing page makes its own requests, so
+// an open page that is idle can hold old numbers. Say when they were last seen
+// instead of implying that the account itself is stale.
+function oldText(source, name, age, now) {
+  if (source !== "openai") return name + ": numbers are old.";
+  return name + ": last seen " + lastSeen(now - age * 1000, now) + ". Visit OpenAI billing to refresh.";
+}
+
+function lastSeen(ms, now) {
+  const seen = new Date(ms), current = new Date(now);
+  const sameDay = seen.getFullYear() === current.getFullYear() && seen.getMonth() === current.getMonth() && seen.getDate() === current.getDate();
+  return sameDay ? clock(seen) : months[seen.getMonth()] + " " + seen.getDate() + ", " + clock(seen);
+}
+
+function clock(date) {
+  return (date.getHours() % 12 || 12) + ":" + String(date.getMinutes()).padStart(2, "0") + (date.getHours() < 12 ? " AM" : " PM");
+}
 
 function isAccount(account) {
   return account !== null && typeof account === "object" &&
@@ -25,7 +44,7 @@ function isAccount(account) {
 // siteAccess is optional, already established status keyed by source. An
 // unknown or failed account-list read cannot establish that browser access was
 // denied. Neither a stale reading nor live:false establishes that either.
-function accountWarnings(dto, siteAccess = {}) {
+function accountWarnings(dto, siteAccess = {}, now = Date.now()) {
   if (!Array.isArray(dto?.accounts) || !Array.from(dto.accounts).every(isAccount)) {
     return { state: "unavailable", message: "Couldn't check account numbers.", rows: [] };
   }
@@ -37,7 +56,7 @@ function accountWarnings(dto, siteAccess = {}) {
     if (age === null) {
       rows.push({ kind: "missing", source, name, text: name + ": numbers are missing.", requiresAction: false });
     } else if (age > ACCOUNT_FRESH_SECONDS) {
-      rows.push({ kind: "old", source, name, text: name + ": numbers are old.", requiresAction: false });
+      rows.push({ kind: "old", source, name, text: oldText(source, name, age, now), requiresAction: false });
     }
   }
   // Report known site access separately and only for a source with an
